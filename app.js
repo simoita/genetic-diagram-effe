@@ -3193,8 +3193,8 @@ function drawSVGConnections(){
     // freccia e priorita' seguono quella parte, non la destinazione cn.
     const srcPrio = outPart ? effectivePrio(outPart) : effectivePrio(info.box);
     if(srcPrio==='failed') return;
-    // Una parte FAIL a valle resta nascosta, come prima.
-    if(effectivePrio(cn)==='failed') return;
+    // Anche una parte FAIL conserva la strada in ingresso da sinistra:
+    // le sue uscite vengono fermate dal controllo su srcPrio qui sopra.
     const cp = srcPrio;
     const outRect=outPart ? rectOf('dot-out-'+outPart.id) : null;
     let x1,y1;

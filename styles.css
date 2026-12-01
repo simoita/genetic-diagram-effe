@@ -704,6 +704,7 @@ select.input option { background: #0b1424; color: var(--ink); }
 .p3-border { border-left-color: #a855f7 !important; }
 .p4-border { border-left-color: #eab308 !important; }
 .failed-border { border-left-color: #ef4444 !important; }
+.space-card.failed-border .connector-out { display: none; }
 .space-card.p1-border:hover { box-shadow: 0 4px 16px -2px rgba(34,197,94,.3); }
 .space-card.p2-border:hover { box-shadow: 0 4px 16px -2px rgba(59,130,246,.3); }
 .space-card.p3-border:hover { box-shadow: 0 4px 16px -2px rgba(168,85,247,.3); }
