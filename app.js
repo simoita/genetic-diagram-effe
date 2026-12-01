@@ -132,6 +132,10 @@ function prefillSupabaseBar() {
   if (nameEl && storedName) nameEl.value = storedName;
 }
 
+function openCollaborationModal(){ prefillSupabaseBar(); const m=document.getElementById('collaborationModal'); if(!m) return; m.classList.remove('hidden'); m.classList.add('open'); }
+function closeCollaborationModal(){ const m=document.getElementById('collaborationModal'); if(!m) return; m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
+function closeToolbarMenu(){ const d=document.getElementById('toolbarMore'); if(d) d.open=false; }
+
 // ===== NOME UTENTE / AVVIO SINCRONIZZAZIONE =====
 
 function openNameGate() {
@@ -2003,6 +2007,8 @@ document.addEventListener('click', (ev)=>{
   closeAllPriorityMenus();
 });
 document.addEventListener('keydown', (ev)=>{ if(ev.key==='Escape') closeAllPriorityMenus(); });
+document.addEventListener('click', (ev)=>{ const d=document.getElementById('toolbarMore'); if(d && d.open && !d.contains(ev.target)) d.open=false; });
+document.addEventListener('keydown', (ev)=>{ if(ev.key==='Escape'){ const d=document.getElementById('toolbarMore'); if(d) d.open=false; } });
 window.addEventListener('resize', closeAllPriorityMenus);
 function setBoxPriority(bid,p){
   const pg=getCurrentPage();
@@ -2595,10 +2601,12 @@ function renderFocusBar(pg) {
   if (!bar) return;
   const f = resolveFocus(pg || getCurrentPage());
   if (!f) {
+    bar.classList.add('hidden');
     bar.classList.remove('has-focus');
     bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
     return;
   }
+  bar.classList.remove('hidden');
   bar.classList.add('has-focus');
   const crumbs = [focusCrumb('phase', f.phase.id, f.phase.name, f.phase.status)];
   if (f.level) crumbs.push(focusCrumb('level', f.level.id, f.level.name, f.level.status));
@@ -2656,7 +2664,7 @@ function renderDiagram(){
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
-    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.borderColor=ph.color||'#3b82f6';
+    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
     const ps=ph.status||'todo'; let sb='';
     if(ps==='in-progress') sb=`<button type="button" class="badge badge-in status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> In corso</button>`;
     else if(ps==='done') sb=`<button type="button" class="badge badge-done status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Fatto</button>`;
@@ -2672,8 +2680,9 @@ function renderDiagram(){
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.style.background=`linear-gradient(180deg, ${(ph.color||'#22c55e')+'22'}, ${(ph.color||'#22c55e')+'08'})`;
       lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusChipMarkup(normalizeStatus(lv.status), `cycleLevelStatus('${ph.id}','${lv.id}')`, 'Stato zona')}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
+      lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
       [...lv.boxes].sort((a,b)=>(a.priority==='failed'?1:0)-(b.priority==='failed'?1:0)).forEach(bx=>{
@@ -2686,7 +2695,7 @@ function renderDiagram(){
 
         let spHTML='';
         if(act.length===0){
-          spHTML=`<div class="conn-message">Radice / Nessuna connessione attiva</div>`;
+          spHTML=`<div class="conn-message">Partenza · nessuna connessione attiva</div>`;
         }
         else{
           act.forEach((cn,si)=>{
@@ -2694,11 +2703,11 @@ function renderDiagram(){
             const cp=cn.failed?'failed':(cn.priority||'p1');
             const cst=normalizeStatus(cn.status);
             const allowedRank=partMaxRank(pg,cn,bp);
-            let pb='p1-border', pbc='#22c55e', sopacity=1;
-            if(cp==='p2'){ pb='p2-border'; pbc='#3b82f6'; sopacity=0.8; }
-            else if(cp==='p3'){ pb='p3-border'; pbc='#a855f7'; sopacity=0.65; }
-            else if(cp==='p4'){ pb='p4-border'; pbc='#eab308'; sopacity=0.5; }
-            else if(cp==='failed'){ failedSpaces++; pb='failed-border'; pbc='#ef4444'; sopacity=0.55; }
+            let pb='p1-border', pbc='#22c55e';
+            if(cp==='p2'){ pb='p2-border'; pbc='#3b82f6'; }
+            else if(cp==='p3'){ pb='p3-border'; pbc='#a855f7'; }
+            else if(cp==='p4'){ pb='p4-border'; pbc='#eab308'; }
+            else if(cp==='failed'){ failedSpaces++; pb='failed-border'; pbc='#ef4444'; }
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
               const visible=cn.tableValues.slice(0,2);
@@ -2711,7 +2720,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="opacity:${sopacity}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusChipMarkup(cst, `cyclePartStatus('${cn.id}')`)}<button class="prio-btn-small prio-${cn.failed?'failed':(cn.priority||'p1')}" onclick="event.stopPropagation();togglePartPriorityMenu('${cn.id}',event)" title="Priorità parte${allowedRank>1?' (max '+prioLabel(allowedRank)+')':''}">${cn.failed?'FAIL':(cn.priority||'p1').toUpperCase()}</button><div class="prio-menu part-prio-menu">${partPriorityMenuMarkup(cn.id,allowedRank)}</div></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${cn.failed?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${cn.failed&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusChipMarkup(cst, `cyclePartStatus('${cn.id}')`)}<button class="prio-btn-small prio-${cn.failed?'failed':(cn.priority||'p1')}" onclick="event.stopPropagation();togglePartPriorityMenu('${cn.id}',event)" title="Priorità parte${allowedRank>1?' (max '+prioLabel(allowedRank)+')':''}">${cn.failed?'FAIL':(cn.priority||'p1').toUpperCase()}</button><div class="prio-menu part-prio-menu">${partPriorityMenuMarkup(cn.id,allowedRank)}</div></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${cn.failed?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${cn.failed&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -2719,11 +2728,11 @@ function renderDiagram(){
         const dh=bx.description?`<div class="box-desc">${escapeHtml(bx.description)}</div>`:'';
         const fr=(bx.priority==='failed'&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
-        const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">Parti (${act.length})</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-'+bp+' box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id; boxDiv.style.borderColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><button class="prio-btn prio-${bp}" onclick="event.stopPropagation();togglePriorityMenu('${bx.id}',event)" title="Priorità">${bp==='failed'?'FAIL':bp.toUpperCase()}</button><div class="prio-menu"><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p1')">P1</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p2')">P2</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p3')">P3</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p4')">P4</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','failed')">FAIL</button></div></div>${statusChipMarkup(bst, `cycleBoxStatus('${bx.id}')`)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">${act.length} ${act.length===1?'parte':'parti'}</div><div class="spaces-grid">${spHTML}</div></div>`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-'+bp+' box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><button class="prio-btn prio-${bp}" onclick="event.stopPropagation();togglePriorityMenu('${bx.id}',event)" title="Priorità">${bp==='failed'?'FAIL':bp.toUpperCase()}</button><div class="prio-menu"><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p1')">P1</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p2')">P2</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p3')">P3</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p4')">P4</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','failed')">FAIL</button></div></div>${statusChipMarkup(bst, `cycleBoxStatus('${bx.id}')`)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
         boxesDiv.appendChild(boxDiv);
       });
-      if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessun modifica presente</div>';
+      if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessuna modifica in questa zona</div>';
       lvBlock.appendChild(boxesDiv);
       lvCont.appendChild(lvBlock);
     });
@@ -2736,11 +2745,20 @@ function renderDiagram(){
   document.getElementById('statPhases').textContent=pg.phases.length;
   document.getElementById('statLevels').textContent=totalLevels;
   document.getElementById('statBoxes').textContent=totalBoxes;
-  updateProgressBar(pg); renderFocusBar(pg);
+  updateProgressBar(pg); updateStatusCounts(pg); renderFocusBar(pg);
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
 function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; tx.textContent=total?(pct+'% · '+done+'/'+total+' elementi'):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+
+function updateStatusCounts(pg){
+  const counts={'todo':0,'in-progress':0,'done':0};
+  const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
+  bump(pg.phases||[]);
+  (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
+  bump((pg.connections||[]).filter(c=>!c.disconnected));
+  document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
+}
 
 // ===== SVG CONNECTIONS (HORIZONTAL) =====
 function drawSVGConnections(){
@@ -2752,6 +2770,22 @@ function drawSVGConnections(){
   svg.setAttribute('width', '100%');
   svg.setAttribute('height', '100%');
   svg.innerHTML='';
+
+  // Frecce direzionali: rendono immediato il verso della cascata.
+  const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
+  [['p1','#22c55e'],['p2','#3b82f6'],['p3','#a855f7'],['p4','#eab308']].forEach(([key,color])=>{
+    const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
+    marker.setAttribute('id','arrow-'+key);
+    marker.setAttribute('viewBox','0 0 7 7');
+    marker.setAttribute('refX','6'); marker.setAttribute('refY','3.5');
+    marker.setAttribute('markerWidth','7'); marker.setAttribute('markerHeight','7');
+    marker.setAttribute('markerUnits','userSpaceOnUse');
+    marker.setAttribute('orient','auto');
+    const tip=document.createElementNS('http://www.w3.org/2000/svg','path');
+    tip.setAttribute('d','M0,0 L7,3.5 L0,7 Z'); tip.setAttribute('fill',color);
+    marker.appendChild(tip); defs.appendChild(marker);
+  });
+  svg.appendChild(defs);
 
   const pg=getCurrentPage();
   if(!pg || !Array.isArray(pg.phases) || !Array.isArray(pg.connections)){
@@ -2838,13 +2872,14 @@ function drawSVGConnections(){
     const p=document.createElementNS('http://www.w3.org/2000/svg','path');
     p.setAttribute('d',`M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}`);
     const pcolor=s.cp==='p2'?'#3b82f6':s.cp==='p3'?'#a855f7':s.cp==='p4'?'#eab308':'#22c55e';
-    const pwidth=s.cp==='p1'?3:s.cp==='p2'?2:s.cp==='p3'?1:s.cp==='p4'?0.5:3;
+    const pwidth=s.cp==='p1'?3:s.cp==='p2'?2.2:s.cp==='p3'?1.6:s.cp==='p4'?1.2:3;
     p.setAttribute('class','connection-line'+(activeSet?(activeSet.has(s.id)?' highlighted':' dimmed'):''));
     // Stile inline: il CSS .connection-line ha uno stroke di fallback che
     // altrimenti sovrascriverebbe l'attributo e renderebbe tutte le strade verdi.
     p.style.stroke = pcolor;
     p.style.strokeWidth = pwidth + 'px';
-    p.style.opacity = '1';
+    p.style.opacity = '.8';
+    p.setAttribute('marker-end','url(#arrow-'+s.cp+')');
     p.setAttribute('data-conn-id',s.id);
     p.setAttribute('data-priority',s.cp);
     frag.appendChild(p);
