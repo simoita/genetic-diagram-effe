@@ -3754,3 +3754,254 @@ window.addEventListener('pagehide', ()=>{
   try { captureLocalChanges(); localStorage.setItem('cascade_diagram_app', JSON.stringify(appState)); } catch (e) {}
   leavePresence();
 });
+
+// ===== MENU A TENDINA PERSONALIZZATI =====
+// I select nativi hanno un elenco di sistema impossibile da allineare al tema.
+// Il select resta nel DOM, quindi value, form e onchange non cambiano: viene
+// coperto da un pulsante trasparente e affiancato da un menu disegnato dall'app.
+const SELECT_STATUS_META = {
+  todo: { label: 'Da fare', color: '#facc15' },
+  'in-progress': { label: 'In corso', color: '#60a5fa' },
+  done: { label: 'Fatto', color: '#4ade80' },
+  failed: { label: 'Fallito', color: '#f87171' }
+};
+let selectMenuActive = null;
+let selectMenuIndex = -1;
+let selectMenuEl = null;
+
+function getSelectMenu(){
+  if(selectMenuEl) return selectMenuEl;
+  const menu=document.createElement('div');
+  menu.id='niceSelectPopup';
+  menu.className='nice-select-popup hidden';
+  menu.setAttribute('role','listbox');
+  document.body.appendChild(menu);
+  menu.addEventListener('pointermove', e=>{
+    const option=e.target.closest && e.target.closest('.nice-select-option');
+    if(option && selectMenuActive) setSelectMenuIndex(Number(option.dataset.index), false);
+  });
+  menu.addEventListener('click', e=>{
+    const option=e.target.closest && e.target.closest('.nice-select-option');
+    if(!option) return;
+    e.preventDefault();
+    e.stopPropagation();
+    chooseSelectMenuOption(Number(option.dataset.index));
+  });
+  document.addEventListener('pointerdown', e=>{
+    if(!selectMenuActive) return;
+    if(menu.contains(e.target)) return;
+    if(e.target.closest && e.target.closest('.select-shell')) return;
+    closeSelectMenu();
+  }, true);
+  document.addEventListener('scroll', e=>{
+    if(!selectMenuActive) return;
+    if(menu.contains(e.target)) return;
+    closeSelectMenu();
+  }, true);
+  window.addEventListener('resize', ()=>{ if(selectMenuActive) closeSelectMenu(); });
+  selectMenuEl=menu;
+  return menu;
+}
+
+function selectMenuCaption(select){
+  if(select.classList.contains('status-select')) return 'Stato';
+  if(select.id){
+    const label=document.querySelector(`label[for="${select.id}"]`);
+    if(label && label.textContent.trim()) return label.textContent.trim().replace(/\s+/g,' ');
+  }
+  const title=(select.getAttribute('title')||'').split(':')[0].trim();
+  return title || 'Seleziona';
+}
+
+function positionSelectMenu(menu, select){
+  const gap=6, margin=8;
+  const rect=select.getBoundingClientRect();
+  let width=Math.min(Math.max(rect.width, 208), 320);
+  width=Math.min(width, window.innerWidth - margin*2);
+  menu.style.width=Math.round(width)+'px';
+  const height=menu.offsetHeight;
+  let left=rect.left;
+  if(left+width>window.innerWidth-margin) left=window.innerWidth-margin-width;
+  left=Math.max(margin, left);
+  let top=rect.bottom+gap;
+  let dropUp=false;
+  if(top+height>window.innerHeight-margin){
+    const above=rect.top-gap-height;
+    if(above>=margin){ top=above; dropUp=true; }
+    else { top=Math.max(margin, window.innerHeight-height-margin); }
+  }
+  menu.style.left=Math.round(left)+'px';
+  menu.style.top=Math.round(top)+'px';
+  menu.classList.toggle('drop-up', dropUp);
+}
+
+function setSelectMenuIndex(index, scroll){
+  if(!selectMenuActive || !selectMenuEl) return;
+  const options=[...selectMenuEl.querySelectorAll('.nice-select-option')];
+  if(!options.length) return;
+  index=((index%options.length)+options.length)%options.length;
+  selectMenuIndex=index;
+  options.forEach((option,i)=>option.classList.toggle('is-active', i===index));
+  const active=options[index];
+  selectMenuActive.setAttribute('aria-activedescendant', active.id);
+  if(scroll && selectMenuEl){
+    const menuRect=selectMenuEl.getBoundingClientRect();
+    const activeRect=active.getBoundingClientRect();
+    if(activeRect.top<menuRect.top) selectMenuEl.scrollTop-=menuRect.top-activeRect.top+6;
+    else if(activeRect.bottom>menuRect.bottom) selectMenuEl.scrollTop+=activeRect.bottom-menuRect.bottom+6;
+  }
+}
+
+function openSelectMenu(select){
+  if(!select || select.disabled) return;
+  const menu=getSelectMenu();
+  if(selectMenuActive===select && !menu.classList.contains('hidden')){
+    closeSelectMenu();
+    return;
+  }
+  closeSelectMenu();
+  selectMenuActive=select;
+  const options=[...select.options];
+  const statusMenu=options.length>0 && options.every(option=>SELECT_STATUS_META[option.value]);
+  const caption=selectMenuCaption(select);
+  menu.innerHTML=`<div class="nice-select-caption">${escapeHtml(caption)}</div>`+options.map((option,i)=>{
+    const status=statusMenu ? SELECT_STATUS_META[option.value] : null;
+    const selected=option.selected;
+    return `<div class="nice-select-option${selected?' is-selected':''}" id="niceSelectOption${i}" role="option" aria-selected="${selected}" data-index="${i}"${status?` data-status="${option.value}"`:''}${option.disabled?' aria-disabled="true"':''}>
+      ${status?'<span class="nice-select-dot"></span>':''}
+      <span class="nice-select-label">${escapeHtml(option.text)}</span>
+      <svg class="nice-select-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+    </div>`;
+  }).join('');
+  menu.classList.remove('hidden');
+  menu.classList.remove('drop-up');
+  menu.style.visibility='hidden';
+  menu.style.left='0px';
+  menu.style.top='0px';
+  select.setAttribute('aria-expanded','true');
+  select.setAttribute('aria-controls',menu.id);
+  menu.setAttribute('aria-label',caption);
+  positionSelectMenu(menu, select);
+  setSelectMenuIndex(select.selectedIndex>=0 ? select.selectedIndex : 0, true);
+  menu.style.visibility='';
+}
+
+function closeSelectMenu(){
+  const select=selectMenuActive;
+  if(select){
+    select.setAttribute('aria-expanded','false');
+    select.removeAttribute('aria-activedescendant');
+  }
+  if(selectMenuEl){
+    selectMenuEl.classList.add('hidden');
+    selectMenuEl.classList.remove('drop-up');
+    selectMenuEl.innerHTML='';
+    selectMenuEl.style.left='';
+    selectMenuEl.style.top='';
+    selectMenuEl.style.width='';
+    selectMenuEl.style.visibility='';
+  }
+  selectMenuActive=null;
+  selectMenuIndex=-1;
+}
+
+function chooseSelectMenuOption(index){
+  const select=selectMenuActive;
+  if(!select) return;
+  const option=select.options[index];
+  if(!option || option.disabled) return;
+  const changed=select.selectedIndex!==index;
+  closeSelectMenu();
+  if(changed){
+    select.selectedIndex=index;
+    select.dispatchEvent(new Event('input',{bubbles:true}));
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  if(select.isConnected){
+    try { select.focus({preventScroll:true}); } catch(e) { select.focus(); }
+  }
+}
+
+function onCustomSelectKeydown(e){
+  const select=e.currentTarget;
+  const open=selectMenuActive===select;
+  if(e.key==='Tab'){
+    if(open) closeSelectMenu();
+    return;
+  }
+  if(e.key==='Escape'){
+    if(open){ e.preventDefault(); closeSelectMenu(); }
+    return;
+  }
+  if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+    e.preventDefault();
+    if(!open){
+      openSelectMenu(select);
+    } else {
+      setSelectMenuIndex(selectMenuIndex + (e.key==='ArrowDown'?1:-1), true);
+    }
+    return;
+  }
+  if(e.key==='Home' || e.key==='End'){
+    if(open){
+      e.preventDefault();
+      setSelectMenuIndex(e.key==='Home'?0:select.options.length-1, true);
+    }
+    return;
+  }
+  if(e.key==='Enter' || e.key===' ' || e.key==='Spacebar'){
+    e.preventDefault();
+    if(!open) openSelectMenu(select);
+    else chooseSelectMenuOption(selectMenuIndex);
+  }
+}
+
+function enhanceCustomSelect(select){
+  if(!select || select.dataset.selectShell==='1') return;
+  if(!select.parentNode) return;
+  select.dataset.selectShell='1';
+  const shell=document.createElement('span');
+  shell.className='select-shell '+(select.classList.contains('status-select')?'select-shell-status':'select-shell-input');
+  select.parentNode.insertBefore(shell, select);
+  shell.appendChild(select);
+  const hit=document.createElement('button');
+  hit.type='button';
+  hit.className='select-hit';
+  hit.tabIndex=-1;
+  hit.setAttribute('aria-hidden','true');
+  hit.title=select.getAttribute('title')||'';
+  shell.appendChild(hit);
+  select.setAttribute('aria-haspopup','listbox');
+  select.setAttribute('aria-expanded','false');
+  hit.addEventListener('pointerdown', e=>e.stopPropagation());
+  hit.addEventListener('click', e=>{
+    e.preventDefault();
+    e.stopPropagation();
+    hit.title=select.getAttribute('title')||'';
+    try { select.focus({preventScroll:true}); } catch(err) { select.focus(); }
+    openSelectMenu(select);
+  });
+  select.addEventListener('pointerdown', e=>e.stopPropagation());
+  select.addEventListener('mousedown', e=>e.preventDefault());
+  select.addEventListener('keydown', onCustomSelectKeydown);
+  select.addEventListener('change', ()=>{
+    hit.title=select.getAttribute('title')||'';
+    if(selectMenuActive===select) closeSelectMenu();
+  });
+}
+
+function enhanceAllCustomSelects(root=document){
+  if(root.matches && root.matches('select')) enhanceCustomSelect(root);
+  if(root.querySelectorAll) root.querySelectorAll('select').forEach(enhanceCustomSelect);
+}
+
+enhanceAllCustomSelects(document);
+const customSelectObserver=new MutationObserver(mutations=>{
+  mutations.forEach(mutation=>{
+    mutation.addedNodes.forEach(node=>{
+      if(node.nodeType===1) enhanceAllCustomSelects(node);
+    });
+  });
+  if(selectMenuActive && !selectMenuActive.isConnected) closeSelectMenu();
+});
+customSelectObserver.observe(document.body,{childList:true,subtree:true});
