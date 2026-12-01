@@ -2482,18 +2482,20 @@ function applyReorder(normal, failed){
 // della gerarchia su cui si sta lavorando: fase > zona > modifica > parte.
 const FOCUS_KINDS = ['phase','level','box','conn'];
 let focusState = null;
-let focusIsolation = true;
+let focusIsolation = false;
+let roadmapOpen = false;
+let roadmapShowAll = false;
 try {
   const savedFocus = JSON.parse(localStorage.getItem('cascade_focus') || 'null');
   if (savedFocus && FOCUS_KINDS.includes(savedFocus.kind) && savedFocus.id) focusState = { kind: savedFocus.kind, id: savedFocus.id };
 } catch (e) { focusState = null; }
-try { focusIsolation = localStorage.getItem('cascade_focus_isolation') !== '0'; } catch (e) {}
+try { focusIsolation = localStorage.getItem('cascade_focus_isolation_v2') === '1'; } catch (e) {}
 
 function persistFocus() {
   try {
     if (focusState) localStorage.setItem('cascade_focus', JSON.stringify(focusState));
     else localStorage.removeItem('cascade_focus');
-    localStorage.setItem('cascade_focus_isolation', focusIsolation ? '1' : '0');
+    localStorage.setItem('cascade_focus_isolation_v2', focusIsolation ? '1' : '0');
   } catch (e) {}
 }
 
@@ -2528,15 +2530,17 @@ function isFocused(kind, id) {
 
 function setFocus(kind, id) {
   if (!FOCUS_KINDS.includes(kind) || !id) return;
-  if (isFocused(kind, id)) {
-    focusState = null;
-  } else {
-    focusState = { kind, id };
-    focusIsolation = true;
-  }
+  if (isFocused(kind, id)) { clearFocus(); return; }
+  focusOn(kind, id);
+}
+
+function focusOn(kind, id, opts) {
+  if (!FOCUS_KINDS.includes(kind) || !id) return;
+  focusState = { kind, id };
   persistFocus();
+  if (opts && opts.closePanel && window.innerWidth < 900) closeRoadmap();
   renderDiagram();
-  if (focusState) setTimeout(() => goToFocus(true), 60);
+  setTimeout(() => goToFocus(true, true), 60);
 }
 
 function clearFocus() {
@@ -2613,7 +2617,7 @@ function renderFocusBar(pg) {
   if (f.box) crumbs.push(focusCrumb('box', f.box.id, f.box.title, f.box.status));
   if (f.conn) crumbs.push(focusCrumb('conn', f.conn.id, f.conn.file || 'Parte', f.conn.status));
   const current = f.conn || f.box || f.level || f.phase;
-  bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Focus</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button><button type="button" class="btn btn-sm ${focusIsolation ? 'btn-primary' : 'btn-secondary'}" onclick="toggleFocusIsolation()" title="Attenua tutto cio' che non e' nel percorso del focus" aria-pressed="${focusIsolation}">Isola ${focusIsolation ? 'on' : 'off'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>`;
+  bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Focus</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="openRoadmap()" title="Apri la tabella di marcia">Percorso</button><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button><button type="button" class="btn btn-sm ${focusIsolation ? 'btn-primary' : 'btn-secondary'}" onclick="toggleFocusIsolation()" title="Attenua tutto cio' che non e' nel percorso del focus" aria-pressed="${focusIsolation}">Isola ${focusIsolation ? 'on' : 'off'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>`;
 }
 
 function focusTargetElement(f) {
@@ -2624,21 +2628,261 @@ function focusTargetElement(f) {
   return document.getElementById('space-' + f.conn.id);
 }
 
-function goToFocus(silent) {
+function goToFocus(silent, accountRoadmap) {
   const f = resolveFocus(getCurrentPage());
   if (!f) { if (!silent) showToast('Nessun focus impostato', 'info'); return; }
+  if (accountRoadmap !== false && roadmapOpen && window.innerWidth < 900) closeRoadmap();
   const el = focusTargetElement(f);
   if (!el) return;
   const vp = document.getElementById('viewport');
   const vr = vp.getBoundingClientRect();
   const r = el.getBoundingClientRect();
-  panX += Math.round((vr.left + vr.width / 2) - (r.left + r.width / 2));
+  let cx = vr.left + vr.width / 2;
+  if (accountRoadmap !== false && roadmapOpen) {
+    const panel = document.getElementById('roadmapPanel');
+    const pw = panel ? panel.getBoundingClientRect().width : 0;
+    if (pw > 0) cx = vr.left + Math.max(280, (vr.width - pw) / 2);
+  }
+  panX += Math.round(cx - (r.left + r.width / 2));
   panY += Math.round((vr.top + vr.height / 2) - (r.top + r.height / 2));
   updateTransform();
   if (typeof drawSVGConnections === 'function') drawSVGConnections();
   el.classList.add('focus-pulse');
   setTimeout(() => el.classList.remove('focus-pulse'), 900);
 }
+
+// ===== TABELLA DI MARCIA =====
+function roadmapShort(text, max){
+  const s=String(text||'').replace(/\s+/g,' ').trim();
+  if(!s) return '';
+  const n=max||210;
+  return s.length>n ? s.slice(0,n-1).trimEnd()+'…' : s;
+}
+function roadmapPriorityChip(p){
+  if(!p) return '';
+  const key=String(p)==='failed'?'failed':String(p);
+  return `<span class="rm-prio rm-prio-${key}">${key==='failed'?'FAIL':key.toUpperCase()}</span>`;
+}
+function roadmapItems(pg){
+  const items=[];
+  const boxOrder=new Map();
+  (pg.phases||[]).forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach((bx,bi)=>{
+    boxOrder.set(bx.id,[pi,li,bi]);
+    items.push({
+      kind:'box', id:bx.id, title:bx.title||'Senza titolo',
+      desc:bx.description||'', status:normalizeStatus(bx.status),
+      priority:effectivePrio(bx), phase:ph, level:lv, box:bx,
+      sub:'Modifica · '+ph.name+' › '+lv.name,
+      order:[pi,li,bi,0]
+    });
+  })));
+  const index=buildBoxIndex(pg);
+  (pg.connections||[]).forEach((cn,ci)=>{
+    if(cn.disconnected) return;
+    const info=index.get(cn.targetBoxId);
+    if(!info) return;
+    const base=boxOrder.get(cn.targetBoxId)||[info.phaseIdx,info.levelIdx,0];
+    const src=index.get(cn.srcBoxId);
+    items.push({
+      kind:'conn', id:cn.id, title:cn.file||'Parte',
+      desc:cn.notes||'', status:normalizeStatus(cn.status),
+      priority:effectivePrio(cn), phase:info.phase, level:info.level, box:info.box, conn:cn,
+      sub:'Parte · '+info.phase.name+' › '+info.level.name+(src?' · da '+src.box.title:''),
+      order:[...base,ci]
+    });
+  });
+  return items;
+}
+function roadmapSortItems(a,b){
+  const d=prioRank(a.priority)-prioRank(b.priority);
+  if(d) return d;
+  const len=Math.max(a.order.length,b.order.length);
+  for(let i=0;i<len;i++){
+    const x=a.order[i]||0, y=b.order[i]||0;
+    if(x!==y) return x-y;
+  }
+  return 0;
+}
+function roadmapWorkStats(items){
+  const active=items.filter(i=>i.status==='in-progress').sort(roadmapSortItems);
+  const todo=items.filter(i=>i.status==='todo').sort(roadmapSortItems);
+  const done=items.filter(i=>i.status==='done');
+  const total=items.length;
+  const pct=total?Math.round(done.length/total*100):0;
+  return {active,todo,done,total,pct};
+}
+function roadmapCurrent(pg){
+  const f=resolveFocus(pg);
+  if(!f) return null;
+  const crumbs=[{kind:'phase',id:f.phase.id,label:f.phase.name,status:f.phase.status}];
+  let cur={kind:'phase',id:f.phase.id,title:f.phase.name,desc:'',status:normalizeStatus(f.phase.status),priority:null,editable:false};
+  if(f.level){
+    crumbs.push({kind:'level',id:f.level.id,label:f.level.name,status:f.level.status});
+    cur={kind:'level',id:f.level.id,title:f.level.name,desc:f.level.description||'',status:normalizeStatus(f.level.status),priority:null,editable:true};
+  }
+  if(f.box){
+    crumbs.push({kind:'box',id:f.box.id,label:f.box.title,status:f.box.status});
+    cur={kind:'box',id:f.box.id,title:f.box.title,desc:f.box.description||'',status:normalizeStatus(f.box.status),priority:effectivePrio(f.box),editable:true};
+  }
+  if(f.conn){
+    crumbs.push({kind:'conn',id:f.conn.id,label:f.conn.file||'Parte',status:f.conn.status});
+    cur={kind:'conn',id:f.conn.id,title:f.conn.file||'Parte',desc:f.conn.notes||'',status:normalizeStatus(f.conn.status),priority:effectivePrio(f.conn),editable:true};
+  }
+  cur.crumbs=crumbs;
+  return cur;
+}
+function roadmapCrumb(c){
+  return `<button type="button" class="rm-crumb" onclick="roadmapGo('${c.kind}','${c.id}')" title="Porta il focus su ${escapeHtml(c.label)}"><span class="sdot sdot-${normalizeStatus(c.status)}"></span>${escapeHtml(c.label)}</button>`;
+}
+function roadmapStatusPill(s){
+  s=normalizeStatus(s);
+  return `<span class="rm-status-pill rm-status-${s}">${statusLabel(s)}</span>`;
+}
+function roadmapItemMarkup(it){
+  const focused=!!(focusState && focusState.kind===it.kind && focusState.id===it.id);
+  const desc=roadmapShort(it.desc,220);
+  return `<article class="rm-item rm-status-${it.status}${focused?' is-focus':''}">
+  <div class="rm-item-head">
+    ${roadmapPriorityChip(it.priority)}
+    <div class="rm-item-main">
+      <button type="button" class="rm-item-title" onclick="roadmapGo('${it.kind}','${it.id}')">${escapeHtml(it.title)}</button>
+      <div class="rm-item-sub">${escapeHtml(it.sub)}</div>
+    </div>
+    <span class="rm-status-dot sdot-${it.status}" title="${statusLabel(it.status)}"></span>
+  </div>
+  ${desc?`<p class="rm-item-desc" title="${escapeHtml(it.desc)}">${escapeHtml(desc)}</p>`:''}
+  <div class="rm-item-actions">
+    ${it.status==='todo'?`<button type="button" class="rm-btn rm-btn-start" onclick="roadmapStart('${it.kind}','${it.id}')">Inizia</button>`:''}
+    <button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('${it.kind}','${it.id}')">✓ Fatto</button>
+    <button type="button" class="rm-btn" onclick="roadmapGo('${it.kind}','${it.id}')">Vai</button>
+    <button type="button" class="rm-btn rm-btn-ghost" onclick="roadmapEdit('${it.kind}','${it.id}')">Dettagli</button>
+  </div>
+</article>`;
+}
+function roadmapFocusMarkup(cur){
+  if(!cur){
+    return `<section class="rm-now rm-now-empty">
+      <div class="rm-now-head"><span class="rm-kicker">Adesso</span></div>
+      <p class="rm-empty-text">Nessun punto fissato. Scegli un lavoro dalla tabella qui sotto oppure parti dal primo disponibile.</p>
+      <div class="rm-now-actions"><button type="button" class="rm-btn rm-btn-primary" onclick="roadmapNext()">Vai al primo lavoro</button></div>
+    </section>`;
+  }
+  const desc=roadmapShort(cur.desc,260);
+  return `<section class="rm-now rm-status-${cur.status}">
+    <div class="rm-now-head"><span class="rm-kicker">Adesso</span>${roadmapPriorityChip(cur.priority)}${roadmapStatusPill(cur.status)}</div>
+    <div class="rm-now-title">${escapeHtml(cur.title)}</div>
+    <div class="rm-now-path">${cur.crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
+    ${desc?`<p class="rm-now-desc">${escapeHtml(desc)}</p>`:'<p class="rm-now-desc rm-muted">Nessuna descrizione.</p>'}
+    <div class="rm-now-actions">
+      <button type="button" class="rm-btn rm-btn-primary" onclick="goToFocus()">Vai</button>
+      ${cur.status==='todo'?`<button type="button" class="rm-btn rm-btn-start" onclick="roadmapStart('${cur.kind}','${cur.id}')">Inizia</button>`:''}
+      ${cur.status!=='done'?`<button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('${cur.kind}','${cur.id}')">✓ Fatto</button>`:''}
+      <button type="button" class="rm-btn" onclick="roadmapNext()">Prossimo</button>
+      ${cur.editable?`<button type="button" class="rm-btn rm-btn-ghost" onclick="roadmapEdit('${cur.kind}','${cur.id}')">Dettagli</button>`:''}
+      <button type="button" class="rm-btn rm-btn-ghost" onclick="clearFocus()">Rimuovi</button>
+    </div>
+  </section>`;
+}
+function roadmapSectionMarkup(title,count,items,emptyText,hint){
+  return `<section class="rm-section">
+    <div class="rm-section-head"><h3>${title}</h3><span class="rm-count">${count}</span>${hint?`<span class="rm-sort">${hint}</span>`:''}</div>
+    ${items.length?items.map(roadmapItemMarkup).join(''):`<div class="rm-empty">${emptyText}</div>`}
+  </section>`;
+}
+function renderRoadmap(){
+  if(!roadmapOpen) return;
+  const body=document.getElementById('roadmapBody');
+  if(!body) return;
+  const pg=getCurrentPage();
+  if(!pg){ body.innerHTML='<div class="rm-empty">Nessun diagramma aperto.</div>'; return; }
+  const items=roadmapItems(pg);
+  const stats=roadmapWorkStats(items);
+  const current=roadmapCurrent(pg);
+  const visibleTodo=roadmapShowAll?stats.todo:stats.todo.slice(0,8);
+  const more=stats.todo.length>8?`<button type="button" class="rm-more" onclick="roadmapToggleAll()">${roadmapShowAll?'Mostra meno':'Mostra tutte ('+stats.todo.length+')'}</button>`:'';
+  body.innerHTML=`
+    <div class="rm-summary">
+      <div class="rm-summary-top"><span>Avanzamento lavori</span><b>${stats.pct}%</b></div>
+      <div class="rm-progress"><span style="width:${stats.pct}%"></span></div>
+      <div class="rm-stats">
+        <span><i class="rm-stat-dot doing"></i><b>${stats.active.length}</b> in corso</span>
+        <span><i class="rm-stat-dot todo"></i><b>${stats.todo.length}</b> da fare</span>
+        <span><i class="rm-stat-dot done"></i><b>${stats.done.length}</b> fatti</span>
+      </div>
+    </div>
+    ${roadmapFocusMarkup(current)}
+    ${roadmapSectionMarkup('In corso',stats.active.length,stats.active,'Nessun lavoro in corso. Prendi il primo da fare qui sotto.','per priorità')}
+    ${roadmapSectionMarkup('Prossime da fare',stats.todo.length,visibleTodo,'Nessun lavoro da fare: hai completato tutto.','ordine di priorità')}
+    ${more}
+    <p class="rm-footnote">Il focus resta su questo browser. “Fatto” aggiorna subito il diagramma; “Dettagli” apre la scheda completa.</p>`;
+}
+function openRoadmap(){
+  roadmapOpen=true;
+  const panel=document.getElementById('roadmapPanel');
+  const btn=document.getElementById('roadmapBtn');
+  if(panel){ panel.classList.remove('hidden'); panel.setAttribute('aria-hidden','false'); }
+  if(btn){ btn.classList.add('is-open'); btn.setAttribute('aria-expanded','true'); }
+  renderRoadmap();
+  if(focusState && window.innerWidth >= 900) setTimeout(() => goToFocus(true, true), 80);
+}
+function closeRoadmap(){
+  roadmapOpen=false;
+  const panel=document.getElementById('roadmapPanel');
+  const btn=document.getElementById('roadmapBtn');
+  if(panel){ panel.classList.add('hidden'); panel.setAttribute('aria-hidden','true'); }
+  if(btn){ btn.classList.remove('is-open'); btn.setAttribute('aria-expanded','false'); }
+}
+function toggleRoadmap(){ roadmapOpen?closeRoadmap():openRoadmap(); }
+function roadmapGo(kind,id){
+  if(!FOCUS_KINDS.includes(kind)||!id) return;
+  focusOn(kind,id,{closePanel:true});
+}
+function roadmapToggleAll(){ roadmapShowAll=!roadmapShowAll; renderRoadmap(); }
+function roadmapNext(){
+  const items=roadmapItems(getCurrentPage());
+  const stats=roadmapWorkStats(items);
+  const pool=[...stats.active,...stats.todo];
+  if(!pool.length){ showToast('Nessun lavoro da fare: hai completato tutto','success'); return; }
+  const cur=focusState;
+  const next=pool.find(i=>!cur||i.kind!==cur.kind||i.id!==cur.id)||pool[0];
+  focusOn(next.kind,next.id,{closePanel:true});
+}
+function setWorkStatus(kind,id,status){
+  const pg=getCurrentPage();
+  if(!pg) return false;
+  let target=null;
+  if(kind==='box'){ const info=buildBoxIndex(pg).get(id); target=info&&info.box; }
+  else if(kind==='conn'){ target=(pg.connections||[]).find(c=>c.id===id); }
+  else if(kind==='level'){ for(const ph of pg.phases||[]){ const lv=(ph.levels||[]).find(l=>l.id===id); if(lv){target=lv;break;} } }
+  else if(kind==='phase'){ target=(pg.phases||[]).find(p=>p.id===id); }
+  if(!target) return false;
+  target.status=normalizeStatus(status);
+  enforceStatusConstraints(pg);
+  saveAppState();
+  renderDiagram();
+  return true;
+}
+function roadmapStart(kind,id){
+  if(setWorkStatus(kind,id,'in-progress')) focusOn(kind,id,{closePanel:true});
+}
+function roadmapComplete(kind,id){
+  const item=roadmapItems(getCurrentPage()).find(i=>i.kind===kind&&i.id===id);
+  if(!setWorkStatus(kind,id,'done')) return;
+  showToast('Fatto: '+(item?item.title:'lavoro completato'),'success');
+}
+function roadmapEdit(kind,id){
+  if(kind==='box'){ openBoxTitleModal(id); return; }
+  if(kind==='conn'){ openSpaceModal(id); return; }
+  if(kind==='level'){
+    for(const ph of getCurrentPage().phases||[]){
+      const lv=(ph.levels||[]).find(l=>l.id===id);
+      if(lv){ openLevelModal(ph.id,lv.id); return; }
+    }
+  }
+}
+document.addEventListener('keydown',(ev)=>{
+  if(ev.key==='Escape' && roadmapOpen && !document.querySelector('.modal-overlay.open')) closeRoadmap();
+});
 
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
 function renderDiagram(){
@@ -2746,6 +2990,7 @@ function renderDiagram(){
   document.getElementById('statLevels').textContent=totalLevels;
   document.getElementById('statBoxes').textContent=totalBoxes;
   updateProgressBar(pg); updateStatusCounts(pg); renderFocusBar(pg);
+  if(roadmapOpen) renderRoadmap();
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }

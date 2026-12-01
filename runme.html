@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261201c">
+<link rel="stylesheet" href="styles.css?v=20261201h">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -42,10 +42,14 @@
 <span id="activeUsersCount" class="presence-count">0</span>
 </div>
 <span class="toolbar-sep" aria-hidden="true"></span>
+<button type="button" class="btn btn-secondary roadmap-open-btn" id="roadmapBtn" onclick="toggleRoadmap()" aria-controls="roadmapPanel" aria-expanded="false" aria-label="Tabella di marcia" title="Tabella di marcia: cosa stai facendo e cosa viene dopo">
+<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3 6l1.5 1.5L7 5"/><path d="M3 12l1.5 1.5L7 11"/><path d="M3 18l1.5 1.5L7 17"/></svg>
+<span class="roadmap-btn-label">Percorso</span>
+</button>
 <button class="btn btn-primary" onclick="addNewPage()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Nuova pagina</button>
-<button class="btn btn-secondary" onclick="saveFile()"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Salva</button>
-<label class="btn btn-secondary cursor-pointer">
-<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 18a5 5 0 00-10 0"/></svg> Carica
+<button class="btn btn-secondary" onclick="saveFile()" title="Salva" aria-label="Salva"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span class="toolbar-btn-label">Salva</span></button>
+<label class="btn btn-secondary cursor-pointer" title="Carica" aria-label="Carica">
+<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 18a5 5 0 00-10 0"/></svg> <span class="toolbar-btn-label">Carica</span>
 <input type="file" id="importFile" accept=".json" class="hidden" onchange="loadFile(event)">
 </label>
 <details class="toolbar-menu" id="toolbarMore">
@@ -81,6 +85,18 @@
 
 <!-- ===== FOCUS: DOVE STO LAVORANDO ===== -->
 <div class="focus-bar hidden" id="focusBar"></div>
+
+<!-- ===== TABELLA DI MARCIA ===== -->
+<aside class="roadmap-panel hidden" id="roadmapPanel" aria-label="Tabella di marcia" aria-hidden="true">
+<div class="roadmap-header">
+<div>
+<h2 class="roadmap-title">Tabella di marcia</h2>
+<p class="roadmap-sub">Cosa stai facendo e cosa viene dopo</p>
+</div>
+<button type="button" class="modal-close" onclick="closeRoadmap()" aria-label="Chiudi tabella di marcia">✕</button>
+</div>
+<div class="roadmap-body" id="roadmapBody"></div>
+</aside>
 
 <!-- ===== TAB BAR ===== -->
 <div class="tab-bar">
@@ -331,6 +347,6 @@
 <div id="toast" class="hidden"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261201c"></script>
+<script src="app.js?v=20261201h"></script>
 </body>
 </html>
