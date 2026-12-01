@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261201o">
+<link rel="stylesheet" href="styles.css?v=20261201s">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -42,7 +42,7 @@
 <span id="activeUsersCount" class="presence-count">0</span>
 </div>
 <span class="toolbar-sep" aria-hidden="true"></span>
-<button type="button" class="btn btn-secondary roadmap-open-btn" id="roadmapBtn" onclick="toggleRoadmap()" aria-controls="roadmapPanel" aria-expanded="false" aria-label="Tabella di marcia" title="Tabella di marcia: cosa stai facendo e cosa viene dopo">
+<button type="button" class="btn btn-secondary roadmap-open-btn" id="roadmapBtn" onclick="toggleRoadmap()" aria-controls="roadmapPanel" aria-expanded="false" aria-label="Tabella di marcia" title="Tabella di marcia: modifica attuale, parti e prossime modifiche">
 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3 6l1.5 1.5L7 5"/><path d="M3 12l1.5 1.5L7 11"/><path d="M3 18l1.5 1.5L7 17"/></svg>
 <span class="roadmap-btn-label">Percorso</span>
 </button>
@@ -91,7 +91,7 @@
 <div class="roadmap-header">
 <div>
 <h2 class="roadmap-title">Tabella di marcia</h2>
-<p class="roadmap-sub">Cosa stai facendo e cosa viene dopo</p>
+<p class="roadmap-sub">La modifica di ora, le sue parti e le altre modifiche</p>
 </div>
 <button type="button" class="modal-close" onclick="closeRoadmap()" aria-label="Chiudi tabella di marcia">✕</button>
 </div>
@@ -347,6 +347,6 @@
 <div id="toast" class="hidden"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261201o"></script>
+<script src="app.js?v=20261201s"></script>
 </body>
 </html>

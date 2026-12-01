@@ -1820,7 +1820,9 @@ function cyclePartStatus(cid){
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
   const parentDone=!!info && (normalizeStatus(info.phase.status)==='done' || normalizeStatus(info.level.status)==='done' || normalizeStatus(info.box.status)==='done');
-  c.status=nextStatus(c.status);
+  const next=nextStatus(c.status);
+  c.status=next;
+  if(next==='in-progress' && info && !parentDone && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
   if(parentDone) showToast('Zona, modifica o fase completata: riapri il livello superiore per cambiare lo stato della parte','info');
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
 }
@@ -2502,7 +2504,6 @@ const FOCUS_KINDS = ['phase','level','box','conn'];
 let focusState = null;
 let focusIsolation = false;
 let roadmapOpen = false;
-let roadmapShowAll = false;
 try {
   const savedFocus = JSON.parse(localStorage.getItem('cascade_focus') || 'null');
   if (savedFocus && FOCUS_KINDS.includes(savedFocus.kind) && savedFocus.id) focusState = { kind: savedFocus.kind, id: savedFocus.id };
@@ -2731,7 +2732,7 @@ function roadmapItems(pg){
       kind:'conn', id:cn.id, title:cn.file||'Parte',
       desc:cn.notes||'', status:normalizeStatus(cn.status),
       priority:effectivePrio(cn), phase:info.phase, level:info.level, box:info.box, conn:cn,
-      sub:'Parte · '+info.phase.name+' › '+info.level.name+(src?' · da '+src.box.title:''),
+      sub:info.phase.name+' › '+info.level.name+(src?' · da '+src.box.title:''),
       order:[...base,ci]
     });
   });
@@ -2747,33 +2748,44 @@ function roadmapSortItems(a,b){
   }
   return 0;
 }
-function roadmapWorkStats(items){
-  const active=items.filter(i=>i.status==='in-progress').sort(roadmapSortItems);
-  const todo=items.filter(i=>i.status==='todo').sort(roadmapSortItems);
-  const done=items.filter(i=>i.status==='done');
-  const total=items.length;
-  const pct=total?Math.round(done.length/total*100):0;
-  return {active,todo,done,total,pct};
+function roadmapBoxParts(parts, boxId){
+  return (parts||[]).filter(i=>i.kind==='conn' && i.conn && i.conn.targetBoxId===boxId);
 }
-function roadmapCurrent(pg){
-  const f=resolveFocus(pg);
-  if(!f) return null;
-  const crumbs=[{kind:'phase',id:f.phase.id,label:f.phase.name,status:f.phase.status}];
-  let cur={kind:'phase',id:f.phase.id,title:f.phase.name,desc:'',status:normalizeStatus(f.phase.status),priority:null,editable:false};
-  if(f.level){
-    crumbs.push({kind:'level',id:f.level.id,label:f.level.name,status:f.level.status});
-    cur={kind:'level',id:f.level.id,title:f.level.name,desc:f.level.description||'',status:normalizeStatus(f.level.status),priority:null,editable:true};
+function roadmapStatusBuckets(items){
+  const active=[], todo=[], done=[];
+  (items||[]).forEach(it=>{
+    if(it.status==='in-progress') active.push(it);
+    else if(it.status==='done') done.push(it);
+    else todo.push(it);
+  });
+  active.sort(roadmapSortItems);
+  todo.sort(roadmapSortItems);
+  return {active,todo,done,total:(items||[]).length};
+}
+function roadmapWorkStats(boxes, parts){
+  const mods=roadmapStatusBuckets(boxes);
+  const prts=roadmapStatusBuckets(parts);
+  const pct=prts.total?Math.round(prts.done.length/prts.total*100):0;
+  return {mods,parts:prts,pct};
+}
+function roadmapCurrentModification(pg, boxes, parts){
+  const focus=resolveFocus(pg);
+  if(focus && focus.box){
+    const focused=(boxes||[]).find(i=>i.id===focus.box.id);
+    if(focused) return focused;
   }
-  if(f.box){
-    crumbs.push({kind:'box',id:f.box.id,label:f.box.title,status:f.box.status});
-    cur={kind:'box',id:f.box.id,title:f.box.title,desc:f.box.description||'',status:normalizeStatus(f.box.status),priority:effectivePrio(f.box),editable:true};
+  const open=(boxes||[]).filter(i=>i.status!=='done');
+  let pool=open;
+  if(focus && (focus.level || focus.phase)){
+    const scoped=open.filter(i=>focus.level ? i.level.id===focus.level.id : i.phase.id===focus.phase.id);
+    if(scoped.length) pool=scoped;
   }
-  if(f.conn){
-    crumbs.push({kind:'conn',id:f.conn.id,label:f.conn.file||'Parte',status:f.conn.status});
-    cur={kind:'conn',id:f.conn.id,title:f.conn.file||'Parte',desc:f.conn.notes||'',status:normalizeStatus(f.conn.status),priority:effectivePrio(f.conn),editable:true};
-  }
-  cur.crumbs=crumbs;
-  return cur;
+  const withActiveParts=pool.filter(i=>roadmapBoxParts(parts,i.id).some(p=>p.status==='in-progress')).sort(roadmapSortItems);
+  if(withActiveParts.length) return withActiveParts[0];
+  const active=pool.filter(i=>i.status==='in-progress').sort(roadmapSortItems);
+  if(active.length) return active[0];
+  const todo=pool.filter(i=>i.status==='todo').sort(roadmapSortItems);
+  return todo[0] || null;
 }
 function roadmapCrumb(c){
   return `<button type="button" class="rm-crumb" onclick="roadmapGo('${c.kind}','${c.id}')" title="Porta il focus su ${escapeHtml(c.label)}"><span class="sdot sdot-${normalizeStatus(c.status)}"></span>${escapeHtml(c.label)}</button>`;
@@ -2785,47 +2797,67 @@ function roadmapStatusPill(s){
 function roadmapItemMarkup(it){
   const focused=!!(focusState && focusState.kind===it.kind && focusState.id===it.id);
   const desc=roadmapShort(it.desc,220);
-  return `<article class="rm-item rm-status-${it.status}${focused?' is-focus':''}">
+  const kindLabel=it.kind==='conn'?'Parte':it.kind==='box'?'Modifica':'';
+  return `<article class="rm-item rm-part-card rm-status-${it.status}${focused?' is-focus':''}">
   <div class="rm-item-head">
     ${roadmapPriorityChip(it.priority)}
     <div class="rm-item-main">
+      ${kindLabel?`<div class="rm-item-kicker">${kindLabel}</div>`:''}
       <button type="button" class="rm-item-title" onclick="roadmapGo('${it.kind}','${it.id}')">${escapeHtml(it.title)}</button>
       <div class="rm-item-sub">${escapeHtml(it.sub)}</div>
     </div>
-    <span class="rm-status-dot sdot-${it.status}" title="${statusLabel(it.status)}"></span>
+    ${roadmapStatusPill(it.status)}
   </div>
   ${desc?`<p class="rm-item-desc" title="${escapeHtml(it.desc)}">${escapeHtml(desc)}</p>`:''}
   <div class="rm-item-actions">
     ${it.status==='todo'?`<button type="button" class="rm-btn rm-btn-start" onclick="roadmapStart('${it.kind}','${it.id}')">Inizia</button>`:''}
-    <button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('${it.kind}','${it.id}')">✓ Fatto</button>
+    ${it.status!=='done'?`<button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('${it.kind}','${it.id}')">✓ Fatto</button>`:''}
     <button type="button" class="rm-btn" onclick="roadmapGo('${it.kind}','${it.id}')">Vai</button>
     <button type="button" class="rm-btn rm-btn-ghost" onclick="roadmapEdit('${it.kind}','${it.id}')">Dettagli</button>
   </div>
 </article>`;
 }
-function roadmapFocusMarkup(cur){
-  if(!cur){
+function roadmapCurrentModificationMarkup(it, parts){
+  if(!it){
     return `<section class="rm-now rm-now-empty">
-      <div class="rm-now-head"><span class="rm-kicker">Adesso</span></div>
-      <p class="rm-empty-text">Nessun punto fissato. Scegli un lavoro dalla tabella qui sotto oppure parti dal primo disponibile.</p>
-      <div class="rm-now-actions"><button type="button" class="rm-btn rm-btn-primary" onclick="roadmapNext()">Vai al primo lavoro</button></div>
+      <div class="rm-now-head"><span class="rm-kicker">Modifiche</span></div>
+      <p class="rm-empty-text">Tutte le modifiche sono fatte. Non resta niente da fare.</p>
     </section>`;
   }
-  const desc=roadmapShort(cur.desc,260);
-  return `<section class="rm-now rm-status-${cur.status}">
-    <div class="rm-now-head"><span class="rm-kicker">Adesso</span>${roadmapPriorityChip(cur.priority)}${roadmapStatusPill(cur.status)}</div>
-    <div class="rm-now-title">${escapeHtml(cur.title)}</div>
-    <div class="rm-now-path">${cur.crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
+  const status=normalizeStatus(it.status);
+  const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
+  const pct=ps.total?Math.round(ps.done.length/ps.total*100):0;
+  const kicker=status==='done'?'Modifica completata':'Modifica da fare ora';
+  const crumbs=[
+    {kind:'phase',id:it.phase.id,label:it.phase.name,status:it.phase.status},
+    {kind:'level',id:it.level.id,label:it.level.name,status:it.level.status}
+  ];
+  const desc=roadmapShort(it.desc,260);
+  return `<section class="rm-now rm-mod-now rm-status-${status}">
+    <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority)}${roadmapStatusPill(status)}</div>
+    <div class="rm-now-title">${escapeHtml(it.title)}</div>
+    <div class="rm-now-path">${crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
+    ${ps.total?`<div class="rm-mod-progress"><span><b>${ps.done.length}/${ps.total}</b> parti fatte</span><span>${ps.active.length} in corso</span></div><div class="rm-mod-meter"><span style="width:${pct}%"></span></div>`:`<p class="rm-now-desc rm-muted">Nessuna parte collegata a questa modifica.</p>`}
     ${desc?`<p class="rm-now-desc">${escapeHtml(desc)}</p>`:'<p class="rm-now-desc rm-muted">Nessuna descrizione.</p>'}
     <div class="rm-now-actions">
-      <button type="button" class="rm-btn rm-btn-primary" onclick="goToFocus()">Vai</button>
-      ${cur.status==='todo'?`<button type="button" class="rm-btn rm-btn-start" onclick="roadmapStart('${cur.kind}','${cur.id}')">Inizia</button>`:''}
-      ${cur.status!=='done'?`<button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('${cur.kind}','${cur.id}')">✓ Fatto</button>`:''}
-      <button type="button" class="rm-btn" onclick="roadmapNext()">Prossimo</button>
-      ${cur.editable?`<button type="button" class="rm-btn rm-btn-ghost" onclick="roadmapEdit('${cur.kind}','${cur.id}')">Dettagli</button>`:''}
-      <button type="button" class="rm-btn rm-btn-ghost" onclick="clearFocus()">Rimuovi</button>
+      <button type="button" class="rm-btn rm-btn-primary" onclick="roadmapGo('box','${it.id}')">Vai</button>
+      ${status==='todo'?`<button type="button" class="rm-btn rm-btn-start" onclick="roadmapStart('box','${it.id}')">Inizia</button>`:''}
+      ${status!=='done'?`<button type="button" class="rm-btn rm-btn-done" onclick="roadmapComplete('box','${it.id}')">✓ Fatto</button>`:''}
+      <button type="button" class="rm-btn" onclick="roadmapNext()">Prossima modifica</button>
+      <button type="button" class="rm-btn rm-btn-ghost" onclick="roadmapEdit('box','${it.id}')">Dettagli</button>
     </div>
   </section>`;
+}
+function roadmapModificationRowMarkup(it, parts){
+  const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
+  return `<button type="button" class="rm-mod-row rm-status-${it.status}" onclick="roadmapGo('box','${it.id}')">
+    ${roadmapPriorityChip(it.priority)}
+    <span class="rm-mod-row-main">
+      <span class="rm-mod-row-title">${escapeHtml(it.title)}</span>
+      <span class="rm-mod-row-sub">${escapeHtml(it.phase.name)} › ${escapeHtml(it.level.name)} · ${ps.total?`${ps.done.length}/${ps.total} parti fatte`:'nessuna parte'}</span>
+    </span>
+    ${roadmapStatusPill(it.status)}
+  </button>`;
 }
 function roadmapSectionMarkup(title,count,items,emptyText,hint){
   return `<section class="rm-section">
@@ -2840,25 +2872,46 @@ function renderRoadmap(){
   const pg=getCurrentPage();
   if(!pg){ body.innerHTML='<div class="rm-empty">Nessun diagramma aperto.</div>'; return; }
   const items=roadmapItems(pg);
-  const stats=roadmapWorkStats(items);
-  const current=roadmapCurrent(pg);
-  const visibleTodo=roadmapShowAll?stats.todo:stats.todo.slice(0,8);
-  const more=stats.todo.length>8?`<button type="button" class="rm-more" onclick="roadmapToggleAll()">${roadmapShowAll?'Mostra meno':'Mostra tutte ('+stats.todo.length+')'}</button>`:'';
+  const boxes=items.filter(i=>i.kind==='box');
+  const parts=items.filter(i=>i.kind==='conn');
+  const stats=roadmapWorkStats(boxes,parts);
+  const current=roadmapCurrentModification(pg,boxes,parts);
+  const currentParts=current?roadmapBoxParts(parts,current.id):[];
+  const partStats=roadmapStatusBuckets(currentParts);
+  const others=boxes.filter(i=>!current||i.id!==current.id);
+  const statusRank=s=>s==='in-progress'?0:s==='todo'?1:2;
+  others.sort((a,b)=>(statusRank(a.status)-statusRank(b.status))||roadmapSortItems(a,b));
   body.innerHTML=`
     <div class="rm-summary">
-      <div class="rm-summary-top"><span>Avanzamento lavori</span><b>${stats.pct}%</b></div>
+      <div class="rm-summary-top"><span>Avanzamento parti</span><b>${stats.pct}%</b></div>
       <div class="rm-progress"><span style="width:${stats.pct}%"></span></div>
-      <div class="rm-stats">
-        <span><i class="rm-stat-dot doing"></i><b>${stats.active.length}</b> in corso</span>
-        <span><i class="rm-stat-dot todo"></i><b>${stats.todo.length}</b> da fare</span>
-        <span><i class="rm-stat-dot done"></i><b>${stats.done.length}</b> fatti</span>
+      <div class="rm-kind-row">
+        <span class="rm-kind-label mod">Modifiche</span>
+        <div class="rm-stats">
+          <span><i class="rm-stat-dot doing"></i><b>${stats.mods.active.length}</b> in corso</span>
+          <span><i class="rm-stat-dot todo"></i><b>${stats.mods.todo.length}</b> da fare</span>
+          <span><i class="rm-stat-dot done"></i><b>${stats.mods.done.length}</b> fatte</span>
+        </div>
+      </div>
+      <div class="rm-kind-row">
+        <span class="rm-kind-label part">Parti</span>
+        <div class="rm-stats">
+          <span><i class="rm-stat-dot doing"></i><b>${stats.parts.active.length}</b> in corso</span>
+          <span><i class="rm-stat-dot todo"></i><b>${stats.parts.todo.length}</b> da fare</span>
+          <span><i class="rm-stat-dot done"></i><b>${stats.parts.done.length}</b> fatte</span>
+        </div>
       </div>
     </div>
-    ${roadmapFocusMarkup(current)}
-    ${roadmapSectionMarkup('In corso',stats.active.length,stats.active,'Nessun lavoro in corso. Prendi il primo da fare qui sotto.','per priorità')}
-    ${roadmapSectionMarkup('Prossime da fare',stats.todo.length,visibleTodo,'Nessun lavoro da fare: hai completato tutto.','ordine di priorità')}
-    ${more}
-    <p class="rm-footnote">Il focus resta su questo browser. “Fatto” aggiorna subito il diagramma; “Dettagli” apre la scheda completa.</p>`;
+    ${roadmapCurrentModificationMarkup(current,parts)}
+    ${current?`
+      ${roadmapSectionMarkup('Parti in corso in questa modifica',partStats.active.length,partStats.active,'Nessuna parte in corso in questa modifica.','')}
+      ${roadmapSectionMarkup('Parti da fare in questa modifica',partStats.todo.length,partStats.todo,'Nessuna parte da fare in questa modifica.','')}
+    `:''}
+    <section class="rm-section">
+      <div class="rm-section-head"><h3>Altre modifiche</h3><span class="rm-count">${others.length}</span><span class="rm-sort">stato e priorità</span></div>
+      ${others.length?`<div class="rm-other-list">${others.map(i=>roadmapModificationRowMarkup(i,parts)).join('')}</div>`:'<div class="rm-empty">Nessun\'altra modifica.</div>'}
+    </section>
+    <p class="rm-footnote">Le parti sono il lavoro effettivo da fare; le modifiche le raggruppano. “Inizia” avvia una parte; “Fatto” aggiorna subito il diagramma.</p>`;
 }
 function openRoadmap(){
   roadmapOpen=true;
@@ -2881,26 +2934,42 @@ function roadmapGo(kind,id){
   if(!FOCUS_KINDS.includes(kind)||!id) return;
   focusOn(kind,id,{closePanel:true});
 }
-function roadmapToggleAll(){ roadmapShowAll=!roadmapShowAll; renderRoadmap(); }
+function roadmapSelectModification(id){
+  if(!id) return;
+  focusState={kind:'box',id};
+  persistFocus();
+  renderDiagram();
+  renderRoadmap();
+}
 function roadmapNext(){
-  const items=roadmapItems(getCurrentPage());
-  const stats=roadmapWorkStats(items);
-  const pool=[...stats.active,...stats.todo];
-  if(!pool.length){ showToast('Nessun lavoro da fare: hai completato tutto','success'); return; }
-  const cur=focusState;
-  const next=pool.find(i=>!cur||i.kind!==cur.kind||i.id!==cur.id)||pool[0];
-  focusOn(next.kind,next.id,{closePanel:true});
+  const pg=getCurrentPage();
+  if(!pg) return;
+  const items=roadmapItems(pg);
+  const boxes=items.filter(i=>i.kind==='box');
+  const parts=items.filter(i=>i.kind==='conn');
+  const current=roadmapCurrentModification(pg,boxes,parts);
+  const open=boxes.filter(i=>i.status!=='done'&&(!current||i.id!==current.id));
+  const rank=s=>s==='in-progress'?0:s==='todo'?1:2;
+  open.sort((a,b)=>(rank(a.status)-rank(b.status))||roadmapSortItems(a,b));
+  if(!open.length){ showToast('Nessun\'altra modifica da fare: hai completato tutto','success'); return; }
+  roadmapSelectModification(open[0].id);
 }
 function setWorkStatus(kind,id,status){
   const pg=getCurrentPage();
   if(!pg) return false;
-  let target=null;
+  let target=null, parentBox=null;
   if(kind==='box'){ const info=buildBoxIndex(pg).get(id); target=info&&info.box; }
-  else if(kind==='conn'){ target=(pg.connections||[]).find(c=>c.id===id); }
+  else if(kind==='conn'){
+    target=(pg.connections||[]).find(c=>c.id===id);
+    if(target){ const info=buildBoxIndex(pg).get(target.targetBoxId); parentBox=info&&info.box; }
+  }
   else if(kind==='level'){ for(const ph of pg.phases||[]){ const lv=(ph.levels||[]).find(l=>l.id===id); if(lv){target=lv;break;} } }
   else if(kind==='phase'){ target=(pg.phases||[]).find(p=>p.id===id); }
   if(!target) return false;
   target.status=normalizeStatus(status);
+  if(kind==='conn' && target.status==='in-progress' && parentBox && normalizeStatus(parentBox.status)==='todo'){
+    parentBox.status='in-progress';
+  }
   enforceStatusConstraints(pg);
   saveAppState();
   renderDiagram();
