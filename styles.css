@@ -3008,3 +3008,118 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .roadmap-panel:not(.hidden) { animation: none; }
 }
+
+/* ==========================================================================
+   TELEFONO — PAGER ORIZZONTALE PER ZONA
+   Una zona = una pagina. Swipe orizzontale con snap, scroll verticale
+   dentro la pagina, niente pan/zoom libero.
+   ========================================================================== */
+.mobile-empty-level { display: none; }
+@media (max-width: 760px) {
+  html, body { height: 100%; overflow: hidden; }
+  body { height: 100dvh; min-height: 100dvh; overflow: hidden; }
+  .viewport {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    overflow-x: auto;
+    overflow-y: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+    cursor: default;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .viewport::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  #diagramContainer { transform: none !important; min-height: 0; height: auto; }
+  #svg-canvas { display: none; }
+  .phases-container { gap: 0; padding: 0; min-height: 0; align-items: flex-start; }
+  .phase-block {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    padding: 0;
+    min-width: 0;
+    width: auto;
+  }
+  .phase-header {
+    position: sticky;
+    left: 0;
+    top: auto;
+    width: 100vw;
+    min-width: 0;
+    z-index: 45;
+    padding: 8px 10px;
+    border-radius: 0;
+    border-top: 0;
+    border-left: 0;
+    border-right: 0;
+    background: rgba(8,13,23,.98);
+    box-shadow: 0 8px 20px -18px #000;
+  }
+  .phase-header-top { gap: 6px; flex-wrap: wrap; }
+  .phase-header-top > div:first-child { flex: 1 1 100%; max-width: 100%; min-width: 0; flex-wrap: wrap; row-gap: 5px; }
+  .phase-header .phase-name-input { font-size: 13px; min-height: 34px; flex: 1 1 140px; min-width: 80px; width: auto; }
+  .phase-header .add-phase-btn { flex: 0 0 auto; }
+  .phase-header .phase-meta { display: none; }
+  .phase-actions { gap: 5px; }
+  .levels-container { gap: 0; align-items: flex-start; }
+  .level-block {
+    flex: 0 0 100vw;
+    width: 100vw;
+    max-width: none;
+    min-width: 0;
+    scroll-snap-align: start;
+    scroll-snap-stop: always;
+    border-radius: 0;
+    border-top: 0;
+    border-right: 0;
+    border-bottom: 0;
+    padding: 10px 10px calc(24px + env(safe-area-inset-bottom));
+    background: transparent;
+  }
+  .level-block > .level-header { position: sticky; top: 0; z-index: 30; background: #0b1322; }
+  .boxes-container { padding: 8px 0 0; }
+  .phase-header .btn, .level-header .btn { min-height: 36px; }
+  .phase-header .icon-btn, .level-header .icon-btn { width: 36px; height: 36px; }
+  .phase-header .add-phase-btn { min-height: 32px; font-size: 11px; }
+  .mobile-empty-level {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    min-height: 60dvh;
+    text-align: center;
+  }
+  .mobile-empty-title { font-size: 14px; font-weight: 750; color: #e2ebfb; }
+  .mobile-empty-body { display: flex; flex: 1 1 auto; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 40dvh; padding: 24px 12px; }
+  .mobile-empty-body p { margin: 0; color: #8fa3c4; font-size: 13px; }
+  .mobile-empty-body .btn { width: 100%; max-width: 280px; min-height: 44px; justify-content: center; }
+  .tab-action-label { display: none; }
+  .tab-actions .btn { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .toolbar-title { display: none; }
+  .focus-bar { padding: 8px 10px; gap: 6px; }
+  .focus-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; width: 100%; margin-left: 0; }
+  .focus-actions .btn { min-height: 40px; justify-content: center; }
+  .toolbar .btn, .tab-bar .btn { min-height: 36px; }
+  .icon-btn { width: 40px; height: 40px; }
+  .space-card { padding: .7rem .75rem; }
+  .space-card .status-chip, .space-card .prio-btn-small { min-height: 32px; }
+  .box-header { gap: 6px; }
+  .box-title-row { min-height: 38px; }
+  .modal-overlay { padding: 0; align-items: flex-end; }
+  .modal { max-width: 100%; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+  .modal-header { padding: 14px 16px; }
+  .modal-close { width: 40px; height: 40px; }
+  .modal-title { font-size: 15px; }
+  .modal form, .modal-content { padding: 0 14px 14px; }
+  .modal .input, .modal select.input, .modal textarea.input { font-size: 16px; min-height: 44px; }
+  .modal .btn { min-height: 42px; }
+  .toolbar-menu-panel button { min-height: 42px; }
+  .prio-menu { min-width: 90px; }
+  .prio-opt { min-height: 36px; font-size: 12px; }
+  .color-menu button { min-width: 34px; min-height: 34px; }
+}

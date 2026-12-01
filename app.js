@@ -1434,6 +1434,7 @@ function findBoxTitle(id){ for(const ph of getCurrentPage().phases) for(const lv
 // ===== PHASE/LEVEL/BOX CRUD =====
 function addNewPhase(){ const pg=getCurrentPage(); const colors=['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3']; const newPhaseId=uid('phase'); pg.phases.push({id:newPhaseId,name:'Fase '+pg.phases.length,color:colors[pg.phases.length%colors.length],status:'todo',levels:[]}); saveAppState(); renderTabs(); renderDiagram(); panToPhase(newPhaseId); }
 function panToPhase(phaseId){
+  if(isMobilePager()){ scrollMobileToPhase(phaseId); return; }
   requestAnimationFrame(()=>{
     const el=document.querySelector(`.phase-block[data-phase-id="${phaseId}"]`);
     if(!el) return;
@@ -2495,6 +2496,8 @@ function applyReorder(normal, failed){
 // ===== FOCUS: DOVE STO LAVORANDO ORA =====
 // Il focus e' personale (resta su questo browser) e indica il punto esatto
 // della gerarchia su cui si sta lavorando: fase > zona > modifica > parte.
+const MOBILE_PAGER_MQ = window.matchMedia('(max-width: 760px)');
+function isMobilePager(){ return MOBILE_PAGER_MQ.matches; }
 const FOCUS_KINDS = ['phase','level','box','conn'];
 let focusState = null;
 let focusIsolation = false;
@@ -2643,12 +2646,38 @@ function focusTargetElement(f) {
   return document.getElementById('space-' + f.conn.id);
 }
 
+function scrollMobilePage(page, smooth){
+  const vp = document.getElementById('viewport');
+  if (!vp || !page) return;
+  const vr = vp.getBoundingClientRect();
+  const pr = page.getBoundingClientRect();
+  const left = vp.scrollLeft + pr.left - vr.left;
+  vp.scrollTo({ left: Math.max(0, left), behavior: smooth ? 'smooth' : 'auto' });
+}
+function scrollMobileToPhase(phaseId){
+  requestAnimationFrame(()=>{
+    const ph = document.querySelector(`.phase-block[data-phase-id="${phaseId}"]`);
+    if (!ph) return;
+    const page = ph.querySelector('.level-block[data-level-id], .mobile-empty-level') || ph;
+    scrollMobilePage(page, false);
+  });
+}
 function goToFocus(silent, accountRoadmap) {
   const f = resolveFocus(getCurrentPage());
   if (!f) { if (!silent) showToast('Nessun focus impostato', 'info'); return; }
   if (accountRoadmap !== false && roadmapOpen && window.innerWidth < 900) closeRoadmap();
   const el = focusTargetElement(f);
   if (!el) return;
+  if (isMobilePager()) {
+    const phaseFocus = el.classList.contains('phase-block');
+    const page = el.closest('.level-block') || (phaseFocus ? el.querySelector('.level-block[data-level-id], .mobile-empty-level') : null);
+    if (page) scrollMobilePage(page, false);
+    const target = phaseFocus ? page : el;
+    if (target) setTimeout(()=>target.scrollIntoView({ behavior:'smooth', block: phaseFocus || f.kind === 'level' ? 'start' : 'center', inline:'nearest' }), 120);
+    el.classList.add('focus-pulse');
+    setTimeout(() => el.classList.remove('focus-pulse'), 900);
+    return;
+  }
   const vp = document.getElementById('viewport');
   const vr = vp.getBoundingClientRect();
   const r = el.getBoundingClientRect();
@@ -2995,6 +3024,12 @@ function renderDiagram(){
       lvBlock.appendChild(boxesDiv);
       lvCont.appendChild(lvBlock);
     });
+    if(ph.levels.length===0){
+      const empty=document.createElement('div');
+      empty.className='level-block mobile-empty-level';
+      empty.innerHTML=`<div class="level-header"><div class="level-head-left"><div class="mobile-empty-title">Nessuna zona</div></div></div><div class="mobile-empty-body"><p>Questa fase non ha ancora zone.</p>${pi===pg.phases.length-1&&pi!==0?`<button type="button" class="btn btn-primary" onclick="addLevelToPhase('${ph.id}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Aggiungi zona</button>`:''}</div>`;
+      lvCont.appendChild(empty);
+    }
     phBlock.appendChild(lvCont);
     phasesDiv.appendChild(phBlock);
   });
@@ -3196,6 +3231,33 @@ let isPanning = false;
 let startX = 0, startY = 0;
 let pendingRedraw = false;
 let panDeltaX = 0, panDeltaY = 0;
+let mobilePagerWasActive = isMobilePager();
+let mobilePageIndex = -1;
+
+function mobilePagerIndex(){
+  const vp = document.getElementById('viewport');
+  if(!vp) return 0;
+  return Math.round(vp.scrollLeft / Math.max(1, vp.clientWidth));
+}
+function handleMobilePagerScroll(){
+  if(!isMobilePager()){ mobilePageIndex = -1; return; }
+  const idx = mobilePagerIndex();
+  if(idx === mobilePageIndex) return;
+  mobilePageIndex = idx;
+  const vp = document.getElementById('viewport');
+  if(vp && vp.scrollTop !== 0) vp.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function syncMobilePagerMode(){
+  const now = isMobilePager();
+  if(now === mobilePagerWasActive) return;
+  mobilePagerWasActive = now;
+  mobilePageIndex = -1;
+  scale = 1; panX = 0; panY = 0; panDeltaX = 0; panDeltaY = 0;
+  const vp = document.getElementById('viewport');
+  if(vp) vp.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+  updateTransform();
+}
 
 // Limiti e sensibilità dello zoom
 const MIN_SCALE = 0.2;
@@ -3206,7 +3268,9 @@ function clampScale(value){ return Math.min(Math.max(MIN_SCALE, value), MAX_SCAL
 
 function updateTransform(){
   const cont = document.getElementById('diagramContainer');
-  if(cont) cont.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
+  if(!cont) return;
+  if(isMobilePager()){ cont.style.transform = 'none'; return; }
+  cont.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
 }
 
 // Ridisegna le strade al massimo una volta per frame (pan e zoom fluidi)
@@ -3218,6 +3282,7 @@ function scheduleConnectionsRedraw(){
 
 // Zoom mantenendo sotto il puntatore lo stesso punto del diagramma
 function zoomAt(newScale, clientX, clientY){
+  if(isMobilePager()) return;
   const target = clampScale(newScale);
   if(Math.abs(target - scale) < 0.0001) return;
   const rect = document.getElementById('viewport').getBoundingClientRect();
@@ -3246,6 +3311,7 @@ function resetZoom(){
 }
 
 function startPan(e){
+  if(isMobilePager()) return;
   if(e.button !== 0) return;
   if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('.modal-overlay') || e.target.closest('button') || e.target.closest('input') || e.target.closest('.box-title-row') || e.target.closest('.level-title')) return;
   isPanning = true;
@@ -3303,6 +3369,7 @@ function endPan(){
 
 // Lo zoom avviene con la rotella del mouse (e col pinch del trackpad)
 document.getElementById('viewport').addEventListener('wheel', function(e){
+  if(isMobilePager()) return;
   e.preventDefault();
   closeAllPriorityMenus();
   const factor = e.deltaY > 0 ? 1 / ZOOM_FACTOR : ZOOM_FACTOR;
@@ -3320,7 +3387,11 @@ viewportEl.addEventListener('pointerup', endPan);
 viewportEl.addEventListener('pointercancel', endPan);
 
 // Doppio click sullo sfondo: reimposta la vista
+document.getElementById('viewport').addEventListener('scroll', function(){
+  handleMobilePagerScroll();
+}, { passive: true });
 document.getElementById('viewport').addEventListener('dblclick', function(e){
+  if(isMobilePager()) return;
   if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('button') || e.target.closest('input') || e.target.closest('.modal-overlay')) return;
   resetZoom();
 });
@@ -3337,7 +3408,7 @@ function syncStickyOffsets(){
 }
 
 // ===== EVENTS =====
-window.addEventListener('resize', ()=>{ drawSVGConnections(); syncStickyOffsets(); });
+window.addEventListener('resize', ()=>{ syncMobilePagerMode(); drawSVGConnections(); syncStickyOffsets(); });
 document.addEventListener('DOMContentLoaded', ()=>{
   const storedName = (localStorage.getItem('user_display_name') || '').trim();
   prefillSupabaseBar();
