@@ -2143,7 +2143,7 @@ function openSpaceModal(cid){ const pg=getCurrentPage(); const c=pg.connections.
   const alignedValues=[];
   for(let i=0;i<5;i++){ const tv=c.tableValues[i]; alignedValues.push({name:globalNames[i],value:tv?tv.value:''}); }
   c.tableValues=alignedValues;
-  const cont=document.getElementById('tableInputs'); cont.innerHTML=''; c.tableValues.forEach((tv,i)=>{ cont.innerHTML+=`<div class="table-input-row"><input type="text" value="${escapeHtml(tv.name)}" placeholder="Nome ${i+1}" onchange="updateTableField('${cid}',${i},'name',this.value)" class="input"><input type="text" value="${escapeHtml(tv.value)}" placeholder="Valore ${i+1}" onchange="updateTableField('${cid}',${i},'value',this.value)" class="input"></div>`; }); const m=document.getElementById('spaceModal'); m.classList.remove('hidden'); m.classList.add('open'); }
+  const cont=document.getElementById('tableInputs'); cont.innerHTML=''; c.tableValues.forEach((tv,i)=>{ cont.innerHTML+=`<div class="table-input-row"><span class="table-input-index">${i+1}</span><input type="text" value="${escapeHtml(tv.name)}" placeholder="Nome ${i+1}" onchange="updateTableField('${cid}',${i},'name',this.value)" class="input"><input type="text" value="${escapeHtml(tv.value)}" placeholder="Valore ${i+1}" onchange="updateTableField('${cid}',${i},'value',this.value)" class="input"></div>`; }); const m=document.getElementById('spaceModal'); m.classList.remove('hidden'); m.classList.add('open'); }
 function closeSpaceModal(){ const m=document.getElementById('spaceModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function updateTableField(cid,i,field,val){
   const c=getCurrentPage().connections.find(x=>x.id===cid);
@@ -2393,7 +2393,7 @@ function toggleConnectionFromManager(sid,tid){
 }
 
 // ===== SETTINGS MODAL =====
-function openSettingsModal(){ const cont=document.getElementById('settingsParamInputs'); cont.innerHTML=''; getGlobalNames().forEach((n,i)=>{ cont.innerHTML+=`<div class="table-input-row"><span style="display:flex;align-items:center;width:2rem;font-size:.65rem;color:var(--muted);justify-content:flex-end">${i+1}.</span><input type="text" value="${escapeHtml(n)}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input" style="flex:1"></div>`; }); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
+function openSettingsModal(){ const cont=document.getElementById('settingsParamInputs'); cont.innerHTML=''; getGlobalNames().forEach((n,i)=>{ cont.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`; }); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
 function closeSettingsModal(){ const modal=document.getElementById('settingsModal'); modal.classList.remove('open'); setTimeout(()=>{ modal.classList.add('hidden'); }, 200); }
 function updateGlobalParamName(i,v){ renameParamEverywhere(i,v); }
 // Anteprima mentre si scrive: aggiorna subito tutti i nomi in memoria,
@@ -2425,7 +2425,7 @@ function resetSettingsToDefault(){
   if(c){
     c.innerHTML='';
     appState.tableParamNames.forEach((n,i)=>{
-      c.innerHTML+=`<div class="table-input-row"><span style="display:flex;align-items:center;width:2rem;font-size:.65rem;color:var(--muted);justify-content:flex-end">${i+1}.</span><input type="text" value="${escapeHtml(n)}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input" style="flex:1"></div>`;
+      c.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`;
     });
   }
   saveAppState();
