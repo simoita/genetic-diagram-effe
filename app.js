@@ -1238,12 +1238,11 @@ function renameParamEverywhere(index, rawName, opts) {
 }
 const getCurrentPage = () => appState.pages[appState.activePageIndex] || appState.pages[0];
 const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.phases)) return map; pg.phases.forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach(b=>map.set(b.id,{box:b,phase:ph,phaseIdx:pi,level:lv,levelIdx:li})))); return map; };
-const partScore = c => c.failed ? 0 : (Number(c.score)||0);
+const partScore = c => normalizeStatus(c && c.status)==='failed' ? 0 : (Number(c.score)||0);
 const saveAppState = () => {
   try { persistParamNamesToStorage(appState && appState.tableParamNames); } catch (e) {}
   const currentPage = (appState && Array.isArray(appState.pages) && appState.pages[appState.activePageIndex]) || null;
-  if (currentPage) enforcePriorityConstraints(currentPage);
-  if (currentPage) enforceStatusConstraints(currentPage);
+  if (currentPage) { migrateLegacyPriorities(currentPage); enforceStatusConstraints(currentPage); recalculatePriorities(currentPage); }
   lastLocalChangeAt = Date.now();
   const changed = captureLocalChanges();
   if (changed > 0) localDocWasBlank = false;
@@ -1278,12 +1277,12 @@ function createDefaultPage(name){
   return {
     id:uid('page'), name:name,
     connections:[
-      {id:c1,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1a,file:'variante_alpha.py',priority:'p1',status:'todo',score:95,notes:'Strada principale',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:0},
-      {id:c2,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1b,file:'variante_beta.py',priority:'p1',status:'todo',score:70,notes:'Strada secondaria',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:1}
+      {id:c1,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1a,file:'variante_alpha.py',priority:null,status:'todo',score:95,notes:'Strada principale',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:0},
+      {id:c2,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1b,file:'variante_beta.py',priority:null,status:'todo',score:70,notes:'Strada secondaria',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:1}
     ],
     phases:[
-      {id:uid('phase'),name:'Fase 0 (Partenza)',color:'#ff0000',status:'done',levels:[{id:uid('level'),name:'Zona 1',status:'done',boxes:[{id:p0,title:'Radice Iniziale A0',priority:'p1',status:'todo'}]}]},
-      {id:uid('phase'),name:'Fase 1',color:'#00ff00',status:'todo',levels:[{id:uid('level'),name:'Zona 1',status:'todo',boxes:[{id:p1a,title:'Modifica Alpha',priority:'p1',status:'todo'},{id:p1b,title:'Modifica Beta',priority:'p2',status:'todo'}]}]}
+      {id:uid('phase'),name:'Fase 0 (Partenza)',color:'#ff0000',status:'done',levels:[{id:uid('level'),name:'Zona 1',status:'done',boxes:[{id:p0,title:'Radice Iniziale A0',priority:null,status:'todo'}]}]},
+      {id:uid('phase'),name:'Fase 1',color:'#00ff00',status:'todo',levels:[{id:uid('level'),name:'Zona 1',status:'todo',boxes:[{id:p1a,title:'Modifica Alpha',priority:null,status:'todo'},{id:p1b,title:'Modifica Beta',priority:null,status:'todo'}]}]}
     ]
   };
 }
@@ -1456,12 +1455,12 @@ function createBidirectionalConnectionsForLevel(pg, phase, newLevel){
   if(li>0) newLevel.boxes.forEach(nb=>connectLevelToBox(pg, phase.levels[li-1], nb));
   if(li<phase.levels.length-1) newLevel.boxes.forEach(nb=>connectBoxToLevel(pg, nb, phase.levels[li+1]));
 }
-function addBoxToLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return } const lv=p.levels.find(x=>x.id===lid); if(!lv) return; const li=p.levels.indexOf(lv); let prevBoxes=[]; if(li>0) prevBoxes=p.levels[li-1].boxes; else { const pp=pg.phases[phaseIdx-1]; if(pp&&pp.levels.length) prevBoxes=pp.levels[pp.levels.length-1].boxes; } if(prevBoxes.length===0){ alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.'); return } const n=lv.boxes.length+1; const newBox={id:uid('box'),title:'Nodo #'+n,priority:'p1',status:'todo'}; lv.boxes.push(newBox); createBidirectionalConnectionsWithinPhase(pg, p, lv, newBox); if(li===0) createConnectionsFromPreviousPhases(pg, newBox.id); connectBoxToNextPhase(pg, p, lv, newBox); ensureAutomaticCombinations(); showToast('Modifica creata con '+pg.connections.filter(c=>c.targetBoxId===newBox.id&&!c.disconnected).length+' parti','success'); saveAppState(); renderDiagram(); }
+function addBoxToLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return } const lv=p.levels.find(x=>x.id===lid); if(!lv) return; const li=p.levels.indexOf(lv); let prevBoxes=[]; if(li>0) prevBoxes=p.levels[li-1].boxes; else { const pp=pg.phases[phaseIdx-1]; if(pp&&pp.levels.length) prevBoxes=pp.levels[pp.levels.length-1].boxes; } if(prevBoxes.length===0){ alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.'); return } const n=lv.boxes.length+1; const newBox={id:uid('box'),title:'Nodo #'+n,priority:null,status:'todo'}; lv.boxes.push(newBox); createBidirectionalConnectionsWithinPhase(pg, p, lv, newBox); if(li===0) createConnectionsFromPreviousPhases(pg, newBox.id); connectBoxToNextPhase(pg, p, lv, newBox); ensureAutomaticCombinations(); showToast('Modifica creata con '+pg.connections.filter(c=>c.targetBoxId===newBox.id&&!c.disconnected).length+' parti','success'); saveAppState(); renderDiagram(); }
 // Numero di parti attivi (strade in entrata) di una modifica
 // Una modifica fallita non produce parti: le sue uscite non contano
 function failedBoxIds(pg){
   const s=new Set();
-  pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>{ if((b.priority||'p1')==='failed') s.add(b.id); })));
+  pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>{ if(normalizeStatus(b.status)==='failed') s.add(b.id); })));
   return s;
 }
 function isRootBox(pg, boxId){
@@ -1481,10 +1480,11 @@ function boxSpaces(pg, boxId){
 // Ogni parte è un'uscita verso la zona successiva; una modifica radice vale 1 uscita
 function outletIndexes(pg, boxId){
   const spaces=boxSpaces(pg, boxId);
-  if(!spaces.length) return isRootBox(pg, boxId) ? [0] : [];
   const failed=failedBoxIds(pg);
+  if(failed.has(boxId)) return [];
+  if(!spaces.length) return isRootBox(pg, boxId) ? [0] : [];
   const idx=[];
-  spaces.forEach((c,i)=>{ if(!c.failed && !c.disconnected && !failed.has(c.srcBoxId)) idx.push(i); });
+  spaces.forEach((c,i)=>{ if(normalizeStatus(c.status)!=='failed' && !c.disconnected && !failed.has(c.srcBoxId)) idx.push(i); });
   return idx;
 }
 function boxOutletCount(pg, boxId){
@@ -1556,13 +1556,13 @@ function renameAllPartFiles(pg){
 function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
   if(!prevLevel || !targetBox) return;
   prevLevel.boxes.forEach(srcBox=>{
-    if((srcBox.priority||'p1')==='failed') return;
+    if(normalizeStatus(srcBox.status)==='failed') return;
     outletIndexes(pg, srcBox.id).forEach(outlet=>{
       const existing=pg.connections.find(c=>c.srcBoxId===srcBox.id && (c.srcSpaceIndex||0)===outlet && c.targetBoxId===targetBox.id);
       if(existing){ if(!onlyMissing) existing.disconnected=false; return; }
       pg.connections.push({
         id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
-        file:autoRoadFileName(srcBox,targetBox), priority:srcBox.priority||'p1',
+        file:autoRoadFileName(srcBox,targetBox), priority:null,
         score:50, notes:'', disconnected:false, status:'todo',
         tableValues:createDefaultTableValues(),
         _multiIndex:boxSpaceCount(pg,targetBox.id)
@@ -1580,7 +1580,7 @@ function connectBoxToLevel(pg, srcBox, nextLevel){
       if(existing){ existing.disconnected=false; return; }
       pg.connections.push({
         id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:tgtBox.id,
-        file:autoRoadFileName(srcBox,tgtBox), priority:srcBox.priority||'p1',
+        file:autoRoadFileName(srcBox,tgtBox), priority:null,
         score:50, notes:'', disconnected:false, status:'todo',
         tableValues:createDefaultTableValues(),
         _multiIndex:boxSpaceCount(pg,tgtBox.id)
@@ -1654,7 +1654,8 @@ function saveLevelDetails(e){
 // Ordine delle parti: punteggio piu alto in cima, parti fallite in fondo (0 punti)
 function orderedBoxParts(pg, boxId){
   return boxSpaces(pg, boxId).slice().sort((a,b)=>{
-    if(!!a.failed !== !!b.failed) return a.failed?1:-1;
+    const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
+    if(af !== bf) return af?1:-1;
     const d=partScore(b)-partScore(a);
     if(d) return d;
     return (a._multiIndex||0)-(b._multiIndex||0);
@@ -1692,60 +1693,197 @@ function pruneAndRebuild(pg){
   });
   ensureAutomaticCombinations();
 }
-// Ricalcola le parti a valle dopo un cambio di priorita (le fallite non contano)
-function applyPriorityCascade(pg, box){
-  if((box.priority||'p1')==='failed') pg.connections=pg.connections.filter(c=>c.srcBoxId!==box.id);
-  pruneAndRebuild(pg);
+// ===== PRIORITÀ AUTOMATICHE =====
+// Le modifiche hanno un rango 1..N dentro la zona, determinato dall'ordine
+// visualizzato. Le parti moltiplicano il rango della modifica con la priorità
+// della parte da cui derivano. Le fallite non hanno priorità.
+const PRIORITY_PALETTE = [
+  {color:'#22c55e', rgb:'34,197,94'},
+  {color:'#3b82f6', rgb:'59,130,246'},
+  {color:'#a855f7', rgb:'168,85,247'},
+  {color:'#eab308', rgb:'234,179,8'},
+  {color:'#f97316', rgb:'249,115,22'},
+  {color:'#ec4899', rgb:'236,72,153'},
+  {color:'#06b6d4', rgb:'6,182,212'},
+  {color:'#14b8a6', rgb:'20,184,166'},
+  {color:'#6366f1', rgb:'99,102,241'},
+  {color:'#84cc16', rgb:'132,204,22'},
+  {color:'#f43f5e', rgb:'244,63,94'},
+  {color:'#0ea5e9', rgb:'14,165,233'}
+];
+function priorityPaletteEntry(rank){
+  const n=Number(rank);
+  if(!Number.isFinite(n)||n<1) return null;
+  return PRIORITY_PALETTE[Math.min(PRIORITY_PALETTE.length, Math.floor(n))-1]||null;
 }
-// ===== VINCOLI DI PRIORITÀ =====
-// Ordine: P1 (alta) -> P2 -> P3 -> P4 -> FAIL. Una parte non può superare
-// la priorità della modifica che la contiene né quella della parte a monte.
-function prioRank(p){ return p==='failed'?5:p==='p4'?4:p==='p3'?3:p==='p2'?2:1; }
-function prioFromRank(r){ return r>=5?'failed':'p'+Math.max(1,Math.min(4,r)); }
-function prioLabel(r){ return r>=5?'FAIL':'P'+r; }
-function effectivePrio(x){ if(!x) return 'p1'; return x.failed?'failed':(x.priority||'p1'); }
-// ===== STATI: DA FARE / IN CORSO / COMPLETATA =====
-const STATUS_VALUES=['todo','in-progress','done'];
+function priorityColorForRank(rank){
+  const p=priorityPaletteEntry(rank);
+  return p?p.color:'#94a3b8';
+}
+function prioritySoftForRank(rank){
+  const p=priorityPaletteEntry(rank);
+  return p?'rgba('+p.rgb+',.14)':'rgba(148,163,184,.12)';
+}
+function priorityBorderForRank(rank){
+  const p=priorityPaletteEntry(rank);
+  return p?'rgba('+p.rgb+',.45)':'rgba(148,163,184,.35)';
+}
+function priorityBandValue(value,max){
+  const v=Number(value), m=Number(max);
+  if(!Number.isFinite(v)||v<=0||!Number.isFinite(m)||m<=0) return 0;
+  // La zona viene divisa in 6 intervalli; per massimi piccoli l'intervallo
+  // minimo resta 1, così le priorità basse non finiscono tutte nell'ultima fascia.
+  const interval=Math.max(1,m/6);
+  return Math.max(1,Math.min(6,Math.ceil(v/interval-1e-9)));
+}
+function priorityBandColor(band){
+  const b=Number(band);
+  return b>=1&&b<=6 ? PRIORITY_PALETTE[b-1].color : '#94a3b8';
+}
+function priorityMaps(pg){
+  const index=buildBoxIndex(pg);
+  const maxByLevel=new Map();
+  (pg.connections||[]).forEach(c=>{
+    if(c.disconnected) return;
+    const info=index.get(c.targetBoxId);
+    const value=Number(c.priority);
+    if(!info||!Number.isFinite(value)||value<=0) return;
+    const old=maxByLevel.get(info.level.id)||0;
+    if(value>old) maxByLevel.set(info.level.id,value);
+  });
+  const bandByPart=new Map();
+  (pg.connections||[]).forEach(c=>{
+    if(c.disconnected) return;
+    const info=index.get(c.targetBoxId);
+    const max=info?(maxByLevel.get(info.level.id)||0):0;
+    bandByPart.set(c.id,priorityBandValue(c.priority,max));
+  });
+  return {maxByLevel,bandByPart,index};
+}
+function migrateLegacyPriorities(pg){
+  if(!pg||!Array.isArray(pg.phases)) return false;
+  let changed=false;
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(b=>{
+    const st=normalizeStatus(b.status);
+    if(b.status!==st){ b.status=st; changed=true; }
+    if(b.failed){
+      b.failed=false;
+      if(b.status!=='failed'){ b.status='failed'; }
+      changed=true;
+    }
+    if(b.priority==='failed'){
+      if(b.status!=='failed'){ b.status='failed'; changed=true; }
+    }
+    if(b.status==='failed' && b.priority!==null){ b.priority=null; changed=true; }
+  })));
+  (pg.connections||[]).forEach(c=>{
+    const st=normalizeStatus(c.status);
+    if(c.status!==st){ c.status=st; changed=true; }
+    if(c.failed){
+      c.failed=false;
+      if(c.status!=='failed'){ c.status='failed'; }
+      changed=true;
+    }
+    if(c.priority==='failed' && c.status!=='failed'){ c.status='failed'; changed=true; }
+    if(c.status==='failed' && c.priority!==null){ c.priority=null; changed=true; }
+  });
+  return changed;
+}
+// Riallinea ranghi delle modifiche e priorità derivate delle parti.
+function recalculatePriorities(pg){
+  if(!pg||!Array.isArray(pg.phases)) return false;
+  let changed=migrateLegacyPriorities(pg);
+  if(enforceStatusConstraints(pg)) changed=true;
+
+  // Le modifiche attive stanno in alto nell'ordine della zona; le fallite in fondo.
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    const active=[], failed=[];
+    (lv.boxes||[]).forEach(b=>{ if(normalizeStatus(b.status)==='failed') failed.push(b); else active.push(b); });
+    const ordered=[...active,...failed];
+    if((lv.boxes||[]).length!==ordered.length || (lv.boxes||[]).some((b,i)=>b!==ordered[i])){ lv.boxes=ordered; changed=true; }
+    active.forEach((b,i)=>{
+      const rank=i+1;
+      if(b.priority!==rank){ b.priority=rank; changed=true; }
+    });
+    failed.forEach(b=>{ if(b.priority!==null){ b.priority=null; changed=true; } });
+  }));
+
+  reindexAllBoxParts(pg);
+  const index=buildBoxIndex(pg);
+  const valueById=new Map();
+
+  // Le strade valide vanno solo alla zona successiva: elaborando le zone in
+  // ordine, la priorità della parte a monte è già disponibile.
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    (lv.boxes||[]).forEach(box=>{
+      const targetFailed=normalizeStatus(box.status)==='failed';
+      const targetRank=targetFailed?null:(Number(box.priority)||null);
+      (pg.connections||[]).forEach(c=>{
+        if(c.targetBoxId!==box.id) return;
+        const srcPart=sourcePartOf(pg,c);
+        const srcInfo=index.get(c.srcBoxId)||null;
+        const sourceFailed=(srcInfo&&normalizeStatus(srcInfo.box.status)==='failed') || (srcPart&&normalizeStatus(srcPart.status)==='failed');
+        let sourceValue=null;
+        if(srcPart) sourceValue=valueById.has(srcPart.id)?valueById.get(srcPart.id):null;
+        else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
+        else sourceValue=1;
+        const value=(!c.disconnected && !targetFailed && targetRank!==null && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue)) ? sourceValue*targetRank : null;
+        if(c.priority!==value){ c.priority=value; changed=true; }
+        if(value!==null) valueById.set(c.id,value);
+      });
+    });
+  }));
+  return changed;
+}
+// ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
+const STATUS_VALUES=['todo','in-progress','done','failed'];
 function normalizeStatus(s){ return STATUS_VALUES.includes(s)?s:'todo'; }
-function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':'Da fare'; }
+function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':s==='failed'?'Fallito':'Da fare'; }
 function nextStatus(s){ const i=STATUS_VALUES.indexOf(normalizeStatus(s)); return STATUS_VALUES[(i+1)%STATUS_VALUES.length]; }
 function statusChipMarkup(status, onclick, titlePrefix){
   const s=normalizeStatus(status);
   return `<button type="button" class="status-chip status-${s}" onclick="event.stopPropagation();${onclick}" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}"><span class="status-dot"></span>${statusLabel(s)}</button>`;
 }
-// La cascata degli stati scende lungo tutta la gerarchia:
-// fase completata -> zone, modifiche e parti completate;
-// zona completata -> modifiche e parti completate;
-// modifica completata -> tutte le sue parti completate.
+function statusSelectMarkup(status, kind, id, titlePrefix){
+  const s=normalizeStatus(status);
+  const options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
+  return `<select class="status-select status-${s}" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
+}
+// La cascata scende lungo la gerarchia. Fatto e fallito sono stati del padre:
+// se il padre è fallito, tutte le parti sotto sono fallite; se è fatto, sono fatte.
 function enforceStatusConstraints(pg){
   if(!pg||!Array.isArray(pg.phases)||!Array.isArray(pg.connections)) return false;
   let changed=false;
-  const boxInfo=new Map();
+  const force=(ent,status)=>{
+    if(!ent) return;
+    const current=normalizeStatus(ent.status);
+    if(ent.status!==current){ ent.status=current; changed=true; }
+    if(status && ent.status!==status){ ent.status=status; changed=true; }
+  };
+  // Fatto completa i figli ancora aperti; il fallito resta visibile anche
+  // dentro una zona o modifica completata. Un padre fallito li fa fallire tutti.
+  const forceFromParent=(ent,parentStatus)=>{
+    if(!ent) return;
+    if(parentStatus==='failed') force(ent,'failed');
+    else if(parentStatus==='done' && normalizeStatus(ent.status)!=='failed') force(ent,'done');
+  };
   pg.phases.forEach(ph=>{
-    const pst=normalizeStatus(ph.status);
-    if(ph.status!==pst){ ph.status=pst; changed=true; }
-    const phaseDone=pst==='done';
+    force(ph);
     (ph.levels||[]).forEach(lv=>{
-      const lst=normalizeStatus(lv.status);
-      if(lv.status!==lst){ lv.status=lst; changed=true; }
-      if(phaseDone && lv.status!=='done'){ lv.status='done'; changed=true; }
-      const levelDone=phaseDone||lv.status==='done';
+      force(lv);
+      forceFromParent(lv,ph.status);
       (lv.boxes||[]).forEach(b=>{
-        const bst=normalizeStatus(b.status);
-        if(b.status!==bst){ b.status=bst; changed=true; }
-        if(levelDone && b.status!=='done'){ b.status='done'; changed=true; }
-        boxInfo.set(b.id,{box:b,phase:ph,level:lv,phaseDone,levelDone});
+        force(b);
+        forceFromParent(b,lv.status);
+        pg.connections.forEach(c=>{
+          if(c.targetBoxId!==b.id) return;
+          force(c);
+          forceFromParent(c,b.status);
+        });
       });
     });
   });
-  pg.connections.forEach(c=>{
-    const cst=normalizeStatus(c.status);
-    if(c.status!==cst){ c.status=cst; changed=true; }
-    const info=boxInfo.get(c.targetBoxId);
-    if(info && (info.phaseDone || info.levelDone || info.box.status==='done') && c.status!=='done'){
-      c.status='done'; changed=true;
-    }
-  });
+  pg.connections.forEach(c=>force(c));
   return changed;
 }
 function sourcePartOf(pg, part){
@@ -1753,45 +1891,6 @@ function sourcePartOf(pg, part){
   const parts=boxSpaces(pg, part.srcBoxId);
   if(!parts.length) return null;
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
-}
-function partMaxRank(pg, part, boxPrio){
-  let r=prioRank(boxPrio);
-  const src=sourcePartOf(pg, part);
-  if(src) r=Math.max(r, prioRank(effectivePrio(src)));
-  return r;
-}
-function enforcePriorityConstraints(pg){
-  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return false;
-  const boxes=new Map();
-  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(b=>boxes.set(b.id,b))));
-  let changed=false;
-  const passes=Math.max(1, pg.connections.length+1);
-  for(let pass=0; pass<passes; pass++){
-    let passChanged=false;
-    for(const c of pg.connections){
-      if(c.disconnected) continue;
-      const box=boxes.get(c.targetBoxId);
-      if(!box) continue;
-      const allowed=partMaxRank(pg, c, box.priority||'p1');
-      if(prioRank(effectivePrio(c))>=allowed) continue;
-      const next=prioFromRank(allowed);
-      if(next==='failed'){
-        if(!c.failed || c.priority!=='failed'){ c.failed=true; c.priority='failed'; changed=true; passChanged=true; }
-      } else if(c.failed || c.priority!==next){
-        c.failed=false; c.priority=next; changed=true; passChanged=true;
-      }
-    }
-    if(!passChanged) break;
-  }
-  return changed;
-}
-function partPriorityMenuMarkup(cid, allowedRank){
-  const hint=allowedRank>1?`<div class='prio-limit'>${allowedRank>=5?'Solo FAIL':'Max P'+allowedRank}</div>`:'';
-  return hint+['p1','p2','p3','p4','failed'].map(p=>{
-    const disabled=prioRank(p)<allowedRank;
-    const label=p==='failed'?'FAIL':p.toUpperCase();
-    return `<button class='prio-opt'${disabled?' disabled':''} title='${disabled?'Non può superare la priorità della modifica o della parte a monte':'Imposta priorità '+label}' onclick="event.stopPropagation();setPartPriority('${cid}','${p}')">${label}</button>`;
-  }).join('');
 }
 // Una parte fallita non si collega piu alle parti delle zone successive
 function applySpaceFailureCascade(pg, part){
@@ -1888,7 +1987,7 @@ function toggleFailReasonField(groupId, show) {
 function propagateFailReasonToParts(pg, boxId, reason) {
   if (!pg || !reason) return;
   (pg.connections || []).forEach(c => {
-    if (c.targetBoxId === boxId && c.failed && !c.failReason) c.failReason = reason;
+    if (c.targetBoxId === boxId && normalizeStatus(c.status)==='failed' && !c.failReason) c.failReason = reason;
   });
 }
 
@@ -1910,13 +2009,13 @@ function saveFailReason(e) {
 }
 
 // ===== BOX DETAIL MODAL =====
-function openBoxTitleModal(bid){ const pg=getCurrentPage(); let box=null; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ box=b; break } } if(!box) return; document.getElementById('editBoxId').value=bid; document.getElementById('editBoxTitle').value=box.title||''; document.getElementById('editBoxDesc').value=box.description||''; document.getElementById('editBoxPriority').value=box.priority||'p1'; document.getElementById('editBoxFailReason').value=box.failReason||''; document.getElementById('editBoxStatus').value=normalizeStatus(box.status); toggleFailReasonField('editBoxFailReasonGroup',(box.priority||'p1')==='failed');
+function openBoxTitleModal(bid){ const pg=getCurrentPage(); let box=null; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ box=b; break } } if(!box) return; const st=normalizeStatus(box.status); document.getElementById('editBoxId').value=bid; document.getElementById('editBoxTitle').value=box.title||''; document.getElementById('editBoxDesc').value=box.description||''; document.getElementById('editBoxPriority').value=st==='failed'?'Fallita · nessuna priorità':(box.priority!=null?'P'+box.priority:'—'); document.getElementById('editBoxFailReason').value=box.failReason||''; document.getElementById('editBoxStatus').value=st; toggleFailReasonField('editBoxFailReasonGroup',st==='failed');
   const m=document.getElementById('boxModal'); m.classList.remove('hidden'); m.classList.add('open'); }
 function closeBoxModal(){ const m=document.getElementById('boxModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
-function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const np=document.getElementById('editBoxPriority').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=boxStatusEl?boxStatusEl.value:'todo'; let box=null, before='p1'; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ before=b.priority||'p1'; b.title=nt; b.description=nd; b.priority=np; b.status=nstatus; b.failReason=nfr; box=b; break } } if(box && before!==np) applyPriorityCascade(pg, box); enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && np==='failed' && before!=='failed'){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
+function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=normalizeStatus(boxStatusEl?boxStatusEl.value:'todo'); let box=null, wasFailed=false; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ wasFailed=normalizeStatus(b.status)==='failed'; b.title=nt; b.description=nd; b.status=nstatus; b.failReason=nfr; box=b; break } } enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && nstatus==='failed' && !wasFailed){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
 
 // ===== SPACE MODAL =====
-function openSpaceModal(cid){ const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid); if(!c) return; document.getElementById('spaceConnId').value=cid; document.getElementById('spaceFailed').checked=!!c.failed; document.getElementById('spaceFile').value=c.file||''; document.getElementById('spaceScore').value=c.score??0; document.getElementById('spaceNotes').value=c.notes||''; document.getElementById('spaceFailReason').value=c.failReason||''; document.getElementById('spaceStatus').value=normalizeStatus(c.status); toggleFailReasonField('spaceFailReasonGroup',!!c.failed); document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId); document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId); if(!c.tableValues||c.tableValues.length<5) c.tableValues=createDefaultTableValues();
+function openSpaceModal(cid){ const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid); if(!c) return; const st=normalizeStatus(c.status); document.getElementById('spaceConnId').value=cid; document.getElementById('spaceFile').value=c.file||''; document.getElementById('spaceScore').value=c.score??0; document.getElementById('spaceNotes').value=c.notes||''; document.getElementById('spaceFailReason').value=c.failReason||''; document.getElementById('spaceStatus').value=st; toggleFailReasonField('spaceFailReasonGroup',st==='failed'); document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId); document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId); if(!c.tableValues||c.tableValues.length<5) c.tableValues=createDefaultTableValues();
   // I nomi sono globali: mostra sempre quelli correnti, anche per le parti
   // create prima di una rinomina.
   const globalNames=getGlobalNames();
@@ -1947,18 +2046,17 @@ function saveSpaceForm(e){
   const pg=getCurrentPage();
   const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
-  const wasFailed=!!c.failed;
+  const wasFailed=normalizeStatus(c.status)==='failed';
   const spaceReasonEl=document.getElementById('spaceFailReason');
   if(spaceReasonEl) c.failReason=spaceReasonEl.value.trim();
   const spaceStatusEl=document.getElementById('spaceStatus');
-  if(spaceStatusEl) c.status=spaceStatusEl.value;
-  c.failed=document.getElementById('spaceFailed').checked;
+  if(spaceStatusEl) c.status=normalizeStatus(spaceStatusEl.value);
   c.score=parseFloat(document.getElementById('spaceScore').value)||0;
   c.notes=document.getElementById('spaceNotes').value;
-  if(wasFailed!==!!c.failed) applySpaceFailureCascade(pg, c);
   enforceStatusConstraints(pg);
+  if(wasFailed!==(c.status==='failed')) applySpaceFailureCascade(pg, c);
   closeSpaceModal(); saveAppState(); renderDiagram();
-  if(!wasFailed && c.failed){ propagateFailReasonToParts(pg, c.targetBoxId, c.failReason); setTimeout(()=>openFailReasonModal('part', c.id), 240); }
+  if(!wasFailed && c.status==='failed'){ setTimeout(()=>openFailReasonModal('part', c.id), 240); }
 }
 function toggleConnectionState(cid){ const c=getCurrentPage().connections.find(x=>x.id===cid); if(c){ c.disconnected=!c.disconnected; saveAppState(); renderDiagram(); } }
 function cycleBoxPriority(bid){ const pg=getCurrentPage(); for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ const ord=['p1','p2','p3','p4','failed']; let i=ord.indexOf(b.priority||'p1'); i=(i+1)%5; b.priority=ord[i]; saveAppState(); renderDiagram(); if(ord[i]==='failed') setTimeout(()=>openFailReasonModal('box', bid), 120); return; } } }
@@ -2375,8 +2473,8 @@ function openReorderModal(pid,lid){
   closeAllPriorityMenus();
   reorderState={
     pid,lid,
-    normal:lv.boxes.filter(b=>(b.priority||'p1')!=='failed'),
-    failed:lv.boxes.filter(b=>(b.priority||'p1')==='failed'),
+    normal:lv.boxes.filter(b=>normalizeStatus(b.status)!=='failed'),
+    failed:lv.boxes.filter(b=>normalizeStatus(b.status)==='failed'),
     draggedId:null
   };
   const nameEl=document.getElementById('reorderZoneName');
@@ -2391,22 +2489,22 @@ function closeReorderModal(){
   setTimeout(()=>m.classList.add('hidden'),200);
   reorderState=null;
 }
-function reorderBadge(b){
-  const p=b.priority||'p1';
-  return `<span class="reorder-prio prio-${p}">${p==='failed'?'FAIL':p.toUpperCase()}</span>`;
+function reorderBadge(rank){
+  const n=Number(rank);
+  return `<span class="reorder-prio" style="color:${priorityColorForRank(n)};border-color:${priorityBorderForRank(n)};background:${prioritySoftForRank(n)}">P${n}</span>`;
 }
 function renderReorderList(){
   const list=document.getElementById('reorderList');
   if(!list) return;
   if(!reorderState){ list.innerHTML=''; return; }
-  const item=(b,failed)=>`<div class="reorder-item${failed?' failed':''}" data-reorder-id="${b.id}" draggable="true" ondragstart="startReorderDrag(event,'${b.id}')" ondragover="allowReorderDrop(event,'${b.id}')" ondrop="dropReorderItem(event,'${b.id}')" ondragleave="leaveReorderItem(event)" ondragend="endReorderDrag(event)">
+  const item=(b,failed,idx)=>`<div class="reorder-item${failed?' failed':''}" data-reorder-id="${b.id}" draggable="true" ondragstart="startReorderDrag(event,'${b.id}')" ondragover="allowReorderDrop(event,'${b.id}')" ondrop="dropReorderItem(event,'${b.id}')" ondragleave="leaveReorderItem(event)" ondragend="endReorderDrag(event)">
       <span class="reorder-handle">⋮⋮</span>
       <span class="reorder-title">${escapeHtml(b.title||'Senza titolo')}</span>
-      ${reorderBadge(b)}
-      ${failed?'<span class="reorder-lock">In fondo</span>':''}
+      ${failed?'<span class="reorder-prio" style="color:#f87171;border-color:rgba(239,68,68,.35);background:rgba(239,68,68,.12)">FALLITA</span>':reorderBadge(idx+1)}
+      ${failed?'<span class="reorder-lock">In fondo · senza priorità</span>':''}
     </div>`;
-  const normal=reorderState.normal.map(b=>item(b,false)).join('');
-  const failed=reorderState.failed.map(b=>item(b,true)).join('');
+  const normal=reorderState.normal.map((b,i)=>item(b,false,i)).join('');
+  const failed=reorderState.failed.map((b,i)=>item(b,true,i)).join('');
   const empty=reorderState.normal.length===0?'<div class="reorder-empty">'+(reorderState.failed.length?'Nessuna modifica attiva: puoi riordinare le fallite tra loro.':'Nessuna modifica da riordinare.')+'</div>':'';
   const dropzone=reorderState.normal.length>0?`<div class="reorder-dropzone" ondragover="allowReorderEndDrop(event)" ondragleave="clearReorderDrop(event)" ondrop="dropReorderAtEnd(event)">Rilascia qui per l'ultima posizione attiva</div>`:'';
   list.innerHTML=normal+empty+dropzone+failed;
@@ -2490,6 +2588,7 @@ function applyReorder(normal, failed){
   const lv=findReorderLevel();
   if(!lv) return;
   lv.boxes=[...normal, ...failed];
+  recalculatePriorities(getCurrentPage());
   saveAppState();
   renderDiagram();
   renderReorderList();
@@ -2703,10 +2802,10 @@ function roadmapShort(text, max){
   const n=max||210;
   return s.length>n ? s.slice(0,n-1).trimEnd()+'…' : s;
 }
-function roadmapPriorityChip(p){
-  if(!p) return '';
-  const key=String(p)==='failed'?'failed':String(p);
-  return `<span class="rm-prio rm-prio-${key}">${key==='failed'?'FAIL':key.toUpperCase()}</span>`;
+function roadmapPriorityChip(value, kind){
+  const n=Number(value);
+  if(value===null||value===undefined||value===''||!Number.isFinite(n)||n<=0) return '';
+  return `<span class="rm-prio" style="color:${priorityColorForRank(n)};background:${prioritySoftForRank(n)};border-color:${priorityBorderForRank(n)}">${kind==='box'?'P'+n:n}</span>`;
 }
 function roadmapItems(pg){
   const items=[];
@@ -2716,7 +2815,7 @@ function roadmapItems(pg){
     items.push({
       kind:'box', id:bx.id, title:bx.title||'Senza titolo',
       desc:bx.description||'', status:normalizeStatus(bx.status),
-      priority:effectivePrio(bx), phase:ph, level:lv, box:bx,
+      priority:normalizeStatus(bx.status)==='failed'?null:(Number(bx.priority)||null), phase:ph, level:lv, box:bx,
       sub:'Modifica · '+ph.name+' › '+lv.name,
       order:[pi,li,bi,0]
     });
@@ -2731,7 +2830,7 @@ function roadmapItems(pg){
     items.push({
       kind:'conn', id:cn.id, title:cn.file||'Parte',
       desc:cn.notes||'', status:normalizeStatus(cn.status),
-      priority:effectivePrio(cn), phase:info.phase, level:info.level, box:info.box, conn:cn,
+      priority:normalizeStatus(cn.status)==='failed'?null:(Number(cn.priority)||null), phase:info.phase, level:info.level, box:info.box, conn:cn,
       sub:info.phase.name+' › '+info.level.name+(src?' · da '+src.box.title:''),
       order:[...base,ci]
     });
@@ -2739,7 +2838,9 @@ function roadmapItems(pg){
   return items;
 }
 function roadmapSortItems(a,b){
-  const d=prioRank(a.priority)-prioRank(b.priority);
+  const av=a.priority==null?Number.POSITIVE_INFINITY:a.priority;
+  const bv=b.priority==null?Number.POSITIVE_INFINITY:b.priority;
+  const d=av-bv;
   if(d) return d;
   const len=Math.max(a.order.length,b.order.length);
   for(let i=0;i<len;i++){
@@ -2752,15 +2853,17 @@ function roadmapBoxParts(parts, boxId){
   return (parts||[]).filter(i=>i.kind==='conn' && i.conn && i.conn.targetBoxId===boxId);
 }
 function roadmapStatusBuckets(items){
-  const active=[], todo=[], done=[];
+  const active=[], todo=[], done=[], failed=[];
   (items||[]).forEach(it=>{
     if(it.status==='in-progress') active.push(it);
     else if(it.status==='done') done.push(it);
+    else if(it.status==='failed') failed.push(it);
     else todo.push(it);
   });
   active.sort(roadmapSortItems);
   todo.sort(roadmapSortItems);
-  return {active,todo,done,total:(items||[]).length};
+  failed.sort(roadmapSortItems);
+  return {active,todo,done,failed,total:(items||[]).length};
 }
 function roadmapWorkStats(boxes, parts){
   const mods=roadmapStatusBuckets(boxes);
@@ -2772,9 +2875,9 @@ function roadmapCurrentModification(pg, boxes, parts){
   const focus=resolveFocus(pg);
   if(focus && focus.box){
     const focused=(boxes||[]).find(i=>i.id===focus.box.id);
-    if(focused) return focused;
+    if(focused && focused.status!=='failed') return focused;
   }
-  const open=(boxes||[]).filter(i=>i.status!=='done');
+  const open=(boxes||[]).filter(i=>i.status!=='done'&&i.status!=='failed');
   let pool=open;
   if(focus && (focus.level || focus.phase)){
     const scoped=open.filter(i=>focus.level ? i.level.id===focus.level.id : i.phase.id===focus.phase.id);
@@ -2800,13 +2903,13 @@ function roadmapItemMarkup(it){
   const kindLabel=it.kind==='conn'?'Parte':it.kind==='box'?'Modifica':'';
   return `<article class="rm-item rm-part-card rm-status-${it.status}${focused?' is-focus':''}">
   <div class="rm-item-head">
-    ${roadmapPriorityChip(it.priority)}
+    ${roadmapPriorityChip(it.priority,it.kind)}
     <div class="rm-item-main">
       ${kindLabel?`<div class="rm-item-kicker">${kindLabel}</div>`:''}
       <button type="button" class="rm-item-title" onclick="roadmapGo('${it.kind}','${it.id}')">${escapeHtml(it.title)}</button>
       <div class="rm-item-sub">${escapeHtml(it.sub)}</div>
     </div>
-    ${roadmapStatusPill(it.status)}
+    ${statusSelectMarkup(it.status,it.kind,it.id,'Cambia stato')}
   </div>
   ${desc?`<p class="rm-item-desc" title="${escapeHtml(it.desc)}">${escapeHtml(desc)}</p>`:''}
   <div class="rm-item-actions">
@@ -2821,20 +2924,20 @@ function roadmapCurrentModificationMarkup(it, parts){
   if(!it){
     return `<section class="rm-now rm-now-empty">
       <div class="rm-now-head"><span class="rm-kicker">Modifiche</span></div>
-      <p class="rm-empty-text">Tutte le modifiche sono fatte. Non resta niente da fare.</p>
+      <p class="rm-empty-text">Nessuna modifica attiva: sono tutte fatte o fallite.</p>
     </section>`;
   }
   const status=normalizeStatus(it.status);
   const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
   const pct=ps.total?Math.round(ps.done.length/ps.total*100):0;
-  const kicker=status==='done'?'Modifica completata':'Modifica da fare ora';
+  const kicker=status==='done'?'Modifica completata':status==='failed'?'Modifica fallita':'Modifica da fare ora';
   const crumbs=[
     {kind:'phase',id:it.phase.id,label:it.phase.name,status:it.phase.status},
     {kind:'level',id:it.level.id,label:it.level.name,status:it.level.status}
   ];
   const desc=roadmapShort(it.desc,260);
   return `<section class="rm-now rm-mod-now rm-status-${status}">
-    <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority)}${roadmapStatusPill(status)}</div>
+    <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority,'box')}${statusSelectMarkup(status,'box',it.id,'Cambia stato')}</div>
     <div class="rm-now-title">${escapeHtml(it.title)}</div>
     <div class="rm-now-path">${crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
     ${ps.total?`<div class="rm-mod-progress"><span><b>${ps.done.length}/${ps.total}</b> parti fatte</span><span>${ps.active.length} in corso</span></div><div class="rm-mod-meter"><span style="width:${pct}%"></span></div>`:`<p class="rm-now-desc rm-muted">Nessuna parte collegata a questa modifica.</p>`}
@@ -2850,14 +2953,14 @@ function roadmapCurrentModificationMarkup(it, parts){
 }
 function roadmapModificationRowMarkup(it, parts){
   const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
-  return `<button type="button" class="rm-mod-row rm-status-${it.status}" onclick="roadmapGo('box','${it.id}')">
-    ${roadmapPriorityChip(it.priority)}
-    <span class="rm-mod-row-main">
+  return `<div class="rm-mod-row rm-status-${it.status}">
+    ${roadmapPriorityChip(it.priority,'box')}
+    <button type="button" class="rm-mod-row-main" onclick="roadmapGo('box','${it.id}')">
       <span class="rm-mod-row-title">${escapeHtml(it.title)}</span>
       <span class="rm-mod-row-sub">${escapeHtml(it.phase.name)} › ${escapeHtml(it.level.name)} · ${ps.total?`${ps.done.length}/${ps.total} parti fatte`:'nessuna parte'}</span>
-    </span>
-    ${roadmapStatusPill(it.status)}
-  </button>`;
+    </button>
+    ${statusSelectMarkup(it.status,'box',it.id,'Cambia stato')}
+  </div>`;
 }
 function roadmapSectionMarkup(title,count,items,emptyText,hint){
   return `<section class="rm-section">
@@ -2879,8 +2982,9 @@ function renderRoadmap(){
   const currentParts=current?roadmapBoxParts(parts,current.id):[];
   const partStats=roadmapStatusBuckets(currentParts);
   const others=boxes.filter(i=>!current||i.id!==current.id);
-  const statusRank=s=>s==='in-progress'?0:s==='todo'?1:2;
-  others.sort((a,b)=>(statusRank(a.status)-statusRank(b.status))||roadmapSortItems(a,b));
+  // Anche nella tabella di marcia l'ordine è quello delle priorità: 1 in alto,
+  // fallite in fondo senza priorità.
+  others.sort(roadmapSortItems);
   body.innerHTML=`
     <div class="rm-summary">
       <div class="rm-summary-top"><span>Avanzamento parti</span><b>${stats.pct}%</b></div>
@@ -2891,6 +2995,7 @@ function renderRoadmap(){
           <span><i class="rm-stat-dot doing"></i><b>${stats.mods.active.length}</b> in corso</span>
           <span><i class="rm-stat-dot todo"></i><b>${stats.mods.todo.length}</b> da fare</span>
           <span><i class="rm-stat-dot done"></i><b>${stats.mods.done.length}</b> fatte</span>
+          <span><i class="rm-stat-dot failed"></i><b>${stats.mods.failed.length}</b> fallite</span>
         </div>
       </div>
       <div class="rm-kind-row">
@@ -2899,6 +3004,7 @@ function renderRoadmap(){
           <span><i class="rm-stat-dot doing"></i><b>${stats.parts.active.length}</b> in corso</span>
           <span><i class="rm-stat-dot todo"></i><b>${stats.parts.todo.length}</b> da fare</span>
           <span><i class="rm-stat-dot done"></i><b>${stats.parts.done.length}</b> fatte</span>
+          <span><i class="rm-stat-dot failed"></i><b>${stats.parts.failed.length}</b> fallite</span>
         </div>
       </div>
     </div>
@@ -2906,6 +3012,7 @@ function renderRoadmap(){
     ${current?`
       ${roadmapSectionMarkup('Parti in corso in questa modifica',partStats.active.length,partStats.active,'Nessuna parte in corso in questa modifica.','')}
       ${roadmapSectionMarkup('Parti da fare in questa modifica',partStats.todo.length,partStats.todo,'Nessuna parte da fare in questa modifica.','')}
+      ${partStats.failed.length?roadmapSectionMarkup('Parti fallite in questa modifica',partStats.failed.length,partStats.failed,'Nessuna parte fallita in questa modifica.',''):''}
     `:''}
     <section class="rm-section">
       <div class="rm-section-head"><h3>Altre modifiche</h3><span class="rm-count">${others.length}</span><span class="rm-sort">stato e priorità</span></div>
@@ -2948,8 +3055,8 @@ function roadmapNext(){
   const boxes=items.filter(i=>i.kind==='box');
   const parts=items.filter(i=>i.kind==='conn');
   const current=roadmapCurrentModification(pg,boxes,parts);
-  const open=boxes.filter(i=>i.status!=='done'&&(!current||i.id!==current.id));
-  const rank=s=>s==='in-progress'?0:s==='todo'?1:2;
+  const open=boxes.filter(i=>i.status!=='done'&&i.status!=='failed'&&(!current||i.id!==current.id));
+  const rank=s=>s==='in-progress'?0:s==='todo'?1:s==='done'?2:3;
   open.sort((a,b)=>(rank(a.status)-rank(b.status))||roadmapSortItems(a,b));
   if(!open.length){ showToast('Nessun\'altra modifica da fare: hai completato tutto','success'); return; }
   roadmapSelectModification(open[0].id);
@@ -2966,6 +3073,7 @@ function setWorkStatus(kind,id,status){
   else if(kind==='level'){ for(const ph of pg.phases||[]){ const lv=(ph.levels||[]).find(l=>l.id===id); if(lv){target=lv;break;} } }
   else if(kind==='phase'){ target=(pg.phases||[]).find(p=>p.id===id); }
   if(!target) return false;
+  const wasFailed=normalizeStatus(target.status)==='failed';
   target.status=normalizeStatus(status);
   if(kind==='conn' && target.status==='in-progress' && parentBox && normalizeStatus(parentBox.status)==='todo'){
     parentBox.status='in-progress';
@@ -2973,7 +3081,13 @@ function setWorkStatus(kind,id,status){
   enforceStatusConstraints(pg);
   saveAppState();
   renderDiagram();
+  if(target.status==='failed' && !wasFailed && (kind==='box'||kind==='conn')){
+    setTimeout(()=>openFailReasonModal(kind,id), 140);
+  }
   return true;
+}
+function setStatusFromSelect(kind,id,status){
+  setWorkStatus(kind,id,status);
 }
 function roadmapStart(kind,id){
   if(setWorkStatus(kind,id,'in-progress')) focusOn(kind,id,{closePanel:true});
@@ -2999,10 +3113,12 @@ document.addEventListener('keydown',(ev)=>{
 
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
 function renderDiagram(){
-  ensureAutomaticCombinations();
   const pg=getCurrentPage();
-  enforcePriorityConstraints(pg);
+  migrateLegacyPriorities(pg);
   enforceStatusConstraints(pg);
+  ensureAutomaticCombinations();
+  enforceStatusConstraints(pg);
+  recalculatePriorities(pg);
   const focus=resolveFocus(pg); if(focusState&&!focus){ focusState=null; persistFocus(); }
   const cont=document.getElementById('diagramContainer'); cont.innerHTML='';
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
@@ -3018,14 +3134,12 @@ function renderDiagram(){
   pg.connections.forEach(c=>{ if(c.disconnected) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
+  const priorityData=priorityMaps(pg);
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
     const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
-    const ps=ph.status||'todo'; let sb='';
-    if(ps==='in-progress') sb=`<button type="button" class="badge badge-in status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> In corso</button>`;
-    else if(ps==='done') sb=`<button type="button" class="badge badge-done status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Fatto</button>`;
-    else sb=`<button type="button" class="badge badge-todo status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/></svg> Da fare</button>`;
+    const sb=statusSelectMarkup(ph.status,'phase',ph.id,'Stato fase');
 
     // phase header
     const phHeader=document.createElement('div'); phHeader.className='phase-header';
@@ -3037,18 +3151,19 @@ function renderDiagram(){
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusChipMarkup(normalizeStatus(lv.status), `cycleLevelStatus('${ph.id}','${lv.id}')`, 'Stato zona')}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona')}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
-      [...lv.boxes].sort((a,b)=>(a.priority==='failed'?1:0)-(b.priority==='failed'?1:0)).forEach(bx=>{
+      [...lv.boxes].sort((a,b)=>(normalizeStatus(a.status)==='failed'?1:0)-(normalizeStatus(b.status)==='failed'?1:0)).forEach(bx=>{
         totalBoxes++;
         const inc=spacesOf(bx.id);
         const act=inc.filter(()=>true);
-        const bp=bx.priority||'p1';
         const bst=normalizeStatus(bx.status);
-        const bc = bp==='p1'?'#22c55e':bp==='p2'?'rgba(59,130,246,.55)':bp==='p3'?'rgba(168,85,247,.4)':bp==='p4'?'rgba(234,179,8,.3)':'rgba(239,68,68,.5)';
+        const failedBox=bst==='failed';
+        const boxRank=failedBox?null:(Number(bx.priority)||null);
+        const bc=failedBox?'#ef4444':priorityColorForRank(boxRank||1);
 
         let spHTML='';
         if(act.length===0){
@@ -3056,15 +3171,16 @@ function renderDiagram(){
         }
         else{
           act.forEach((cn,si)=>{
-            // La priorita della parte stessa (non della box che la contiene)
-            const cp=cn.failed?'failed':(cn.priority||'p1');
+            // La priorita della parte e' il prodotto del suo percorso automatico.
             const cst=normalizeStatus(cn.status);
-            const allowedRank=partMaxRank(pg,cn,bp);
-            let pb='p1-border', pbc='#22c55e';
-            if(cp==='p2'){ pb='p2-border'; pbc='#3b82f6'; }
-            else if(cp==='p3'){ pb='p3-border'; pbc='#a855f7'; }
-            else if(cp==='p4'){ pb='p4-border'; pbc='#eab308'; }
-            else if(cp==='failed'){ failedSpaces++; pb='failed-border'; pbc='#ef4444'; }
+            const failedPart=cst==='failed';
+            const partValue=Number(cn.priority);
+            const partBand=failedPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
+            const pb=failedPart?'failed-border':'';
+            const pbc=failedPart?'#ef4444':priorityBandColor(partBand);
+            const partSource=!failedPart && Number.isFinite(partValue) ? sourcePartOf(pg,cn) : null;
+            const partPrioTitle=failedPart?'Parte fallita: nessuna priorità':(Number.isFinite(partValue)?'Priorità automatica: '+partValue+(partSource?' = '+partSource.priority+' × '+boxRank:''):'Priorità in calcolo');
+            if(failedPart) failedSpaces++;
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
               const visible=cn.tableValues.slice(0,2);
@@ -3077,16 +3193,16 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusChipMarkup(cst, `cyclePartStatus('${cn.id}')`)}<button class="prio-btn-small prio-${cn.failed?'failed':(cn.priority||'p1')}" onclick="event.stopPropagation();togglePartPriorityMenu('${cn.id}',event)" title="Priorità parte${allowedRank>1?' (max '+prioLabel(allowedRank)+')':''}">${cn.failed?'FAIL':(cn.priority||'p1').toUpperCase()}</button><div class="prio-menu part-prio-menu">${partPriorityMenuMarkup(cn.id,allowedRank)}</div></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${cn.failed?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${cn.failed&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${failedPart?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
         const hb=iz?'':`<div class="box-actions"><button class="icon-btn" onclick="event.stopPropagation();openReorderModal('${ph.id}','${lv.id}')" title="Riordina modifiche nella zona"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="18" x2="16" y2="18"/></svg></button><button class="icon-btn" onclick="event.stopPropagation();openManageConnModal('${bx.id}')" title="Gestisci collegamenti"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg></button><button class="icon-btn icon-btn-danger" onclick="event.stopPropagation();deleteBox('${bx.id}')" title="Elimina modifica"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg></button></div>`;
         const dh=bx.description?`<div class="box-desc">${escapeHtml(bx.description)}</div>`:'';
-        const fr=(bx.priority==='failed'&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
+        const fr=(failedBox&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
         const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">${act.length} ${act.length===1?'parte':'parti'}</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-'+bp+' box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><button class="prio-btn prio-${bp}" onclick="event.stopPropagation();togglePriorityMenu('${bx.id}',event)" title="Priorità">${bp==='failed'?'FAIL':bp.toUpperCase()}</button><div class="prio-menu"><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p1')">P1</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p2')">P2</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p3')">P3</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p4')">P4</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','failed')">FAIL</button></div></div>${statusChipMarkup(bst, `cycleBoxStatus('${bx.id}')`)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
         boxesDiv.appendChild(boxDiv);
       });
       if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessuna modifica in questa zona</div>';
@@ -3116,7 +3232,7 @@ function renderDiagram(){
 function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; tx.textContent=total?(pct+'% · '+done+'/'+total+' elementi'):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg){
-  const counts={'todo':0,'in-progress':0,'done':0};
+  const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
   const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
   bump(pg.phases||[]);
   (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
@@ -3135,11 +3251,12 @@ function drawSVGConnections(){
   svg.setAttribute('height', '100%');
   svg.innerHTML='';
 
-  // Frecce direzionali: rendono immediato il verso della cascata.
+  // Frecce direzionali: una per ciascuna delle 6 fasce di priorità della zona.
   const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
-  [['p1','#22c55e'],['p2','#3b82f6'],['p3','#a855f7'],['p4','#eab308']].forEach(([key,color])=>{
+  PRIORITY_PALETTE.slice(0,6).forEach((entry,i)=>{
+    const color=entry.color;
     const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
-    marker.setAttribute('id','arrow-'+key);
+    marker.setAttribute('id','arrow-band-'+(i+1));
     marker.setAttribute('viewBox','0 0 7 7');
     marker.setAttribute('refX','6'); marker.setAttribute('refY','3.5');
     marker.setAttribute('markerWidth','7'); marker.setAttribute('markerHeight','7');
@@ -3158,6 +3275,7 @@ function drawSVGConnections(){
     return;
   }
   const index=buildBoxIndex(pg);
+  const priorityData=priorityMaps(pg);
 
   // Parti ordinate per modifica di destinazione (una sola scansione)
   const partsByBox=new Map();
@@ -3189,13 +3307,13 @@ function drawSVGConnections(){
 
     const parts=partsByBox.get(cn.srcBoxId)||[];
     const outPart=parts.length ? parts[(cn.srcSpaceIndex||0)%parts.length] : null;
-    // La strada parte dalla parte a sinistra (outPart): colore, spessore,
-    // freccia e priorita' seguono quella parte, non la destinazione cn.
-    const srcPrio = outPart ? effectivePrio(outPart) : effectivePrio(info.box);
-    if(srcPrio==='failed') return;
-    // Anche una parte FAIL conserva la strada in ingresso da sinistra:
-    // le sue uscite vengono fermate dal controllo su srcPrio qui sopra.
-    const cp = srcPrio;
+    // La strada parte dalla parte a sinistra: la sua fascia decide colore e
+    // spessore. Una parte fallita non ha uscite, quindi non genera strade.
+    const sourceFailed = normalizeStatus(info.box.status)==='failed' || (outPart && normalizeStatus(outPart.status)==='failed');
+    if(sourceFailed) return;
+    const sourcePriority = outPart ? Number(outPart.priority) : Number(info.box.priority);
+    const fallbackMax = priorityData.maxByLevel.get(info.level.id) || sourcePriority || 1;
+    const sourceBand = outPart ? (priorityData.bandByPart.get(outPart.id)||0) : priorityBandValue(sourcePriority,fallbackMax);
     const outRect=outPart ? rectOf('dot-out-'+outPart.id) : null;
     let x1,y1;
     if(outRect){
@@ -3217,15 +3335,16 @@ function drawSVGConnections(){
       x2=tc.left-vr.left;
       y2=tc.top+tc.height/2-vr.top;
     }
-    segs.push({id:cn.id,x1,y1,x2,y2,cp,seq:segs.length});
+    segs.push({id:cn.id,x1,y1,x2,y2,priority:Number.isFinite(sourcePriority)?sourcePriority:null,band:sourceBand||1,seq:segs.length});
   });
 
-  // Ordine di disegno: prima le priorita' piu' basse, per ultima la P1.
-  // In SVG l'ultimo tracciato disegnato sta sopra: cosi' in caso di
-  // sovrapposizione la strada piu' importante resta visibile.
+  // Ordine di disegno: prima le priorità numeriche più alte (meno importanti),
+  // per ultime quelle più basse (più importanti).
   segs.sort((a,b)=>{
-    const d=prioRank(b.cp)-prioRank(a.cp);
-    return d || (a.seq-b.seq);
+    if(a.priority===b.priority) return a.seq-b.seq;
+    const av=Number.isFinite(a.priority)?a.priority:Number.POSITIVE_INFINITY;
+    const bv=Number.isFinite(b.priority)?b.priority:Number.POSITIVE_INFINITY;
+    return bv-av;
   });
 
   const activeSet=(activeHoverPath&&activeHoverPath.length)?new Set(activeHoverPath):null;
@@ -3234,17 +3353,18 @@ function drawSVGConnections(){
     const dx=Math.max(Math.abs(s.x2-s.x1)*.4,40);
     const p=document.createElementNS('http://www.w3.org/2000/svg','path');
     p.setAttribute('d',`M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}`);
-    const pcolor=s.cp==='p2'?'#3b82f6':s.cp==='p3'?'#a855f7':s.cp==='p4'?'#eab308':'#22c55e';
-    const pwidth=s.cp==='p1'?3:s.cp==='p2'?2.2:s.cp==='p3'?1.6:s.cp==='p4'?1.2:3;
+    const pcolor=priorityBandColor(s.band);
+    const pwidth=s.band===1?3:s.band===2?2.4:s.band===3?2:s.band===4?1.7:s.band===5?1.4:1.2;
     p.setAttribute('class','connection-line'+(activeSet?(activeSet.has(s.id)?' highlighted':' dimmed'):''));
     // Stile inline: il CSS .connection-line ha uno stroke di fallback che
     // altrimenti sovrascriverebbe l'attributo e renderebbe tutte le strade verdi.
     p.style.stroke = pcolor;
     p.style.strokeWidth = pwidth + 'px';
     p.style.opacity = '.8';
-    p.setAttribute('marker-end','url(#arrow-'+s.cp+')');
+    p.setAttribute('marker-end','url(#arrow-band-'+s.band+')');
     p.setAttribute('data-conn-id',s.id);
-    p.setAttribute('data-priority',s.cp);
+    p.setAttribute('data-priority',s.priority==null?'':String(s.priority));
+    p.setAttribute('data-band',String(s.band));
     frag.appendChild(p);
   });
   svg.appendChild(frag);

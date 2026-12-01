@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261201u">
+<link rel="stylesheet" href="styles.css?v=20261201aa">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -79,6 +79,7 @@
     <span class="legend-item"><span class="legend-dot todo"></span>Da fare <b data-status-count="todo">0</b></span>
     <span class="legend-item"><span class="legend-dot doing"></span>In corso <b data-status-count="in-progress">0</b></span>
     <span class="legend-item"><span class="legend-dot done"></span>Fatto <b data-status-count="done">0</b></span>
+    <span class="legend-item"><span class="legend-dot failed"></span>Fallito <b data-status-count="failed">0</b></span>
   </div>
   <span class="focus-hint" title="Clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando">◎ mirino = focus</span>
 </div>
@@ -139,9 +140,8 @@
   </div>
 </div>
 <div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Generato dal percorso della cascata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome segue il percorso: Macchina A_1a.2b_1c (zona della fase + ordine della parte nella zona).</p></div>
-<div class="form-group"><label class="checkbox-row"><input type="checkbox" id="spaceFailed" onchange="toggleFailReasonField('spaceFailReasonGroup', this.checked)"> Segna questa parte come fallita</label></div>
+<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
 <div class="form-group hidden" id="spaceFailReasonGroup"><label class="label" for="spaceFailReason">Motivo del fallimento</label><textarea class="input" id="spaceFailReason" rows="3" placeholder="Perché questa parte è fallita? Descrivi il motivo…" style="resize:none"></textarea></div>
-<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
 <div class="form-group"><label class="label">Punteggio Strada</label><input type="number" class="input" id="spaceScore" step="any" value="0" style="font-family:monospace"></div>
 
 <div class="form-group"><label class="label">Note Specifiche</label><textarea class="input" id="spaceNotes" rows="2" placeholder="Inserisci note sulla strada..." style="resize:none"></textarea></div>
@@ -171,18 +171,8 @@
 <input type="hidden" id="editBoxId">
 <div class="form-group"><label class="label">Titolo Modifica</label><input type="text" class="input" id="editBoxTitle" required></div>
 <div class="form-group"><label class="label">Descrizione</label><textarea class="input" id="editBoxDesc" rows="3" placeholder="Descrizione della modifica..." style="resize:none"></textarea></div>
-<div class="form-group">
-<label class="label">Priorità</label>
-<select class="input" id="editBoxPriority" onchange="toggleFailReasonField('editBoxFailReasonGroup', this.value==='failed')">
-<option value="p1">P1 - Alta (Verde)</option>
-<option value="p2">P2 - Media (Blu)</option>
-<option value="p3">P3 - Bassa (Viola)</option>
-<option value="p4">P4 - Molto bassa (Giallo)</option>
-<option value="failed">Failed - Fallito (Rosso)</option>
-</select>
-</div>
-
-<div class="form-group"><label class="label" for="editBoxStatus">Stato</label><select class="input" id="editBoxStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
+<div class="form-group"><label class="label">Priorità automatica</label><input class="input" id="editBoxPriority" readonly title="Derivata dall'ordine della modifica nella zona"></div>
+<div class="form-group"><label class="label" for="editBoxStatus">Stato</label><select class="input" id="editBoxStatus" onchange="toggleFailReasonField('editBoxFailReasonGroup', this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
 <div class="form-group hidden" id="editBoxFailReasonGroup"><label class="label" for="editBoxFailReason">Motivo del fallimento</label><textarea class="input" id="editBoxFailReason" rows="3" placeholder="Perché questa modifica è fallita? Descrivi il motivo…" style="resize:none"></textarea></div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeBoxModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Modifiche</button></div>
 </form>
@@ -201,7 +191,7 @@
 <input type="hidden" id="zoneId">
 <div class="form-group"><label class="label">Nome Zona</label><input type="text" class="input" id="zoneName" required></div>
 <div class="form-group"><label class="label">Descrizione</label><textarea class="input" id="zoneDesc" rows="4" placeholder="Descrizione della zona..." style="resize:none"></textarea></div>
-<div class="form-group"><label class="label" for="zoneStatus">Stato</label><select class="input" id="zoneStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
+<div class="form-group"><label class="label" for="zoneStatus">Stato</label><select class="input" id="zoneStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeLevelModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Zona</button></div>
 </form>
 </div>
@@ -253,7 +243,7 @@
 <button class="modal-close" onclick="closeReorderModal()">✕</button>
 </div>
 <div class="modal-content">
-<p class="form-section-text">Trascina le modifiche attive per cambiarne l'ordine nella zona. Le modifiche fallite restano in fondo e puoi riordinarle solo tra loro.</p>
+<p class="form-section-text">Trascina le modifiche attive: la priorità 1 è in alto, poi a scendere. Cambiando l'ordine si ricalcolano automaticamente le priorità delle modifiche e delle parti collegate. Le modifiche fallite restano in fondo, senza priorità, e puoi riordinarle solo tra loro.</p>
 <div id="reorderZoneName" class="reorder-zone"></div>
 <div id="reorderList" class="reorder-list"></div>
 </div>
@@ -347,6 +337,6 @@
 <div id="toast" class="hidden"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261201u"></script>
+<script src="app.js?v=20261201aa"></script>
 </body>
 </html>
