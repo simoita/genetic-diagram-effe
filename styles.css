@@ -3148,11 +3148,14 @@ body {
     scroll-snap-type: x mandatory;
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
-    touch-action: pan-x pan-y;
+    /* Il browser gestisce solo lo scorrimento verticale; quello orizzontale
+       è gestito dal gesto bloccato su un asse in app.js. */
+    touch-action: pan-y;
     cursor: default;
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
+  .viewport.mobile-swiping-x { scroll-snap-type: none; }
   .viewport::-webkit-scrollbar { width: 0; height: 0; display: none; }
   #diagramContainer { transform: none !important; min-height: 0; height: auto; }
   #svg-canvas { display: none; }

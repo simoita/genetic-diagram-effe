@@ -3547,6 +3547,140 @@ let pendingRedraw = false;
 let panDeltaX = 0, panDeltaY = 0;
 let mobilePagerWasActive = isMobilePager();
 let mobilePageIndex = -1;
+let mobileTouchAxis = null;
+let mobileTouchStartX = 0, mobileTouchStartY = 0;
+let mobileTouchStartLeft = 0, mobileTouchStartTop = 0;
+let mobileTouchLastX = 0, mobileTouchLastT = 0, mobileTouchVelocity = 0;
+let mobileSnapFrame = 0;
+
+function mobileTouchBlocked(target){
+  return !!(target && target.closest && target.closest('input, textarea, select, .select-shell, button, a, label, [contenteditable="true"]'));
+}
+
+function stopMobileSnapAnimation(){
+  if(mobileSnapFrame){ cancelAnimationFrame(mobileSnapFrame); mobileSnapFrame = 0; }
+}
+
+function resetMobileTouchAxis(){
+  mobileTouchAxis = null;
+  mobileTouchVelocity = 0;
+}
+
+function onMobileTouchStart(e){
+  if(!isMobilePager() || e.touches.length !== 1 || mobileTouchBlocked(e.target)){
+    resetMobileTouchAxis();
+    return;
+  }
+  const vp = document.getElementById('viewport');
+  if(!vp) return;
+  stopMobileSnapAnimation();
+  vp.classList.remove('mobile-swiping-x');
+  mobileTouchAxis = 'pending';
+  mobileTouchStartX = e.touches[0].clientX;
+  mobileTouchStartY = e.touches[0].clientY;
+  mobileTouchStartLeft = vp.scrollLeft;
+  mobileTouchStartTop = vp.scrollTop;
+  mobileTouchLastX = mobileTouchStartX;
+  mobileTouchLastT = performance.now();
+  mobileTouchVelocity = 0;
+}
+
+function onMobileTouchMove(e){
+  if(!isMobilePager() || mobileTouchAxis === null || e.touches.length !== 1) return;
+  const vp = document.getElementById('viewport');
+  if(!vp) return;
+  const x = e.touches[0].clientX;
+  const y = e.touches[0].clientY;
+  const dx = x - mobileTouchStartX;
+  const dy = y - mobileTouchStartY;
+
+  if(mobileTouchAxis === 'pending'){
+    if(Math.max(Math.abs(dx), Math.abs(dy)) < 7) return;
+    // Decide una sola direzione per tutta la gesture: il diagramma non deve
+    // scorrere in obliquo se il dito parte leggermente inclinato.
+    mobileTouchAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if(mobileTouchAxis === 'x'){
+      vp.classList.add('mobile-swiping-x');
+      vp.scrollTop = mobileTouchStartTop;
+      e.preventDefault();
+    } else {
+      return;
+    }
+  }
+
+  if(mobileTouchAxis !== 'x') return;
+  e.preventDefault();
+  const maxScroll = Math.max(0, vp.scrollWidth - vp.clientWidth);
+  vp.scrollLeft = Math.max(0, Math.min(maxScroll, mobileTouchStartLeft - dx));
+  if(vp.scrollTop !== mobileTouchStartTop) vp.scrollTop = mobileTouchStartTop;
+
+  const now = performance.now();
+  const dt = now - mobileTouchLastT;
+  if(dt > 0){
+    mobileTouchVelocity = (x - mobileTouchLastX) / dt;
+    mobileTouchLastX = x;
+    mobileTouchLastT = now;
+  }
+}
+
+function onMobileTouchEnd(e){
+  if(!isMobilePager() || mobileTouchAxis !== 'x'){
+    resetMobileTouchAxis();
+    return;
+  }
+  const vp = document.getElementById('viewport');
+  if(!vp){ resetMobileTouchAxis(); return; }
+  const touch = e.changedTouches && e.changedTouches[0];
+  const dx = touch ? touch.clientX - mobileTouchStartX : 0;
+  const width = Math.max(1, vp.clientWidth);
+  const startPage = Math.max(0, Math.round(mobileTouchStartLeft / width));
+  const threshold = Math.min(56, width * .12);
+  const sinceLastMove = performance.now() - mobileTouchLastT;
+  let page = startPage;
+  if(Math.abs(dx) > threshold || (sinceLastMove < 90 && Math.abs(mobileTouchVelocity) > .45)){
+    page = startPage + (dx < 0 ? 1 : -1);
+  }
+  const maxPage = Math.max(0, Math.round((vp.scrollWidth - width) / width));
+  page = Math.max(0, Math.min(maxPage, page));
+  const resetTop = page !== startPage;
+  mobilePageIndex = page;
+  stopMobileSnapAnimation();
+  const from = vp.scrollLeft;
+  const target = page * width;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if(reduceMotion || Math.abs(target - from) < 1){
+    vp.scrollLeft = target;
+    if(resetTop) vp.scrollTop = 0;
+    vp.classList.remove('mobile-swiping-x');
+  } else {
+    // Animazione propria: lo snap nativo viene riattivato solo a pagina raggiunta.
+    // La posizione verticale resta ferma durante lo scorrimento orizzontale.
+    const started = performance.now();
+    const duration = 220;
+    const step = now => {
+      const t = Math.min(1, (now - started) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      vp.scrollLeft = from + (target - from) * eased;
+      if(t < 1){
+        mobileSnapFrame = requestAnimationFrame(step);
+      } else {
+        vp.scrollLeft = target;
+        if(resetTop) vp.scrollTop = 0;
+        mobileSnapFrame = 0;
+        vp.classList.remove('mobile-swiping-x');
+      }
+    };
+    mobileSnapFrame = requestAnimationFrame(step);
+  }
+  resetMobileTouchAxis();
+}
+
+function onMobileTouchCancel(){
+  const vp = document.getElementById('viewport');
+  stopMobileSnapAnimation();
+  if(vp) vp.classList.remove('mobile-swiping-x');
+  resetMobileTouchAxis();
+}
 
 function mobilePagerIndex(){
   const vp = document.getElementById('viewport');
@@ -3556,20 +3690,25 @@ function mobilePagerIndex(){
 function handleMobilePagerScroll(){
   if(!isMobilePager()){ mobilePageIndex = -1; return; }
   const idx = mobilePagerIndex();
-  if(idx === mobilePageIndex) return;
+  const previous = mobilePageIndex;
   mobilePageIndex = idx;
+  // Il primo evento sincronizza soltanto l'indice: non deve riportare in cima
+  // una pagina mentre l'utente la sta scorrendo in verticale.
+  if(previous === -1 || idx === previous) return;
   const vp = document.getElementById('viewport');
-  if(vp && vp.scrollTop !== 0) vp.scrollTo({ top: 0, behavior: 'auto' });
+  // Durante uno swipe orizzontale la posizione verticale deve restare ferma:
+  // il ritorno in cima avviene solo quando la nuova pagina è stata scelta.
+  if(vp && vp.scrollTop !== 0 && !vp.classList.contains('mobile-swiping-x')) vp.scrollTo({ top: 0, behavior: 'auto' });
 }
 
 function syncMobilePagerMode(){
   const now = isMobilePager();
   if(now === mobilePagerWasActive) return;
   mobilePagerWasActive = now;
-  mobilePageIndex = -1;
   scale = 1; panX = 0; panY = 0; panDeltaX = 0; panDeltaY = 0;
   const vp = document.getElementById('viewport');
   if(vp) vp.scrollTo({ left: 0, top: 0, behavior: 'auto' });
+  mobilePageIndex = now ? mobilePagerIndex() : -1;
   updateTransform();
 }
 
@@ -3699,6 +3838,12 @@ viewportEl.addEventListener('pointerdown', function(e){
 viewportEl.addEventListener('pointermove', doPan);
 viewportEl.addEventListener('pointerup', endPan);
 viewportEl.addEventListener('pointercancel', endPan);
+// Sul telefono il gesto viene bloccato su un solo asse: orizzontale per
+// cambiare zona/pagina, verticale per scorrere la pagina. Mai in diagonale.
+viewportEl.addEventListener('touchstart', onMobileTouchStart, {passive:true});
+viewportEl.addEventListener('touchmove', onMobileTouchMove, {passive:false});
+viewportEl.addEventListener('touchend', onMobileTouchEnd, {passive:true});
+viewportEl.addEventListener('touchcancel', onMobileTouchCancel, {passive:true});
 
 // Doppio click sullo sfondo: reimposta la vista
 document.getElementById('viewport').addEventListener('scroll', function(){
@@ -3732,6 +3877,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if (!storedName) openNameGate();
   syncStickyOffsets();
   updateMobileChrome();
+  if (isMobilePager()) mobilePageIndex = mobilePagerIndex();
   // Auto-salvataggio continuo ogni 30 secondi (backup di sicurezza).
   // Parte solo dopo il nome, per non scrivere un diagramma vuoto prima del merge.
   setInterval(() => {
@@ -3964,10 +4110,10 @@ function enhanceCustomSelect(select){
   shell.className='select-shell '+(select.classList.contains('status-select')?'select-shell-status':'select-shell-input');
   select.parentNode.insertBefore(shell, select);
   shell.appendChild(select);
-  const hit=document.createElement('button');
-  hit.type='button';
+  // Un elemento non focalizzabile: il select sottostante resta il controllo
+  // accessibile da tastiera, mentre il mouse/touch usa questa superficie.
+  const hit=document.createElement('span');
   hit.className='select-hit';
-  hit.tabIndex=-1;
   hit.setAttribute('aria-hidden','true');
   hit.title=select.getAttribute('title')||'';
   shell.appendChild(hit);
