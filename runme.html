@@ -2,13 +2,13 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Diagramma Cascata Genetico</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261201aa">
+<link rel="stylesheet" href="styles.css?v=20261201ai">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -17,7 +17,7 @@
 <div class="app-icon">
 <svg class="app-icon-svg" fill="none" stroke="#0f172a" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
 </div>
-<div>
+<div class="toolbar-copy">
 <h1 class="toolbar-title">Diagramma Cascata Genetico</h1>
 <p class="toolbar-sub">Trascina per spostare · rotella per zoom · doppio clic per la vista</p>
 </div>
@@ -31,6 +31,11 @@
 <button class="search-clear" id="searchClear" onclick="clearSearch()" title="Pulisci">✕</button>
 </div>
 </div>
+
+<button type="button" id="mobileMenuBtn" class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-controls="mobileMenuLayer" aria-expanded="false" aria-label="Apri il menu principale">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+<span id="mobileSyncDot" class="mobile-sync-dot local" aria-hidden="true"></span>
+</button>
 
 <div class="toolbar-right">
 <button type="button" id="syncStatusIndicator" class="sync-badge local" onclick="openCollaborationModal()" title="Collaborazione: sincronizzazione e collaboratori" aria-label="Collaborazione e sincronizzazione">
@@ -62,6 +67,65 @@
 </details>
 </div>
 </header>
+
+<!-- ===== MENU LATERALE TELEFONO ===== -->
+<div class="mobile-menu-layer" id="mobileMenuLayer" aria-hidden="true">
+<button type="button" class="mobile-menu-backdrop" onclick="closeMobileMenu()" aria-label="Chiudi il menu"></button>
+<aside class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Menu principale">
+<div class="mobile-menu-head">
+<div class="mobile-menu-brand">
+<div class="app-icon mobile-menu-logo" aria-hidden="true"><svg class="app-icon-svg" fill="none" stroke="#0f172a" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg></div>
+<div class="mobile-menu-brand-copy"><strong>Diagramma Cascata</strong><span id="mobileMenuPageName">Pagina</span></div>
+</div>
+<button type="button" class="mobile-menu-close" onclick="closeMobileMenu()" aria-label="Chiudi il menu">✕</button>
+</div>
+<div class="mobile-menu-scroll">
+<section class="mobile-menu-section">
+<div class="mobile-menu-label">Pagina</div>
+<div class="mobile-menu-primary-grid">
+<button type="button" class="mobile-menu-action primary" onclick="closeMobileMenu();addNewPage()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nuova</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();saveFile()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Salva</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();openImportFile()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 18a5 5 0 00-10 0"/></svg><span>Carica</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();toggleRoadmap()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3 6l1.5 1.5L7 5"/><path d="M3 12l1.5 1.5L7 11"/><path d="M3 18l1.5 1.5L7 17"/></svg><span>Percorso</span></button>
+</div>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();renameCurrentPage()"><span>Rinomina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
+<button type="button" class="mobile-menu-row danger" onclick="closeMobileMenu();deleteCurrentPage()"><span>Elimina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
+</section>
+<section class="mobile-menu-section">
+<div class="mobile-menu-label">Contesto</div>
+<p class="mobile-menu-note has-focus" id="mobileContextTitle">Zona corrente</p>
+<div class="mobile-menu-context-actions" id="mobileContextActions"></div>
+<div class="mobile-menu-colors" id="mobileContextColors"></div>
+</section>
+<section class="mobile-menu-section">
+<div class="mobile-menu-label">Focus</div>
+<p class="mobile-menu-note" id="mobileFocusState">Nessun focus attivo</p>
+<div class="mobile-menu-links">
+<button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();goToFocus()">Vai al focus</button>
+<button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();toggleFocusIsolation()">Isola focus</button>
+<button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();clearFocus()">Rimuovi</button>
+</div>
+</section>
+<section class="mobile-menu-section">
+<div class="mobile-menu-label">Riepilogo</div>
+<div class="mobile-menu-legend">
+<span><i class="legend-dot todo"></i>Da fare <b data-status-count="todo">0</b></span>
+<span><i class="legend-dot doing"></i>In corso <b data-status-count="in-progress">0</b></span>
+<span><i class="legend-dot done"></i>Fatto <b data-status-count="done">0</b></span>
+<span><i class="legend-dot failed"></i>Fallito <b data-status-count="failed">0</b></span>
+</div>
+</section>
+<section class="mobile-menu-section">
+<div class="mobile-menu-label">App</div>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobilePresenceText"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openSettingsModal()"><span>Impostazioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openFusionModal()"><span>Fusion 360</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
+<button type="button" class="mobile-menu-row danger" onclick="closeMobileMenu();clearAll()"><span>Reset diagramma</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/></svg></button>
+</section>
+<div class="mobile-menu-footer">Diagramma Cascata Genetico</div>
+</div>
+</aside>
+</div>
 
 <!-- ===== INFO BAR: progresso + collaborazione (compatta, non copre il diagramma) ===== -->
 <div class="info-bar">
@@ -337,6 +401,6 @@
 <div id="toast" class="hidden"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261201aa"></script>
+<script src="app.js?v=20261201ai"></script>
 </body>
 </html>

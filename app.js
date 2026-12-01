@@ -105,13 +105,18 @@ function setSyncStatus(state, text) {
   const cloudText = document.getElementById('cloudStateText');
   const labels = { local: 'Locale', syncing: 'Sincronizzazione', online: 'Cloud', error: 'Errore' };
   const current = state || 'local';
+  const syncLabel = text || labels[current] || 'Locale';
   if (badge) {
     badge.classList.remove('hidden', 'local', 'syncing', 'online', 'error');
     badge.classList.add(current);
     badge.title = text ? ('Supabase: ' + text) : (current === 'error' ? 'Errore di sincronizzazione' : 'Stato sincronizzazione');
   }
-  if (label) label.textContent = text || labels[current] || 'Locale';
+  if (label) label.textContent = syncLabel;
   if (cloudText) cloudText.textContent = current === 'online' ? 'connesso' : current === 'error' ? 'errore' : current === 'syncing' ? 'connessione...' : 'locale';
+  const mobileSyncText = document.getElementById('mobileSyncText');
+  if (mobileSyncText) mobileSyncText.textContent = syncLabel;
+  const mobileSyncDot = document.getElementById('mobileSyncDot');
+  if (mobileSyncDot) mobileSyncDot.className = 'mobile-sync-dot ' + current;
 }
 
 function prefillSupabaseBar() {
@@ -135,6 +140,111 @@ function prefillSupabaseBar() {
 function openCollaborationModal(){ prefillSupabaseBar(); const m=document.getElementById('collaborationModal'); if(!m) return; m.classList.remove('hidden'); m.classList.add('open'); }
 function closeCollaborationModal(){ const m=document.getElementById('collaborationModal'); if(!m) return; m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function closeToolbarMenu(){ const d=document.getElementById('toolbarMore'); if(d) d.open=false; }
+
+// ===== MENU LATERALE TELEFONO =====
+let mobileMenuOpen = false;
+function updateMobileChrome(){
+  const search=document.getElementById('searchInput');
+  if(search) search.placeholder=isMobilePager()?'Cerca nel diagramma…':'Cerca modifiche, zone, file…';
+  if(!isMobilePager() && mobileMenuOpen) closeMobileMenu();
+}
+function currentMobileContext(){
+  const vp=document.getElementById('viewport');
+  const pg=getCurrentPage();
+  if(!vp||!pg) return null;
+  const vr=vp.getBoundingClientRect();
+  let best=null,bestDist=Infinity;
+  document.querySelectorAll('.level-block[data-level-id], .mobile-empty-level').forEach(el=>{
+    const r=el.getBoundingClientRect();
+    const d=Math.abs(r.left-vr.left);
+    if(d<bestDist){ bestDist=d; best=el; }
+  });
+  if(!best) return null;
+  if(best.dataset.levelId){
+    for(let pi=0;pi<pg.phases.length;pi++){
+      const ph=pg.phases[pi];
+      const lv=(ph.levels||[]).find(l=>l.id===best.dataset.levelId);
+      if(lv) return {pg,ph,lv,phaseIdx:pi,isLastPhase:pi===pg.phases.length-1};
+    }
+    return null;
+  }
+  const phaseEl=best.closest('.phase-block[data-phase-id]');
+  const pi=phaseEl?pg.phases.findIndex(p=>p.id===phaseEl.dataset.phaseId):-1;
+  return pi>=0 ? {pg,ph:pg.phases[pi],lv:null,phaseIdx:pi,isLastPhase:pi===pg.phases.length-1} : null;
+}
+function mobileContextButton(label, action, danger){
+  return `<button type="button" class="mobile-menu-chip${danger?' danger':''}" onclick="closeMobileMenu();${action}">${label}</button>`;
+}
+function updateMobileMenuContent(){
+  const pg=getCurrentPage();
+  const pageEl=document.getElementById('mobileMenuPageName');
+  if(pageEl) pageEl.textContent=pg?pg.name:'Pagina';
+  const focusEl=document.getElementById('mobileFocusState');
+  const f=resolveFocus(pg);
+  if(focusEl){
+    if(!f){ focusEl.textContent='Nessun focus attivo'; focusEl.classList.remove('has-focus'); }
+    else {
+      const bits=[f.phase&&f.phase.name,f.level&&f.level.name,f.box&&f.box.title,f.conn&&f.conn.file].filter(Boolean);
+      focusEl.textContent=bits.join(' › ');
+      focusEl.classList.add('has-focus');
+    }
+  }
+  const ctx=currentMobileContext();
+  const titleEl=document.getElementById('mobileContextTitle');
+  const actionsEl=document.getElementById('mobileContextActions');
+  const colorsEl=document.getElementById('mobileContextColors');
+  if(!ctx){ if(titleEl) titleEl.textContent='Nessun contesto'; if(actionsEl) actionsEl.innerHTML=''; if(colorsEl) colorsEl.innerHTML=''; return; }
+  const {ph,lv,phaseIdx,isLastPhase}=ctx;
+  if(titleEl) titleEl.textContent=(lv?lv.name:ph.name)+' · '+ph.name;
+  const actions=[];
+  if(phaseIdx>0){
+    if(lv) actions.push(mobileContextButton('＋ Modifica', `addBoxToLevel('${ph.id}','${lv.id}')`));
+    if(isLastPhase) actions.push(mobileContextButton('＋ Zona', `addLevelToPhase('${ph.id}')`));
+    actions.push(mobileContextButton('◎ Focus', lv?`setFocus('level','${lv.id}')`:`setFocus('phase','${ph.id}')`));
+    if(isLastPhase&&lv) actions.push(mobileContextButton('Elimina zona', `deleteLevel('${ph.id}','${lv.id}')`, true));
+    actions.push(mobileContextButton('Elimina fase', `deletePhase('${ph.id}')`, true));
+  } else {
+    actions.push(mobileContextButton('◎ Focus', `setFocus('phase','${ph.id}')`));
+  }
+  actions.push(mobileContextButton('＋ Nuova fase', 'addNewPhase()'));
+  if(actionsEl) actionsEl.innerHTML=actions.join('');
+  if(colorsEl){
+    const palette=['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'];
+    colorsEl.innerHTML=(phaseIdx>0&&isLastPhase)
+      ? `<span class="mobile-menu-color-label">Colore fase</span><div class="mobile-menu-color-row">${palette.map(c=>`<button type="button" class="mobile-menu-color${c===(ph.color||'#22c55e')?' active':''}" style="background:${c}" title="Colore ${c}" aria-label="Colore fase ${c}" onclick="closeMobileMenu();updatePhaseColor('${ph.id}','${c}')"></button>`).join('')}</div>`
+      : '';
+  }
+}
+function openMobileMenu(){
+  const layer=document.getElementById('mobileMenuLayer');
+  const btn=document.getElementById('mobileMenuBtn');
+  if(!layer) return;
+  mobileMenuOpen=true;
+  if(roadmapOpen) closeRoadmap();
+  updateMobileMenuContent();
+  layer.classList.add('open');
+  layer.setAttribute('aria-hidden','false');
+  if(btn) btn.setAttribute('aria-expanded','true');
+  document.body.classList.add('mobile-menu-open');
+  setTimeout(()=>{ const close=layer.querySelector('.mobile-menu-close'); if(close) close.focus({preventScroll:true}); }, 80);
+}
+function closeMobileMenu(){
+  const layer=document.getElementById('mobileMenuLayer');
+  const btn=document.getElementById('mobileMenuBtn');
+  if(!layer) return;
+  mobileMenuOpen=false;
+  layer.classList.remove('open');
+  layer.setAttribute('aria-hidden','true');
+  if(btn) btn.setAttribute('aria-expanded','false');
+  document.body.classList.remove('mobile-menu-open');
+}
+function toggleMobileMenu(){ mobileMenuOpen?closeMobileMenu():openMobileMenu(); }
+function openImportFile(){
+  const input=document.getElementById('importFile');
+  if(!input) return;
+  input.value='';
+  input.click();
+}
 
 // ===== NOME UTENTE / AVVIO SINCRONIZZAZIONE =====
 
@@ -1078,6 +1188,8 @@ function updatePresenceUI() {
   }
   const count = activeUsers.length;
   if (countEl) countEl.textContent = String(count);
+  const mobilePresence = document.getElementById('mobilePresenceText');
+  if (mobilePresence) mobilePresence.textContent = count ? ' · ' + count + ' attivi' : '';
   indicator.classList.toggle('hidden', count === 0);
   indicator.title = count
     ? 'Collaboratori attivi: ' + activeUsers.map(u => u.display_name || u.user_id).join(', ')
@@ -1290,6 +1402,10 @@ function createDefaultPage(name){
 // ===== TABS =====
 function renderTabs(){
   const bar=document.getElementById('tabsBar'); bar.innerHTML='';
+  const tabBar=document.querySelector('.tab-bar');
+  if(tabBar) tabBar.classList.toggle('single-page', appState.pages.length<=1);
+  const mobilePageName=document.getElementById('mobileMenuPageName');
+  if(mobilePageName) mobilePageName.textContent=getCurrentPage()?getCurrentPage().name:'Pagina';
   appState.pages.forEach((pg,i)=>{
     const act=i===appState.activePageIndex;
     const btn=document.createElement('button');
@@ -2599,6 +2715,7 @@ function applyReorder(normal, failed){
 // della gerarchia su cui si sta lavorando: fase > zona > modifica > parte.
 const MOBILE_PAGER_MQ = window.matchMedia('(max-width: 760px)');
 function isMobilePager(){ return MOBILE_PAGER_MQ.matches; }
+if(MOBILE_PAGER_MQ.addEventListener) MOBILE_PAGER_MQ.addEventListener('change', ()=>{ updateMobileChrome(); updateProgressBar(getCurrentPage()); });
 const FOCUS_KINDS = ['phase','level','box','conn'];
 let focusState = null;
 let focusIsolation = false;
@@ -2726,6 +2843,7 @@ function renderFocusBar(pg) {
     bar.classList.add('hidden');
     bar.classList.remove('has-focus');
     bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
+    updateMobileMenuContent();
     return;
   }
   bar.classList.remove('hidden');
@@ -2735,6 +2853,7 @@ function renderFocusBar(pg) {
   if (f.box) crumbs.push(focusCrumb('box', f.box.id, f.box.title, f.box.status));
   if (f.conn) crumbs.push(focusCrumb('conn', f.conn.id, f.conn.file || 'Parte', f.conn.status));
   const current = f.conn || f.box || f.level || f.phase;
+  updateMobileMenuContent();
   bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Focus</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="openRoadmap()" title="Apri la tabella di marcia">Percorso</button><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button><button type="button" class="btn btn-sm ${focusIsolation ? 'btn-primary' : 'btn-secondary'}" onclick="toggleFocusIsolation()" title="Attenua tutto cio' che non e' nel percorso del focus" aria-pressed="${focusIsolation}">Isola ${focusIsolation ? 'on' : 'off'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>`;
 }
 
@@ -3108,6 +3227,7 @@ function roadmapEdit(kind,id){
   }
 }
 document.addEventListener('keydown',(ev)=>{
+  if(ev.key==='Escape' && mobileMenuOpen){ closeMobileMenu(); return; }
   if(ev.key==='Escape' && roadmapOpen && !document.querySelector('.modal-overlay.open')) closeRoadmap();
 });
 
@@ -3229,7 +3349,7 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; tx.textContent=total?(pct+'% · '+done+'/'+total+' elementi'):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
@@ -3597,7 +3717,7 @@ function syncStickyOffsets(){
 }
 
 // ===== EVENTS =====
-window.addEventListener('resize', ()=>{ syncMobilePagerMode(); drawSVGConnections(); syncStickyOffsets(); });
+window.addEventListener('resize', ()=>{ syncMobilePagerMode(); updateMobileChrome(); updateProgressBar(getCurrentPage()); drawSVGConnections(); syncStickyOffsets(); });
 document.addEventListener('DOMContentLoaded', ()=>{
   const storedName = (localStorage.getItem('user_display_name') || '').trim();
   prefillSupabaseBar();
@@ -3606,6 +3726,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
   if (storedName && supabaseClient) connectCloud(true);
   if (!storedName) openNameGate();
   syncStickyOffsets();
+  updateMobileChrome();
   // Auto-salvataggio continuo ogni 30 secondi (backup di sicurezza).
   // Parte solo dopo il nome, per non scrivere un diagramma vuoto prima del merge.
   setInterval(() => {

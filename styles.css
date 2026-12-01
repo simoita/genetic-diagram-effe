@@ -3244,3 +3244,403 @@ body {
   .prio-opt { min-height: 36px; font-size: 12px; }
   .color-menu button { min-width: 34px; min-height: 34px; }
 }
+/* ==========================================================================
+   TELEFONO — TOOLBAR COMPATTA, DRAWER LATERALE, DIAGRAMMA PIÙ AMPIO
+   ========================================================================== */
+.mobile-menu-btn,
+.mobile-menu-layer { display: none; }
+
+@media (max-width: 760px) {
+  /* --- Barra superiore: solo menu, marchio e ricerca --- */
+  .toolbar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 7px;
+    min-height: 0;
+    padding: calc(6px + env(safe-area-inset-top)) 9px 6px;
+    background: rgba(8, 13, 23, .98);
+  }
+  .toolbar-left { flex: 0 0 auto; gap: 6px; min-width: 0; }
+  .toolbar-copy { display: none; }
+  .toolbar-left .app-icon { width: 32px; height: 32px; border-radius: 9px; }
+  .toolbar-left .app-icon-svg { width: 15px; height: 15px; }
+  .mobile-menu-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    border: 1px solid #2a3a58;
+    border-radius: 10px;
+    background: #16223a;
+    color: #e8eefc;
+    cursor: pointer;
+  }
+  .mobile-menu-btn:active { background: #1e2d49; transform: scale(.97); }
+  .mobile-sync-dot {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    width: 7px;
+    height: 7px;
+    border: 1px solid #0b1321;
+    border-radius: 50%;
+    background: #64748b;
+  }
+  .mobile-sync-dot.online { background: #22c55e; }
+  .mobile-sync-dot.syncing { background: #f59e0b; }
+  .mobile-sync-dot.error { background: #ef4444; }
+  .toolbar-center { flex: 1 1 auto; width: auto; min-width: 0; max-width: none; }
+  .search-input {
+    height: 38px;
+    padding: 0 29px 0 34px;
+    border-radius: 10px;
+    font-size: 16px;
+  }
+  .search-wrap-modern .search-icon { left: 10px; width: 14px; height: 14px; }
+  .search-clear { right: 5px; font-size: 13px; }
+  .search-count { right: 25px; font-size: 10.5px; }
+  .toolbar-right { display: none; }
+
+  /* --- Riepilogo compatto: una riga sola, legenda nel menu --- */
+  .info-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+  .workspace-stats {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 8px;
+    overflow: hidden;
+    font-size: 10px;
+  }
+  .workspace-stats span { gap: 3px; }
+  .workspace-stats span + span { padding-left: 8px; }
+  .workspace-stats b { font-size: 11.5px; }
+  .info-bar .progress-bar { flex: 0 1 136px; min-width: 76px; gap: 6px; }
+  .info-bar .progress-track { height: 5px; min-width: 40px; }
+  .info-bar .progress-text { min-width: 30px; overflow: hidden; font-size: 10px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  .status-legend, .focus-hint { display: none !important; }
+
+  /* --- Una sola pagina non ha bisogno della barra tab --- */
+  .tab-bar { min-height: 34px; padding: 4px 9px; gap: 8px; flex-wrap: nowrap; }
+  .tab-bar.single-page { display: none; }
+  .tabs { flex: 1 1 auto; min-width: 0; }
+  .tab { height: 30px; padding: 0 9px; font-size: 11.5px; }
+  .tab-actions { display: none; }
+
+  /* --- Focus compatto; le azioni sono nel menu laterale --- */
+  .focus-bar { min-height: 32px; padding: 5px 10px; gap: 6px; }
+  .focus-tag { font-size: 9px; }
+  .focus-path { flex: 1 1 100%; gap: 3px; overflow: hidden; }
+  .focus-crumb { max-width: 14rem; padding: 2px 7px; font-size: 11px; }
+  .focus-now { font-size: 10px; }
+  .focus-actions { display: none !important; }
+
+  /* --- Intestazioni più compatte, più spazio alle schede --- */
+  .phase-header { padding: 6px 8px; gap: 6px; }
+  .phase-header-top { gap: 5px; }
+  .phase-header-top > div:first-child { row-gap: 4px; }
+  .phase-color-dot { width: 8px; height: 8px; }
+  .phase-header .phase-name-input { min-height: 32px; font-size: 14px; }
+  .phase-header .status-select { min-height: 30px; }
+  .phase-actions { gap: 4px; }
+  .phase-header .btn { min-height: 32px; height: 32px; padding: 0 7px; font-size: 10.5px; }
+  .phase-header .icon-btn { width: 32px; height: 32px; }
+  .phase-header .add-phase-btn { min-height: 30px; font-size: 10.5px; }
+  .level-block { padding: 8px 8px calc(20px + env(safe-area-inset-bottom)); }
+  .level-header { padding: 6px 8px; gap: 6px; }
+  .level-head-left { gap: 5px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
+  .level-title { padding: 2px 6px; font-size: 10.5px; }
+  .level-header .status-select { min-height: 30px; }
+  .level-header .btn { min-height: 32px; height: 32px; padding: 0 7px; font-size: 10.5px; }
+  .level-header .icon-btn { width: 32px; height: 32px; }
+  .level-meta { padding: 5px 8px 0; font-size: 10.5px; }
+  .level-desc { padding: 7px 8px; font-size: 12px; }
+  .boxes-container { gap: 8px; padding-top: 7px; }
+  .box-card { padding: 10px; border-radius: 10px; }
+  .box-title { font-size: 14px; line-height: 1.35; }
+  .box-title-row { row-gap: 5px; }
+  .box-actions .icon-btn { width: 34px; height: 34px; }
+  .icon-btn { width: 36px; height: 36px; }
+  .spaces-grid { gap: 7px; }
+  .space-card { padding: 9px 10px; }
+  .space-header { gap: 6px; }
+  .space-file { font-size: 12px; line-height: 1.35; }
+  .space-source { font-size: 10.5px; }
+  .space-notes { font-size: 11.5px; line-height: 1.5; }
+  .space-table { font-size: 11px; }
+  .space-table-value, .space-table-value-input { font-size: 11px; }
+  .space-fail-reason { font-size: 11.5px; line-height: 1.5; }
+  .space-card .status-select { min-height: 30px; }
+  .spaces-header { font-size: 10px; }
+
+  /* --- Menu laterale --- */
+  .mobile-menu-layer {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 140;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s ease, visibility .2s ease;
+  }
+  .mobile-menu-layer.open { visibility: visible; opacity: 1; pointer-events: auto; }
+  .mobile-menu-backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: rgba(3, 7, 14, .68);
+    backdrop-filter: blur(3px);
+    opacity: 0;
+    transition: opacity .22s ease;
+  }
+  .mobile-menu-layer.open .mobile-menu-backdrop { opacity: 1; }
+  .mobile-menu {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(86vw, 340px);
+    height: 100%;
+    max-height: 100dvh;
+    background: linear-gradient(180deg, #0d1728, #080f1a);
+    border-right: 1px solid #26334d;
+    box-shadow: 24px 0 60px -24px #000;
+    transform: translateX(-102%);
+    transition: transform .25s cubic-bezier(.32, .72, 0, 1);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .mobile-menu-layer.open .mobile-menu { transform: translateX(0); }
+  .mobile-menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    gap: 10px;
+    padding: calc(14px + env(safe-area-inset-top)) 14px 12px;
+    border-bottom: 1px solid #1c2942;
+  }
+  .mobile-menu-brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .mobile-menu-logo { width: 36px; height: 36px; border-radius: 10px; }
+  .mobile-menu-brand-copy { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+  .mobile-menu-brand-copy strong { color: #f2f7ff; font-size: 13px; font-weight: 750; }
+  .mobile-menu-brand-copy span {
+    overflow: hidden;
+    color: #8fa3c4;
+    font-size: 11px;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-menu-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid #2a3a58;
+    border-radius: 10px;
+    background: #16223a;
+    color: #dbe5f7;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .mobile-menu-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 14px 24px;
+    scrollbar-width: none;
+  }
+  .mobile-menu-scroll::-webkit-scrollbar { width: 0; height: 0; }
+  .mobile-menu-section { display: flex; flex-direction: column; gap: 7px; margin-bottom: 20px; }
+  .mobile-menu-label {
+    color: #7f92b3;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: .11em;
+    text-transform: uppercase;
+  }
+  .mobile-menu-primary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .mobile-menu-action {
+    display: flex;
+    min-width: 0;
+    min-height: 64px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 3px;
+    border: 1px solid #26334d;
+    border-radius: 10px;
+    background: #111c2f;
+    color: #dbe5f7;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .mobile-menu-action svg { color: #93c5fd; }
+  .mobile-menu-action:active { background: #1a2942; transform: scale(.98); }
+  .mobile-menu-action.primary { border-color: rgba(34,197,94,.45); color: #bbf7d0; background: rgba(34,197,94,.1); }
+  .mobile-menu-action.primary svg { color: #4ade80; }
+  .mobile-menu-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 48px;
+    gap: 10px;
+    padding: 0 11px;
+    border: 1px solid #22304a;
+    border-radius: 10px;
+    background: #111c2f;
+    color: #dbe5f7;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mobile-menu-row svg { flex: none; color: #8296b4; }
+  .mobile-menu-row:active { background: #1a2942; }
+  .mobile-menu-row.danger { color: #fca5a5; }
+  .mobile-menu-row.danger svg { color: #f87171; }
+  .mobile-menu-row em {
+    margin-left: 5px;
+    color: #7f92b3;
+    font-size: 10.5px;
+    font-style: normal;
+    font-weight: 500;
+  }
+  .mobile-menu-note {
+    margin: 0;
+    overflow: hidden;
+    color: #8296b4;
+    font-size: 11px;
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-menu-note.has-focus { color: #bfdbfe; }
+  .mobile-menu-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .mobile-menu-chip {
+    min-height: 38px;
+    padding: 0 6px;
+    border: 1px solid #2a3a58;
+    border-radius: 8px;
+    background: transparent;
+    color: #b8c8e1;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .mobile-menu-chip:active { background: #16223a; color: #fff; }
+  .mobile-menu-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 10px; }
+  .mobile-menu-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #9fb2cf;
+    font-size: 11.5px;
+  }
+  .mobile-menu-legend b { margin-left: auto; color: #e8eefc; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .mobile-menu-footer {
+    padding-top: 8px;
+    border-top: 1px solid #1c2942;
+    color: #5f718f;
+    font-size: 10px;
+    text-align: center;
+  }
+}
+
+@media (max-width: 360px) {
+  .toolbar-left .app-icon { display: none; }
+  .workspace-stats span:nth-child(2) { display: none; }
+}
+
+@media (max-width: 760px) {
+  /* Le azioni di fase e zona stanno nel menu laterale: intestazioni su una riga */
+  .phase-actions { display: none !important; }
+  .phase-header .add-phase-btn { display: none !important; }
+  .phase-header .focus-btn,
+  .level-header .focus-btn { display: none !important; }
+  .level-header > .flex.items-center { display: none !important; }
+
+  .mobile-menu-context-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mobile-menu-context-actions .mobile-menu-chip { min-height: 42px; }
+  .mobile-menu-chip.danger {
+    border-color: rgba(239, 68, 68, .32);
+    color: #fca5a5;
+  }
+  .mobile-menu-chip.danger:active { background: rgba(239, 68, 68, .12); }
+  .mobile-menu-colors:empty { display: none; }
+  .mobile-menu-colors { display: flex; flex-direction: column; gap: 7px; margin-top: 2px; }
+  .mobile-menu-color-label { color: #7f92b3; font-size: 10px; font-weight: 700; }
+  .mobile-menu-color-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .mobile-menu-color {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.18);
+    cursor: pointer;
+  }
+  .mobile-menu-color.active { border-color: #fff; box-shadow: 0 0 0 2px #38bdf8; }
+}
+
+@media (max-width: 760px) {
+  .focus-bar { flex-wrap: nowrap; align-items: center; min-height: 34px; padding: 4px 9px; gap: 5px; }
+  .focus-tag { flex: none; }
+  .focus-path { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; overflow: hidden; white-space: nowrap; }
+  .focus-crumb { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; padding: 2px 7px; }
+  .focus-sep { display: none; }
+  .focus-now { flex: none; }
+}
+
+@media (max-width: 760px) {
+  .phase-header .status-select,
+  .level-header .status-select { min-height: 32px; }
+  .box-title-row .status-select,
+  .space-card .status-select { min-height: 34px; }
+  .mobile-menu-btn:focus-visible,
+  .mobile-menu-close:focus-visible,
+  .mobile-menu-action:focus-visible,
+  .mobile-menu-row:focus-visible,
+  .mobile-menu-chip:focus-visible,
+  .mobile-menu-color:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+  }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
+  .mobile-menu-layer,
+  .mobile-menu,
+  .mobile-menu-backdrop { transition: none; }
+}
+
+@media (max-width: 760px) {
+  /* Nel focus compatto mostra il punto corrente, non l'inizio del percorso */
+  .focus-path .focus-crumb { display: none; }
+  .focus-path .focus-crumb:last-of-type { display: inline-flex; }
+}
