@@ -1904,4 +1904,174 @@ html { color-scheme: dark; }
 .status-toggle { font-family: inherit; cursor: pointer; }
 .badge.status-toggle { justify-content: center; }
 .part-prio-wrap { display: inline-flex; align-items: center; gap: .3rem; }
+
+/* ================================================================
+   GERARCHIA DEGLI STATI + FOCUS
+   Giallo = da fare · Blu = in corso · Verde = fatto
+   ================================================================ */
+:root {
+  --status-todo: #eab308;
+  --status-doing: #3b82f6;
+  --status-done: #22c55e;
+  --focus: #38bdf8;
+}
+
+/* Pulsanti di stato pieni: il colore dice subito a che punto siamo. */
+.status-chip {
+  padding: .18rem .55rem;
+  font-size: .56rem;
+  box-shadow: 0 3px 10px -5px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.28);
+}
+.status-chip:hover { filter: brightness(1.08); }
+.status-todo {
+  color: #251b00;
+  border-color: #ca8a04;
+  background: linear-gradient(180deg, #fde047, #eab308);
+}
+.status-in-progress {
+  color: #ffffff;
+  border-color: #1d4ed8;
+  background: linear-gradient(180deg, #60a5fa, #3b82f6);
+}
+.status-done {
+  color: #04170c;
+  border-color: #15803d;
+  background: linear-gradient(180deg, #4ade80, #22c55e);
+}
+.status-chip .status-dot { background: currentColor; opacity: .6; }
+
+.badge-todo { background: rgba(234,179,8,.16); color: #fde047; border-color: rgba(234,179,8,.45); }
+.badge-in { background: rgba(59,130,246,.18); color: #93c5fd; border-color: rgba(59,130,246,.45); }
+.badge-done { background: rgba(34,197,94,.18); color: #86efac; border-color: rgba(34,197,94,.45); }
+
+/* Bordo di stato su ogni livello della gerarchia */
+.phase-block { border-top-width: 3px; }
+.phase-block.phase-status-todo { border-top-color: var(--status-todo) !important; }
+.phase-block.phase-status-in-progress { border-top-color: var(--status-doing) !important; }
+.phase-block.phase-status-done { border-top-color: var(--status-done) !important; }
+.level-block.level-status-todo { border-left: 3px solid var(--status-todo); }
+.level-block.level-status-in-progress { border-left: 3px solid var(--status-doing); }
+.level-block.level-status-done { border-left: 3px solid var(--status-done); }
+.box-card.box-status-todo { border-left: 3px solid var(--status-todo) !important; }
+.box-card.box-status-in-progress { border-left: 3px solid var(--status-doing) !important; }
+.box-card.box-status-done { border-left: 3px solid var(--status-done) !important; }
+
+.phase-meta {
+  flex: none;
+  padding: .12rem .45rem;
+  border-radius: 999px;
+  border: 1px solid rgba(148,163,184,.18);
+  background: rgba(148,163,184,.09);
+  color: #94a3b8;
+  font-size: .55rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.level-head-left { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+
+/* Legenda compatta negli stati */
+.status-legend { display: flex; align-items: center; gap: .7rem; font-size: .6rem; color: #94a3b8; white-space: nowrap; }
+.legend-item { display: inline-flex; align-items: center; gap: .32rem; }
+.legend-dot { width: .46rem; height: .46rem; border-radius: 50%; flex: none; }
+.legend-dot.todo { background: var(--status-todo); box-shadow: 0 0 8px rgba(234,179,8,.55); }
+.legend-dot.doing { background: var(--status-doing); box-shadow: 0 0 8px rgba(59,130,246,.55); }
+.legend-dot.done { background: var(--status-done); box-shadow: 0 0 8px rgba(34,197,94,.55); }
+.progress-text { min-width: 7.5rem; }
+.progress-fill.complete { background: linear-gradient(90deg, #4ade80, #22c55e); }
+
+/* Mirino: segna l'elemento su cui stai lavorando */
+.focus-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+  padding: 0;
+  border-radius: .38rem;
+  border: 1px solid rgba(148,163,184,.25);
+  background: rgba(8,15,27,.6);
+  color: #8aa2c4;
+  transition: color .15s, background .15s, border-color .15s, box-shadow .15s;
+}
+.focus-btn svg { width: .8rem; height: .8rem; }
+.focus-btn:hover { color: #e0f2fe; border-color: rgba(56,189,248,.65); background: rgba(56,189,248,.16); }
+.focus-btn.active {
+  color: #04121f;
+  border-color: #7dd3fc;
+  background: var(--focus);
+  box-shadow: 0 0 0 2px rgba(56,189,248,.22), 0 0 14px rgba(56,189,248,.55);
+}
+
+/* Barra del focus */
+.focus-bar {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+  min-height: 2.2rem;
+  padding: .35rem .9rem;
+  background: linear-gradient(180deg, rgba(11,20,35,.98), rgba(8,14,24,.96));
+  border-bottom: 1px solid #16233a;
+}
+.focus-bar.has-focus { box-shadow: inset 3px 0 0 var(--focus); }
+.focus-empty { display: inline-flex; align-items: center; gap: .45rem; font-size: .64rem; color: #7f92b0; min-width: 0; }
+.focus-empty svg { width: .9rem; height: .9rem; color: var(--focus); flex: none; opacity: .85; }
+.focus-tag { display: inline-flex; align-items: center; gap: .35rem; flex: none; font-size: .57rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #7dd3fc; }
+.focus-tag svg { width: .85rem; height: .85rem; }
+.focus-path { display: flex; align-items: center; gap: .25rem; flex-wrap: wrap; min-width: 0; flex: 1 1 320px; }
+.focus-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  max-width: 18rem;
+  padding: .16rem .5rem;
+  border-radius: 999px;
+  border: 1px solid #26334d;
+  background: #0e1829;
+  color: #c9d6ea;
+  font-size: .64rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color .15s, background .15s, border-color .15s, box-shadow .15s;
+}
+.focus-crumb:hover { color: #fff; background: #132139; border-color: #3f5b86; }
+.focus-crumb.active { color: #e0f2fe; border-color: var(--focus); box-shadow: 0 0 0 2px rgba(56,189,248,.16); }
+.focus-crumb-dot { width: .45rem; height: .45rem; border-radius: 50%; flex: none; }
+.sdot-todo { background: var(--status-todo); }
+.sdot-in-progress { background: var(--status-doing); }
+.sdot-done { background: var(--status-done); }
+.focus-sep { color: #4b5f80; font-size: .7rem; line-height: 1; }
+.focus-now { flex: none; padding: .16rem .55rem; border-radius: 999px; border: 1px solid; font-size: .57rem; font-weight: 800; white-space: nowrap; }
+.focus-actions { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; margin-left: auto; }
+
+/* Isolamento: resta luminoso solo il percorso del focus */
+.focus-target { outline: 2px solid var(--focus); outline-offset: 3px; }
+.phase-block.focus-target { outline-offset: 5px; box-shadow: 0 0 0 6px rgba(56,189,248,.08), 0 20px 50px -30px #000; }
+.level-block.focus-target { outline-offset: 4px; }
+.box-card.focus-target { outline-offset: 2px; box-shadow: 0 0 0 5px rgba(56,189,248,.1), 0 18px 40px -22px #000; }
+.space-card.focus-target { outline-offset: 2px; }
+/* Anche il pulsante di stato della fase usa gli stessi tre colori pieni. */
+.badge.status-toggle { border-radius: 999px; box-shadow: 0 3px 10px -5px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.28); }
+.badge.status-toggle.badge-todo { color: #251b00; background: linear-gradient(180deg, #fde047, #eab308); border-color: #ca8a04; }
+.badge.status-toggle.badge-in { color: #fff; background: linear-gradient(180deg, #60a5fa, #3b82f6); border-color: #1d4ed8; }
+.badge.status-toggle.badge-done { color: #04170c; background: linear-gradient(180deg, #4ade80, #22c55e); border-color: #15803d; }
+.focus-dim { opacity: .22; filter: saturate(.35); }
+.focus-dim .focus-dim { opacity: 1; filter: none; }
+.phase-block, .level-block, .box-card, .space-card { transition: opacity .2s, filter .2s, outline-color .2s, box-shadow .2s; }
+.focus-pulse { animation: focusPulse .9s ease-out; }
+@keyframes focusPulse {
+  0% { box-shadow: 0 0 0 0 rgba(56,189,248,.65); }
+  100% { box-shadow: 0 0 0 20px rgba(56,189,248,0); }
+}
+
+@media (max-width: 980px) {
+  .status-legend { display: none; }
+  .phase-meta { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-pulse { animation: none; }
+  .phase-block, .level-block, .box-card, .space-card { transition: none; }
+}
 .box-title-row .status-chip { margin-left: .1rem; }

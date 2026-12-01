@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261120h">
+<link rel="stylesheet" href="styles.css?v=20261201a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -67,6 +67,11 @@
 <!-- ===== INFO BAR: progresso + collaborazione (compatta, non copre il diagramma) ===== -->
 <div class="info-bar">
   <div class="info-left">
+    <div class="status-legend" aria-label="Legenda stati">
+      <span class="legend-item"><span class="legend-dot todo"></span>Da fare</span>
+      <span class="legend-item"><span class="legend-dot doing"></span>In corso</span>
+      <span class="legend-item"><span class="legend-dot done"></span>Fatto</span>
+    </div>
     <div class="progress-bar" style="margin:0">
       <div class="progress-track"><div class="progress-fill" id="progressFill" style="width:0%"></div></div>
       <span class="progress-text" id="progressText">0%</span>
@@ -83,6 +88,9 @@
     </div>
   </div>
 </div>
+
+<!-- ===== FOCUS: DOVE STO LAVORANDO ===== -->
+<div class="focus-bar" id="focusBar"></div>
 
 <!-- ===== SUPABASE CONFIG (credenziali modificabili, compatto) ===== -->
 <div class="supabase-compact" id="supabaseBar">
@@ -140,7 +148,7 @@
 <div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Generato dal percorso della cascata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome segue il percorso: Macchina A_1a.2b_1c (zona della fase + ordine della parte nella zona).</p></div>
 <div class="form-group"><label class="checkbox-row"><input type="checkbox" id="spaceFailed" onchange="toggleFailReasonField('spaceFailReasonGroup', this.checked)"> Segna questa parte come fallita</label></div>
 <div class="form-group hidden" id="spaceFailReasonGroup"><label class="label" for="spaceFailReason">Motivo del fallimento</label><textarea class="input" id="spaceFailReason" rows="3" placeholder="Perché questa parte è fallita? Descrivi il motivo…" style="resize:none"></textarea></div>
-<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Completata</option></select></div>
+<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
 <div class="form-group"><label class="label">Punteggio Strada</label><input type="number" class="input" id="spaceScore" step="any" value="0" style="font-family:monospace"></div>
 
 <div class="form-group"><label class="label">Note Specifiche</label><textarea class="input" id="spaceNotes" rows="2" placeholder="Inserisci note sulla strada..." style="resize:none"></textarea></div>
@@ -181,7 +189,7 @@
 </select>
 </div>
 
-<div class="form-group"><label class="label" for="editBoxStatus">Stato</label><select class="input" id="editBoxStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Completata</option></select></div>
+<div class="form-group"><label class="label" for="editBoxStatus">Stato</label><select class="input" id="editBoxStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
 <div class="form-group hidden" id="editBoxFailReasonGroup"><label class="label" for="editBoxFailReason">Motivo del fallimento</label><textarea class="input" id="editBoxFailReason" rows="3" placeholder="Perché questa modifica è fallita? Descrivi il motivo…" style="resize:none"></textarea></div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeBoxModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Modifiche</button></div>
 </form>
@@ -200,6 +208,7 @@
 <input type="hidden" id="zoneId">
 <div class="form-group"><label class="label">Nome Zona</label><input type="text" class="input" id="zoneName" required></div>
 <div class="form-group"><label class="label">Descrizione</label><textarea class="input" id="zoneDesc" rows="4" placeholder="Descrizione della zona..." style="resize:none"></textarea></div>
+<div class="form-group"><label class="label" for="zoneStatus">Stato</label><select class="input" id="zoneStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option></select></div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeLevelModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Zona</button></div>
 </form>
 </div>
@@ -321,6 +330,6 @@
 <div id="toast" class="hidden"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261120h"></script>
+<script src="app.js?v=20261201a"></script>
 </body>
 </html>

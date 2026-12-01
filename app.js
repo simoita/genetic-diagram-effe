@@ -1278,8 +1278,8 @@ function createDefaultPage(name){
       {id:c2,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1b,file:'variante_beta.py',priority:'p1',status:'todo',score:70,notes:'Strada secondaria',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:1}
     ],
     phases:[
-      {id:uid('phase'),name:'Fase 0 (Partenza)',color:'#ff0000',status:'done',levels:[{id:uid('level'),name:'Zona 1',boxes:[{id:p0,title:'Radice Iniziale A0',priority:'p1',status:'todo'}]}]},
-      {id:uid('phase'),name:'Fase 1',color:'#00ff00',status:'todo',levels:[{id:uid('level'),name:'Zona 1',boxes:[{id:p1a,title:'Modifica Alpha',priority:'p1',status:'todo'},{id:p1b,title:'Modifica Beta',priority:'p2',status:'todo'}]}]}
+      {id:uid('phase'),name:'Fase 0 (Partenza)',color:'#ff0000',status:'done',levels:[{id:uid('level'),name:'Zona 1',status:'done',boxes:[{id:p0,title:'Radice Iniziale A0',priority:'p1',status:'todo'}]}]},
+      {id:uid('phase'),name:'Fase 1',color:'#00ff00',status:'todo',levels:[{id:uid('level'),name:'Zona 1',status:'todo',boxes:[{id:p1a,title:'Modifica Alpha',priority:'p1',status:'todo'},{id:p1b,title:'Modifica Beta',priority:'p2',status:'todo'}]}]}
     ]
   };
 }
@@ -1429,7 +1429,7 @@ function findBoxTitle(id){ for(const ph of getCurrentPage().phases) for(const lv
 
 // ===== PHASE/LEVEL/BOX CRUD =====
 function addNewPhase(){ const pg=getCurrentPage(); const colors=['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3']; const newPhaseId=uid('phase'); pg.phases.push({id:newPhaseId,name:'Fase '+pg.phases.length,color:colors[pg.phases.length%colors.length],status:'todo',levels:[]}); saveAppState(); renderTabs(); renderDiagram(); }
-function addLevelToPhase(pid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola zona'); return } if(phaseIdx < pg.phases.length-1){ alert('Puoi aggiungere zone solo all\'ultima fase'); return } const n=p.levels.length+1; const newLevel={id:uid('level'),name:'Zona '+n,boxes:[]}; p.levels.push(newLevel); saveAppState(); renderDiagram(); }
+function addLevelToPhase(pid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola zona'); return } if(phaseIdx < pg.phases.length-1){ alert('Puoi aggiungere zone solo all\'ultima fase'); return } const n=p.levels.length+1; const newLevel={id:uid('level'),name:'Zona '+n,status:'todo',boxes:[]}; p.levels.push(newLevel); saveAppState(); renderDiagram(); }
 function createBidirectionalConnectionsForLevel(pg, phase, newLevel){
   if(!pg.connections) pg.connections=[];
   const li=phase.levels.indexOf(newLevel);
@@ -1608,7 +1608,7 @@ function openLevelModal(pid,lid){
   document.getElementById('zonePhaseId').value=pid;
   document.getElementById('zoneId').value=lid;
   document.getElementById('zoneName').value=lv.name||'';
-  document.getElementById('zoneDesc').value=lv.description||'';
+  document.getElementById('zoneDesc').value=lv.description||''; document.getElementById('zoneStatus').value=normalizeStatus(lv.status);
   const m=document.getElementById('zoneModal');
   m.classList.remove('hidden'); m.classList.add('open');
 }
@@ -1626,6 +1626,7 @@ function saveLevelDetails(e){
   if(!lv) return;
   lv.name=document.getElementById('zoneName').value;
   lv.description=document.getElementById('zoneDesc').value;
+  lv.status=normalizeStatus(document.getElementById('zoneStatus').value);
   closeLevelModal();
   saveAppState();
   renderDiagram();
@@ -1686,14 +1687,16 @@ function effectivePrio(x){ if(!x) return 'p1'; return x.failed?'failed':(x.prior
 // ===== STATI: DA FARE / IN CORSO / COMPLETATA =====
 const STATUS_VALUES=['todo','in-progress','done'];
 function normalizeStatus(s){ return STATUS_VALUES.includes(s)?s:'todo'; }
-function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Completata':s==='in-progress'?'In corso':'Da fare'; }
+function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':'Da fare'; }
 function nextStatus(s){ const i=STATUS_VALUES.indexOf(normalizeStatus(s)); return STATUS_VALUES[(i+1)%STATUS_VALUES.length]; }
 function statusChipMarkup(status, onclick, titlePrefix){
   const s=normalizeStatus(status);
   return `<button type="button" class="status-chip status-${s}" onclick="event.stopPropagation();${onclick}" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}"><span class="status-dot"></span>${statusLabel(s)}</button>`;
 }
-// Una fase completata rende completate tutte le sue modifiche e le parti di
-// quelle modifiche. Una modifica completata rende completate le sue parti.
+// La cascata degli stati scende lungo tutta la gerarchia:
+// fase completata -> zone, modifiche e parti completate;
+// zona completata -> modifiche e parti completate;
+// modifica completata -> tutte le sue parti completate.
 function enforceStatusConstraints(pg){
   if(!pg||!Array.isArray(pg.phases)||!Array.isArray(pg.connections)) return false;
   let changed=false;
@@ -1703,11 +1706,15 @@ function enforceStatusConstraints(pg){
     if(ph.status!==pst){ ph.status=pst; changed=true; }
     const phaseDone=pst==='done';
     (ph.levels||[]).forEach(lv=>{
+      const lst=normalizeStatus(lv.status);
+      if(lv.status!==lst){ lv.status=lst; changed=true; }
+      if(phaseDone && lv.status!=='done'){ lv.status='done'; changed=true; }
+      const levelDone=phaseDone||lv.status==='done';
       (lv.boxes||[]).forEach(b=>{
         const bst=normalizeStatus(b.status);
         if(b.status!==bst){ b.status=bst; changed=true; }
-        if(phaseDone && b.status!=='done'){ b.status='done'; changed=true; }
-        boxInfo.set(b.id,{box:b,phase:ph,phaseDone});
+        if(levelDone && b.status!=='done'){ b.status='done'; changed=true; }
+        boxInfo.set(b.id,{box:b,phase:ph,level:lv,phaseDone,levelDone});
       });
     });
   });
@@ -1715,7 +1722,7 @@ function enforceStatusConstraints(pg){
     const cst=normalizeStatus(c.status);
     if(c.status!==cst){ c.status=cst; changed=true; }
     const info=boxInfo.get(c.targetBoxId);
-    if(info && (info.phaseDone || info.box.status==='done') && c.status!=='done'){
+    if(info && (info.phaseDone || info.levelDone || info.box.status==='done') && c.status!=='done'){
       c.status='done'; changed=true;
     }
   });
@@ -1775,14 +1782,15 @@ function deletePhase(pid){ const pg=getCurrentPage(); const i=pg.phases.findInde
 function updatePhaseName(pid,val){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.name=val; saveAppState(); } }
 function updatePhaseColor(pid,col){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.color=col; saveAppState(); renderDiagram(); } }
 function togglePhaseStatus(pid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); if(!ph) return; ph.status=nextStatus(ph.status); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
+function cycleLevelStatus(pid,lid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const lv=ph&&ph.levels.find(l=>l.id===lid); if(!lv) return; const phaseDone=normalizeStatus(ph.status)==='done'; lv.status=nextStatus(lv.status); if(phaseDone) showToast('Fase completata: riapri la fase per cambiare lo stato delle zone','info'); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
 function cycleBoxStatus(bid){
   const pg=getCurrentPage();
   for(const ph of pg.phases) for(const lv of ph.levels){
     const b=lv.boxes.find(x=>x.id===bid);
     if(b){
-      const phaseDone=normalizeStatus(ph.status)==='done';
+      const phaseDone=normalizeStatus(ph.status)==='done'||normalizeStatus(lv.status)==='done';
       b.status=nextStatus(b.status);
-      if(phaseDone) showToast('Fase completata: riapri la fase per cambiare lo stato delle modifiche','info');
+      if(phaseDone) showToast('Fase o zona completata: riapri il livello superiore per cambiare lo stato delle modifiche','info');
       enforceStatusConstraints(pg); saveAppState(); renderDiagram(); return;
     }
   }
@@ -1791,9 +1799,9 @@ function cyclePartStatus(cid){
   const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
-  const parentDone=!!info && (normalizeStatus(info.phase.status)==='done' || normalizeStatus(info.box.status)==='done');
+  const parentDone=!!info && (normalizeStatus(info.phase.status)==='done' || normalizeStatus(info.level.status)==='done' || normalizeStatus(info.box.status)==='done');
   c.status=nextStatus(c.status);
-  if(parentDone) showToast('Modifica o fase completata: riapri il livello superiore per cambiare lo stato della parte','info');
+  if(parentDone) showToast('Zona, modifica o fase completata: riapri il livello superiore per cambiare lo stato della parte','info');
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
 }
 function toggleColorMenu(pid){ document.getElementById('color-menu-'+pid)?.classList.toggle('hidden'); }
@@ -2463,12 +2471,174 @@ function applyReorder(normal, failed){
   renderReorderList();
 }
 
+// ===== FOCUS: DOVE STO LAVORANDO ORA =====
+// Il focus e' personale (resta su questo browser) e indica il punto esatto
+// della gerarchia su cui si sta lavorando: fase > zona > modifica > parte.
+const FOCUS_KINDS = ['phase','level','box','conn'];
+let focusState = null;
+let focusIsolation = true;
+try {
+  const savedFocus = JSON.parse(localStorage.getItem('cascade_focus') || 'null');
+  if (savedFocus && FOCUS_KINDS.includes(savedFocus.kind) && savedFocus.id) focusState = { kind: savedFocus.kind, id: savedFocus.id };
+} catch (e) { focusState = null; }
+try { focusIsolation = localStorage.getItem('cascade_focus_isolation') !== '0'; } catch (e) {}
+
+function persistFocus() {
+  try {
+    if (focusState) localStorage.setItem('cascade_focus', JSON.stringify(focusState));
+    else localStorage.removeItem('cascade_focus');
+    localStorage.setItem('cascade_focus_isolation', focusIsolation ? '1' : '0');
+  } catch (e) {}
+}
+
+// Risolve il focus nello stato corrente; se l'elemento non esiste piu', null.
+function resolveFocus(pg) {
+  if (!focusState || !pg || !Array.isArray(pg.phases)) return null;
+  const id = focusState.id;
+  if (focusState.kind === 'phase') {
+    const ph = pg.phases.find(p => p.id === id);
+    return ph ? { kind: 'phase', phase: ph } : null;
+  }
+  if (focusState.kind === 'conn') {
+    const c = (pg.connections || []).find(x => x.id === id);
+    if (!c) return null;
+    const info = buildBoxIndex(pg).get(c.targetBoxId);
+    return info ? { kind: 'conn', phase: info.phase, level: info.level, box: info.box, conn: c } : null;
+  }
+  for (const ph of pg.phases) {
+    for (const lv of ph.levels || []) {
+      if (focusState.kind === 'level' && lv.id === id) return { kind: 'level', phase: ph, level: lv };
+      for (const bx of lv.boxes || []) {
+        if (focusState.kind === 'box' && bx.id === id) return { kind: 'box', phase: ph, level: lv, box: bx };
+      }
+    }
+  }
+  return null;
+}
+
+function isFocused(kind, id) {
+  return !!(focusState && focusState.kind === kind && focusState.id === id);
+}
+
+function setFocus(kind, id) {
+  if (!FOCUS_KINDS.includes(kind) || !id) return;
+  if (isFocused(kind, id)) {
+    focusState = null;
+  } else {
+    focusState = { kind, id };
+    focusIsolation = true;
+  }
+  persistFocus();
+  renderDiagram();
+  if (focusState) setTimeout(() => goToFocus(true), 60);
+}
+
+function clearFocus() {
+  focusState = null;
+  persistFocus();
+  renderDiagram();
+}
+
+function toggleFocusIsolation() {
+  focusIsolation = !focusIsolation;
+  persistFocus();
+  renderDiagram();
+}
+
+function focusButtonMarkup(kind, id) {
+  const active = isFocused(kind, id);
+  const label = active ? 'Togli il focus' : 'Segna dove stai lavorando';
+  return `<button type="button" class="focus-btn${active ? ' active' : ''}" onclick="event.stopPropagation();setFocus('${kind}','${id}')" title="${label}" aria-label="${label}" aria-pressed="${active}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
+}
+
+function focusPhaseClass(f, ph) {
+  if (!f) return '';
+  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
+  return f.kind === 'phase' ? ' focus-target' : ' focus-ancestor';
+}
+function focusLevelClass(f, ph, lv) {
+  if (!f) return '';
+  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
+  if (f.kind === 'phase') return ' focus-ancestor';
+  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
+  return f.kind === 'level' ? ' focus-target' : ' focus-ancestor';
+}
+function focusBoxClass(f, ph, lv, bx) {
+  if (!f) return '';
+  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
+  if (f.kind === 'phase') return ' focus-ancestor';
+  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
+  if (f.kind === 'level') return ' focus-ancestor';
+  if (f.box.id !== bx.id) return focusIsolation ? ' focus-dim' : '';
+  return f.kind === 'box' ? ' focus-target' : ' focus-ancestor';
+}
+function focusConnClass(f, ph, lv, bx, cn) {
+  if (!f) return '';
+  if (f.kind === 'conn') {
+    if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
+    return f.conn.id === cn.id ? ' focus-target' : (focusIsolation ? ' focus-dim' : '');
+  }
+  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
+  if (f.kind === 'phase') return ' focus-ancestor';
+  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
+  if (f.box.id !== bx.id) return focusIsolation ? ' focus-dim' : '';
+  return ' focus-ancestor';
+}
+
+function focusCrumb(kind, id, label, status) {
+  const s = normalizeStatus(status);
+  return `<button type="button" class="focus-crumb${isFocused(kind, id) ? ' active' : ''}" onclick="setFocus('${kind}','${id}')" title="Porta il focus su questo livello"><span class="focus-crumb-dot sdot sdot-${s}"></span>${escapeHtml(label)}</button>`;
+}
+
+function renderFocusBar(pg) {
+  const bar = document.getElementById('focusBar');
+  if (!bar) return;
+  const f = resolveFocus(pg || getCurrentPage());
+  if (!f) {
+    bar.classList.remove('has-focus');
+    bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
+    return;
+  }
+  bar.classList.add('has-focus');
+  const crumbs = [focusCrumb('phase', f.phase.id, f.phase.name, f.phase.status)];
+  if (f.level) crumbs.push(focusCrumb('level', f.level.id, f.level.name, f.level.status));
+  if (f.box) crumbs.push(focusCrumb('box', f.box.id, f.box.title, f.box.status));
+  if (f.conn) crumbs.push(focusCrumb('conn', f.conn.id, f.conn.file || 'Parte', f.conn.status));
+  const current = f.conn || f.box || f.level || f.phase;
+  bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Focus</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button><button type="button" class="btn btn-sm ${focusIsolation ? 'btn-primary' : 'btn-secondary'}" onclick="toggleFocusIsolation()" title="Attenua tutto cio' che non e' nel percorso del focus" aria-pressed="${focusIsolation}">Isola ${focusIsolation ? 'on' : 'off'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>`;
+}
+
+function focusTargetElement(f) {
+  if (!f) return null;
+  if (f.kind === 'phase') return document.querySelector(`.phase-block[data-phase-id="${f.phase.id}"]`);
+  if (f.kind === 'level') return document.querySelector(`.level-block[data-level-id="${f.level.id}"]`);
+  if (f.kind === 'box') return document.getElementById('card-' + f.box.id);
+  return document.getElementById('space-' + f.conn.id);
+}
+
+function goToFocus(silent) {
+  const f = resolveFocus(getCurrentPage());
+  if (!f) { if (!silent) showToast('Nessun focus impostato', 'info'); return; }
+  const el = focusTargetElement(f);
+  if (!el) return;
+  const vp = document.getElementById('viewport');
+  const vr = vp.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  panX += Math.round((vr.left + vr.width / 2) - (r.left + r.width / 2));
+  panY += Math.round((vr.top + vr.height / 2) - (r.top + r.height / 2));
+  updateTransform();
+  if (typeof drawSVGConnections === 'function') drawSVGConnections();
+  el.classList.add('focus-pulse');
+  setTimeout(() => el.classList.remove('focus-pulse'), 900);
+}
+
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
 function renderDiagram(){
   ensureAutomaticCombinations();
   const pg=getCurrentPage();
   enforcePriorityConstraints(pg);
   enforceStatusConstraints(pg);
+  const focus=resolveFocus(pg); if(focusState&&!focus){ focusState=null; persistFocus(); }
   const cont=document.getElementById('diagramContainer'); cont.innerHTML='';
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
@@ -2486,24 +2656,24 @@ function renderDiagram(){
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
-    const phBlock=document.createElement('div'); phBlock.className='phase-block'; phBlock.dataset.phaseId=ph.id; phBlock.style.borderColor=ph.color||'#3b82f6';
+    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.borderColor=ph.color||'#3b82f6';
     const ps=ph.status||'todo'; let sb='';
     if(ps==='in-progress') sb=`<button type="button" class="badge badge-in status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> In corso</button>`;
-    else if(ps==='done') sb=`<button type="button" class="badge badge-done status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Completata</button>`;
+    else if(ps==='done') sb=`<button type="button" class="badge badge-done status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> Fatto</button>`;
     else sb=`<button type="button" class="badge badge-todo status-toggle" onclick="event.stopPropagation();togglePhaseStatus('${ph.id}')" title="Cambia stato"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/></svg> Da fare</button>`;
 
     // phase header
     const phHeader=document.createElement('div'); phHeader.className='phase-header';
-    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}</div>${pi!==0?`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`:''}</div>`;
+    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${ph.levels.filter(x=>normalizeStatus(x.status)==='done').length}/${ph.levels.length} zone · ${ph.levels.reduce((n,x)=>n+(x.boxes||[]).filter(b=>normalizeStatus(b.status)==='done').length,0)}/${ph.levels.reduce((n,x)=>n+(x.boxes||[]).length,0)} mod.</span>${focusButtonMarkup('phase',ph.id)}</div>${pi!==0?`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`:''}</div>`;
     phBlock.appendChild(phHeader);
 
     // levels container
     const lvCont=document.createElement('div'); lvCont.className='levels-container';
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
-      const lvBlock=document.createElement('div'); lvBlock.className='level-block'; lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
+      const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
       lvBlock.style.background=`linear-gradient(180deg, ${(ph.color||'#22c55e')+'22'}, ${(ph.color||'#22c55e')+'08'})`;
-      lvBlock.innerHTML=`<div class="level-header"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusChipMarkup(normalizeStatus(lv.status), `cycleLevelStatus('${ph.id}','${lv.id}')`, 'Stato zona')}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
       [...lv.boxes].sort((a,b)=>(a.priority==='failed'?1:0)-(b.priority==='failed'?1:0)).forEach(bx=>{
@@ -2512,7 +2682,7 @@ function renderDiagram(){
         const act=inc.filter(()=>true);
         const bp=bx.priority||'p1';
         const bst=normalizeStatus(bx.status);
-        if(bp==='p1') bc='#22c55e'; else if(bp==='p2') bc='rgba(59,130,246,.55)'; else if(bp==='p3') bc='rgba(168,85,247,.4)'; else if(bp==='p4') bc='rgba(234,179,8,.3)'; else if(bp==='failed') bc='rgba(239,68,68,.5)';
+        const bc = bp==='p1'?'#22c55e':bp==='p2'?'rgba(59,130,246,.55)':bp==='p3'?'rgba(168,85,247,.4)':bp==='p4'?'rgba(234,179,8,.3)':'rgba(239,68,68,.5)';
 
         let spHTML='';
         if(act.length===0){
@@ -2541,7 +2711,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}" style="opacity:${sopacity}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${statusChipMarkup(cst, `cyclePartStatus('${cn.id}')`)}<button class="prio-btn-small prio-${cn.failed?'failed':(cn.priority||'p1')}" onclick="event.stopPropagation();togglePartPriorityMenu('${cn.id}',event)" title="Priorità parte${allowedRank>1?' (max '+prioLabel(allowedRank)+')':''}">${cn.failed?'FAIL':(cn.priority||'p1').toUpperCase()}</button><div class="prio-menu part-prio-menu">${partPriorityMenuMarkup(cn.id,allowedRank)}</div></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${cn.failed?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${cn.failed&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="opacity:${sopacity}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusChipMarkup(cst, `cyclePartStatus('${cn.id}')`)}<button class="prio-btn-small prio-${cn.failed?'failed':(cn.priority||'p1')}" onclick="event.stopPropagation();togglePartPriorityMenu('${cn.id}',event)" title="Priorità parte${allowedRank>1?' (max '+prioLabel(allowedRank)+')':''}">${cn.failed?'FAIL':(cn.priority||'p1').toUpperCase()}</button><div class="prio-menu part-prio-menu">${partPriorityMenuMarkup(cn.id,allowedRank)}</div></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${cn.failed?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${cn.failed&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -2550,7 +2720,7 @@ function renderDiagram(){
         const fr=(bx.priority==='failed'&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
         const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">Parti (${act.length})</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-'+bp; boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id; boxDiv.style.borderColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><button class="prio-btn prio-${bp}" onclick="event.stopPropagation();togglePriorityMenu('${bx.id}',event)" title="Priorità">${bp==='failed'?'FAIL':bp.toUpperCase()}</button><div class="prio-menu"><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p1')">P1</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p2')">P2</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p3')">P3</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p4')">P4</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','failed')">FAIL</button></div></div>${statusChipMarkup(bst, `cycleBoxStatus('${bx.id}')`)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-'+bp+' box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id; boxDiv.style.borderColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><button class="prio-btn prio-${bp}" onclick="event.stopPropagation();togglePriorityMenu('${bx.id}',event)" title="Priorità">${bp==='failed'?'FAIL':bp.toUpperCase()}</button><div class="prio-menu"><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p1')">P1</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p2')">P2</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p3')">P3</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','p4')">P4</button><button class="prio-opt" onclick="event.stopPropagation();setBoxPriority('${bx.id}','failed')">FAIL</button></div></div>${statusChipMarkup(bst, `cycleBoxStatus('${bx.id}')`)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
         boxesDiv.appendChild(boxDiv);
       });
       if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessun modifica presente</div>';
@@ -2566,11 +2736,11 @@ function renderDiagram(){
   document.getElementById('statPhases').textContent=pg.phases.length;
   document.getElementById('statLevels').textContent=totalLevels;
   document.getElementById('statBoxes').textContent=totalBoxes;
-  updateProgressBar(pg.phases.length,totalBoxes,failedSpaces);
+  updateProgressBar(pg); renderFocusBar(pg);
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pc,tb,fs){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(pc<=1){ fl.style.width='100%'; tx.textContent='Fase 0 (Base)'; return } const p=Math.min(100,Math.round(((pc-1)/Math.max(pc,1))*100)); fl.style.width=p+'%'; tx.textContent=p+'% ('+pc+' Fasi)'; }
+function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; tx.textContent=total?(pct+'% · '+done+'/'+total+' elementi'):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 // ===== SVG CONNECTIONS (HORIZONTAL) =====
 function drawSVGConnections(){
