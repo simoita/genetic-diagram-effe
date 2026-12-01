@@ -1350,7 +1350,6 @@ function renameParamEverywhere(index, rawName, opts) {
 }
 const getCurrentPage = () => appState.pages[appState.activePageIndex] || appState.pages[0];
 const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.phases)) return map; pg.phases.forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach(b=>map.set(b.id,{box:b,phase:ph,phaseIdx:pi,level:lv,levelIdx:li})))); return map; };
-const partScore = c => normalizeStatus(c && c.status)==='failed' ? 0 : (Number(c.score)||0);
 const saveAppState = () => {
   try { persistParamNamesToStorage(appState && appState.tableParamNames); } catch (e) {}
   const currentPage = (appState && Array.isArray(appState.pages) && appState.pages[appState.activePageIndex]) || null;
@@ -1767,17 +1766,19 @@ function saveLevelDetails(e){
   saveAppState();
   renderDiagram();
 }
-// Ordine delle parti: punteggio piu alto in cima, parti fallite in fondo (0 punti)
+// Ordine delle parti: priorità più bassa in cima (1 = prima), fallite in fondo.
 function orderedBoxParts(pg, boxId){
   return boxSpaces(pg, boxId).slice().sort((a,b)=>{
     const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
     if(af !== bf) return af?1:-1;
-    const d=partScore(b)-partScore(a);
-    if(d) return d;
+    const ap=Number(a.priority), bp=Number(b.priority);
+    const av=Number.isFinite(ap)&&ap>0?ap:Infinity;
+    const bv=Number.isFinite(bp)&&bp>0?bp:Infinity;
+    if(av !== bv) return av-bv;
     return (a._multiIndex||0)-(b._multiIndex||0);
   });
 }
-// Rimappa le uscite sul nuovo ordine dopo un cambio di priorita o di punteggio
+// Rimappa le uscite sul nuovo ordine dopo un cambio di priorità
 function reindexAllBoxParts(pg){
   pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
     const parts=boxSpaces(pg, box.id);
@@ -1949,6 +1950,10 @@ function recalculatePriorities(pg){
       });
     });
   }));
+  // Le priorità appena calcolate possono cambiare l'ordine delle parti:
+  // riallineiamo indici e nomi prima del render, così le schede si riordinano subito.
+  reindexAllBoxParts(pg);
+  renameAllPartFiles(pg);
   return changed;
 }
 // ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
