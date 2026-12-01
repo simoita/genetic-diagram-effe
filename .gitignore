@@ -4,6 +4,10 @@
 # Link skill locali (creati da `npx skills`, specifici della macchina)
 .claude/skills/
 
+# Skill di design molto pesante (39 MB): si ripristina da skills-lock.json
+# con `npx skills experimental_install`
+.agents/skills/design-taste-frontend/
+
 # Python (add-in Fusion)
 __pycache__/
 *.pyc
