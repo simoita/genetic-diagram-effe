@@ -3070,14 +3070,13 @@ function drawSVGConnections(){
 
     const parts=partsByBox.get(cn.srcBoxId)||[];
     const outPart=parts.length ? parts[(cn.srcSpaceIndex||0)%parts.length] : null;
-    // La strada rappresenta la parte cn: colore e spessore seguono la priorita'
-    // della parte. Le strade FAIL non esistono e non vengono disegnate.
-    const srcPrio = outPart
-      ? (outPart.failed ? 'failed' : (outPart.priority||'p1'))
-      : ((info.box && info.box.priority) || 'p1');
+    // La strada parte dalla parte a sinistra (outPart): colore, spessore,
+    // freccia e priorita' seguono quella parte, non la destinazione cn.
+    const srcPrio = outPart ? effectivePrio(outPart) : effectivePrio(info.box);
     if(srcPrio==='failed') return;
-    const cp = effectivePrio(cn);
-    if(cp==='failed') return;
+    // Una parte FAIL a valle resta nascosta, come prima.
+    if(effectivePrio(cn)==='failed') return;
+    const cp = srcPrio;
     const outRect=outPart ? rectOf('dot-out-'+outPart.id) : null;
     let x1,y1;
     if(outRect){
