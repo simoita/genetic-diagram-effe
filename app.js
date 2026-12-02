@@ -2263,9 +2263,10 @@ function recalculatePriorities(pg){
 
   reindexAllBoxParts(pg);
   const index=buildBoxIndex(pg);
-  // La priorità teorica è la cascata automatica pura: ogni parte riduce poi la
-  // propria priorità in base al proprio punteggio.
-  const theoreticalById=new Map();
+  // La priorità teorica di una parte deriva dalla priorità effettiva della
+  // parte collegata a monte: quando quella cambia, anche le parti successive
+  // vengono ricalcolate. Il punteggio riduce poi il valore della parte stessa.
+  const effectiveById=new Map();
 
   // Le strade valide vanno solo alla zona successiva: elaborando le zone in
   // ordine, la priorità della parte a monte è già disponibile.
@@ -2279,12 +2280,12 @@ function recalculatePriorities(pg){
         const srcInfo=index.get(c.srcBoxId)||null;
         const sourceFailed=(srcInfo&&normalizeStatus(srcInfo.box.status)==='failed') || (srcPart&&normalizeStatus(srcPart.status)==='failed');
         let sourceValue=null;
-        if(srcPart) sourceValue=theoreticalById.has(srcPart.id)?theoreticalById.get(srcPart.id):null;
+        if(srcPart) sourceValue=effectiveById.has(srcPart.id)?effectiveById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
         const theoretical=(!c.disconnected && !targetFailed && targetRank!==null && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue)) ? sourceValue*targetRank : null;
-        if(theoretical!==null) theoreticalById.set(c.id,theoretical);
         const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
+        if(value!==null) effectiveById.set(c.id,value);
         if(c.priority!==value){ c.priority=value; changed=true; }
       });
     });
@@ -4084,7 +4085,13 @@ function scheduleHoverHighlight(){
   if(hoverFrame) return;
   hoverFrame=requestAnimationFrame(()=>{ hoverFrame=0; applyHoverHighlight(); });
 }
-function hoverConn(cid){ const pg=getCurrentPage(); activeHoverPath=tracePathToRoot(cid,pg); scheduleHoverHighlight(); }
+// Parte successiva: tutte le parti che derivano direttamente da quella indicata.
+function traceNextParts(cid,pg){
+  const cur=(pg.connections||[]).find(c=>c.id===cid);
+  if(!cur) return [];
+  return (pg.connections||[]).filter(c=>!c.disconnected && c.srcBoxId===cur.targetBoxId && sourcePartOf(pg,c)===cur).map(c=>c.id);
+}
+function hoverConn(cid){ const pg=getCurrentPage(); activeHoverPath=tracePathToRoot(cid,pg).concat(traceNextParts(cid,pg)); scheduleHoverHighlight(); }
 function leaveConn(){ activeHoverPath=[]; scheduleHoverHighlight(); }
 
 function tracePathToRoot(start,pg){

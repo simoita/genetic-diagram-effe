@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261202a">
+<link rel="stylesheet" href="styles.css?v=20261202b">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -315,7 +315,7 @@
 </div>
 <div class="priority-settings hidden" id="prioritySettings">
   <div class="form-section-header">Priorità delle parti</div>
-  <p class="form-section-text">La priorità teorica si riduce in base al punteggio della parte: <b>priorità − priorità × (punteggio / divisore)</b>, arrotondata per eccesso e mai sotto 1. Cambiando il divisore tutte le priorità vengono ricalcolate.</p>
+  <p class="form-section-text">La priorità teorica di una parte si basa sulla priorità effettiva della parte collegata precedente: se quella cambia, anche le parti successive si aggiornano. La priorità teorica si riduce poi in base al punteggio della parte: <b>priorità − priorità × (punteggio / divisore)</b>, arrotondata per eccesso e mai sotto 1. Cambiando il divisore tutte le priorità vengono ricalcolate.</p>
   <div class="form-group">
     <label class="label" for="priorityScoreDivisor">Divisore del punteggio</label>
     <input type="number" class="input" id="priorityScoreDivisor" min="1" max="1000" step="1" inputmode="numeric" value="75">
@@ -443,6 +443,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261202a"></script>
+<script src="app.js?v=20261202b"></script>
 </body>
 </html>
