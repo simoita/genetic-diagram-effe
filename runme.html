@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261202b">
+<link rel="stylesheet" href="styles.css?v=20261202c">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -302,7 +302,7 @@
 </div>
 <form id="settingsForm" onsubmit="saveSettings(event)">
 <div class="modal-form-body">
-<p class="form-section-text">Imposta i nomi dei 5 parametri della tabella. Sono usati in <b>tutte le parti</b> di tutte le pagine: rinominando un parametro il nome cambia subito ovunque, anche nelle parti già esistenti.</p>
+<p class="form-section-text">I parametri della tabella sono globali: valgono in <b>tutte le parti</b> di tutte le pagine e restano sempre salvati. L'amministratore può rinominarli, aggiungerne di nuovi, rimuoverli e riordinarli; rinominando un parametro il nome cambia subito ovunque, anche nelle parti già esistenti.</p>
 <div id="settingsParamInputs" class="table-inputs"></div>
 <div class="access-users-settings hidden" id="accessUsersSettings">
   <div class="form-section-header">Utenti autorizzati</div>
@@ -443,6 +443,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261202b"></script>
+<script src="app.js?v=20261202c"></script>
 </body>
 </html>

@@ -954,8 +954,8 @@ function adoptLocalState(merged, options) {
   if (!Number.isInteger(appState.activePageIndex) || appState.activePageIndex < 0 || appState.activePageIndex >= appState.pages.length) {
     appState.activePageIndex = 0;
   }
-  if (!Array.isArray(appState.tableParamNames) || appState.tableParamNames.length < 5) {
-    appState.tableParamNames = ['Parametro A', 'Parametro B', 'Parametro C', 'Parametro D', 'Parametro E'];
+  if (!Array.isArray(appState.tableParamNames) || !appState.tableParamNames.length) {
+    appState.tableParamNames = DEFAULT_TABLE_PARAM_NAMES.slice();
   }
 
   syncShadow = safeClone(appState);
@@ -1453,19 +1453,19 @@ let activeHoverPath = [];
 // ===== UTIL =====
 const uid = (p='id') => p + '_' + Math.random().toString(36).substring(2,9);
 const escapeHtml = s => !s ? '' : String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
-const getGlobalNames = () => { if(!appState.tableParamNames||appState.tableParamNames.length<5) appState.tableParamNames=["Parametro A","Parametro B","Parametro C","Parametro D","Parametro E"]; return appState.tableParamNames; };
+const getGlobalNames = () => { if(!Array.isArray(appState.tableParamNames)||!appState.tableParamNames.length) appState.tableParamNames=DEFAULT_TABLE_PARAM_NAMES.slice(); return appState.tableParamNames; };
 const createDefaultTableValues = () => getGlobalNames().map(n=>({name:n,value:''}));
 const DEFAULT_TABLE_PARAM_NAMES = ["Parametro A","Parametro B","Parametro C","Parametro D","Parametro E"];
 const normalizeTableParamNames = names => {
-  const out = [];
-  for (let i = 0; i < 5; i++) {
-    const v = (names && names[i] != null) ? String(names[i]).trim() : '';
-    out.push(v || DEFAULT_TABLE_PARAM_NAMES[i]);
-  }
-  return out;
+  const source = Array.isArray(names) ? names : [];
+  if (!source.length) return DEFAULT_TABLE_PARAM_NAMES.slice();
+  return source.map((name, i) => {
+    const v = name != null ? String(name).trim() : '';
+    return v || DEFAULT_TABLE_PARAM_NAMES[i] || ('Parametro ' + (i + 1));
+  });
 };
 const createTableValuesFrom = names => names.map(n => ({ name: n, value: '' }));
-// I nomi dei 5 parametri vengono salvati anche in una chiave dedicata: cosi'
+// I nomi dei parametri vengono salvati anche in una chiave dedicata: cosi'
 // restano sempre, anche quando lo stato principale viene riallineato dal cloud.
 const PARAM_NAMES_STORAGE_KEY = 'cascade_table_param_names';
 let paramNameLiveTimer = null;
@@ -1484,7 +1484,7 @@ function restoreParamNamesFromStorage() {
     return true;
   } catch (e) { return false; }
 }
-// I 5 nomi sono globali: ogni parte, anche quelle create in passato, usa gli
+// I nomi sono globali: ogni parte, anche quelle create in passato, usa gli
 // stessi nomi nello stesso ordine.
 function alignParamNamesAcrossParts(state) {
   if (!state || !Array.isArray(state.pages)) return false;
@@ -1494,13 +1494,13 @@ function alignParamNamesAcrossParts(state) {
   state.pages.forEach(pg => {
     if (!pg || !Array.isArray(pg.connections)) return;
     pg.connections.forEach(c => {
-      if (!Array.isArray(c.tableValues)) { c.tableValues = createTableValuesFrom(names); changed = true; return; }
-      for (let i = 0; i < 5; i++) {
-        const tv = c.tableValues[i];
-        if (!tv) { c.tableValues[i] = { name: names[i], value: '' }; changed = true; continue; }
-        if (tv.name !== names[i]) { tv.name = names[i]; changed = true; }
-      }
-      if (c.tableValues.length > 5) { c.tableValues.length = 5; changed = true; }
+      const old = Array.isArray(c.tableValues) ? c.tableValues : [];
+      if (old.length !== names.length) changed = true;
+      c.tableValues = names.map((name, i) => {
+        const tv = old[i];
+        if (!tv || tv.name !== name) changed = true;
+        return { name, value: tv && tv.value != null ? String(tv.value) : '' };
+      });
     });
   });
   return changed;
@@ -1508,7 +1508,8 @@ function alignParamNamesAcrossParts(state) {
 // Rinomina un parametro in TUTTE le parti di TUTTE le pagine, subito.
 function renameParamEverywhere(index, rawName, opts) {
   const options = opts || {};
-  const names = normalizeTableParamNames(appState.tableParamNames);
+  const names = normalizeTableParamNames(appState.tableParamNames).slice();
+  if (index < 0 || index >= names.length) return 0;
   const cleaned = rawName == null ? '' : String(rawName).trim();
   names[index] = cleaned || DEFAULT_TABLE_PARAM_NAMES[index] || ('Parametro ' + (index + 1));
   appState.tableParamNames = names;
@@ -1517,12 +1518,11 @@ function renameParamEverywhere(index, rawName, opts) {
   appState.pages.forEach(pg => {
     if (!pg || !Array.isArray(pg.connections)) return;
     pg.connections.forEach(c => {
-      if (!Array.isArray(c.tableValues)) c.tableValues = createTableValuesFrom(names);
-      while (c.tableValues.length < 5) c.tableValues.push({ name: names[c.tableValues.length], value: '' });
-      if (c.tableValues[index] && c.tableValues[index].name !== names[index]) {
-        c.tableValues[index].name = names[index];
-        changed++;
-      }
+      const old = Array.isArray(c.tableValues) ? c.tableValues : [];
+      c.tableValues = names.map((name, i) => {
+        if (old[i] && old[i].name !== name) changed++;
+        return { name, value: old[i] && old[i].value != null ? String(old[i].value) : '' };
+      });
     });
   });
   if (!options.keepInputs) {
@@ -2539,13 +2539,11 @@ function openSpaceModal(cid){
   toggleFailReasonField('spaceFailReasonGroup',st==='failed');
   document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
-  if(!c.tableValues||c.tableValues.length<5) c.tableValues=createDefaultTableValues();
-  // I nomi sono globali: mostra sempre quelli correnti, anche per le parti
-  // create prima di una rinomina.
+  // I nomi sono globali e possono essere aggiunti, rimossi o riordinati:
+  // mostra sempre quelli correnti e conserva i valori per posizione.
   const globalNames=getGlobalNames();
-  const alignedValues=[];
-  for(let i=0;i<5;i++){ const tv=c.tableValues[i]; alignedValues.push({name:globalNames[i],value:tv?tv.value:''}); }
-  c.tableValues=alignedValues;
+  const previousValues=Array.isArray(c.tableValues)?c.tableValues:[];
+  c.tableValues=globalNames.map((name,i)=>({name,value:previousValues[i]&&previousValues[i].value!=null?String(previousValues[i].value):''}));
   const cont=document.getElementById('tableInputs'); cont.innerHTML=''; c.tableValues.forEach((tv,i)=>{ cont.innerHTML+=`<div class="table-input-row"><span class="table-input-index">${i+1}</span><input type="text" value="${escapeHtml(tv.name)}" placeholder="Nome ${i+1}" onchange="updateTableField('${cid}',${i},'name',this.value)" class="input"><input type="text" value="${escapeHtml(tv.value)}" placeholder="Valore ${i+1}" onchange="updateTableField('${cid}',${i},'value',this.value)" class="input"></div>`; }); const m=document.getElementById('spaceModal'); m.classList.remove('hidden'); m.classList.add('open'); }
 function toggleSpaceScoreField(locked){
   const el=document.getElementById('spaceScore');
@@ -2553,6 +2551,56 @@ function toggleSpaceScoreField(locked){
   el.disabled=!!locked;
   if(locked) el.value='';
   el.title=locked?'Le parti fallite non hanno punteggio':'Punteggio da 0 a 100';
+}
+// Punteggio modificabile direttamente dalla scheda della parte: si clicca
+// sul valore, si scrive e si conferma con Invio (Esc annulla).
+function editPartScore(el,cid){
+  const pg=getCurrentPage();
+  const c=pg&&(pg.connections||[]).find(x=>x.id===cid);
+  if(!c||!el||el.dataset.editing==='1') return;
+  if(normalizeStatus(c.status)==='failed'){
+    showToast('Le parti fallite non hanno punteggio','info');
+    return;
+  }
+  el.dataset.editing='1';
+  const input=document.createElement('input');
+  input.type='number';
+  input.min='0';
+  input.max=String(PRIORITY_SCORE_MAX);
+  input.step='1';
+  input.inputMode='numeric';
+  input.className='space-score-input';
+  input.value=String(normalizePartScore(c.score));
+  input.title='Punteggio da 0 a 100 · Invio per salvare, Esc per annullare';
+  input.setAttribute('aria-label','Punteggio della parte');
+  let cancelled=false;
+  input.addEventListener('click',e=>e.stopPropagation());
+  input.addEventListener('pointerdown',e=>e.stopPropagation());
+  input.addEventListener('keydown',e=>{
+    e.stopPropagation();
+    if(e.key==='Enter'){ e.preventDefault(); input.blur(); }
+    else if(e.key==='Escape'){ cancelled=true; input.blur(); }
+  });
+  input.addEventListener('blur',()=>{
+    if(cancelled){ renderDiagram(); return; }
+    const raw=String(input.value).trim();
+    if(raw===''){
+      c.score=0;
+    } else {
+      const n=Number(raw);
+      if(!Number.isFinite(n)||n<0||n>PRIORITY_SCORE_MAX){
+        showToast('Il punteggio deve essere un numero tra 0 e 100','error');
+        renderDiagram();
+        return;
+      }
+      c.score=normalizePartScore(n);
+    }
+    saveAppState();
+    renderDiagram();
+  });
+  el.replaceWith(input);
+  input.focus();
+  input.select();
 }
 function closeSpaceModal(){ const m=document.getElementById('spaceModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function updateTableField(cid,i,field,val){
@@ -2923,7 +2971,69 @@ function removeAccessUser(id){
   renderAccessUsersSettings();
   showToast('Utente rimosso','success');
 }
-function openSettingsModal(){ const cont=document.getElementById('settingsParamInputs'); cont.innerHTML=''; getGlobalNames().forEach((n,i)=>{ cont.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`; }); ensureAccessUsers(); renderAccessUsersSettings(); const divInput=document.getElementById('priorityScoreDivisor'); if(divInput) divInput.value=getPriorityScoreDivisor(); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
+// Parametri globali: solo l'amministratore può aggiungerli, rimuoverli e
+// riordinarli. Nomi e valori restano allineati in tutte le parti e vengono
+// salvati subito (localStorage + Cloud).
+function paramAdminGuard(){
+  if(isCurrentUserAdmin()) return true;
+  showToast('Solo l\'amministratore può gestire i parametri','error');
+  return false;
+}
+function applyParamLayout(order,names){
+  appState.tableParamNames=names;
+  appState.pages.forEach(pg=>{
+    if(!pg||!Array.isArray(pg.connections)) return;
+    pg.connections.forEach(c=>{
+      const old=Array.isArray(c.tableValues)?c.tableValues:[];
+      c.tableValues=names.map((name,j)=>{
+        const oldIndex=order[j];
+        const src=oldIndex==null?null:old[oldIndex];
+        return {name,value:src&&src.value!=null?String(src.value):''};
+      });
+    });
+  });
+  persistParamNamesToStorage(names);
+  saveAppState();
+  renderParamSettings();
+  renderDiagram();
+}
+function addTableParam(){
+  if(!paramAdminGuard()) return;
+  const names=normalizeTableParamNames(appState.tableParamNames).slice();
+  const index=names.length;
+  const name=DEFAULT_TABLE_PARAM_NAMES[index] || ('Parametro ' + (index + 1));
+  applyParamLayout(names.map((_,i)=>i).concat([null]),names.concat([name]));
+  showToast('Parametro aggiunto: '+name,'success');
+}
+function removeTableParam(index){
+  if(!paramAdminGuard()) return;
+  const names=normalizeTableParamNames(appState.tableParamNames);
+  if(index<0||index>=names.length) return;
+  if(names.length<=1){ showToast('Deve restare almeno un parametro','error'); return; }
+  if(!confirm('Rimuovere il parametro "'+names[index]+'" da tutte le parti? I valori salvati andranno persi.')) return;
+  const order=names.map((_,i)=>i).filter(i=>i!==index);
+  applyParamLayout(order,order.map(i=>names[i]));
+  showToast('Parametro rimosso','success');
+}
+function moveTableParam(index,delta){
+  if(!paramAdminGuard()) return;
+  const names=normalizeTableParamNames(appState.tableParamNames);
+  const next=index+Number(delta);
+  if(index<0||index>=names.length||next<0||next>=names.length) return;
+  const order=names.map((_,i)=>i);
+  order.splice(next,0,order.splice(index,1)[0]);
+  applyParamLayout(order,order.map(i=>names[i]));
+}
+function renderParamSettings(){
+  const cont=document.getElementById('settingsParamInputs');
+  if(!cont) return;
+  const names=normalizeTableParamNames(appState.tableParamNames);
+  appState.tableParamNames=names;
+  const admin=isCurrentUserAdmin();
+  cont.innerHTML=names.map((name,i)=>`<div class="settings-param-row${admin?' has-actions':''}"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(name)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input">${admin?`<div class="access-user-actions"><button type="button" class="access-order-btn" onclick="moveTableParam(${i},-1)" ${i===0?'disabled':''} aria-label="Sposta su" title="Sposta su">↑</button><button type="button" class="access-order-btn" onclick="moveTableParam(${i},1)" ${i===names.length-1?'disabled':''} aria-label="Sposta giù" title="Sposta giù">↓</button><button type="button" class="access-remove-btn" onclick="removeTableParam(${i})" ${names.length<=1?'disabled':''} aria-label="Rimuovi parametro" title="Rimuovi parametro">✕</button></div>`:''}</div>`).join('');
+  if(admin) cont.insertAdjacentHTML('beforeend','<button type="button" class="btn btn-secondary btn-sm settings-param-add" onclick="addTableParam()">+ Aggiungi parametro</button>');
+}
+function openSettingsModal(){ ensureAccessUsers(); renderParamSettings(); renderAccessUsersSettings(); const divInput=document.getElementById('priorityScoreDivisor'); if(divInput) divInput.value=getPriorityScoreDivisor(); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
 function closeSettingsModal(){ const modal=document.getElementById('settingsModal'); modal.classList.remove('open'); setTimeout(()=>{ modal.classList.add('hidden'); }, 200); }
 function updateGlobalParamName(i,v){ renameParamEverywhere(i,v); }
 // Anteprima mentre si scrive: aggiorna subito tutti i nomi in memoria,
@@ -2932,14 +3042,17 @@ function updateGlobalParamNameLive(i,v){
   // Mentre si scrive si conserva il testo esatto (spazi compresi): i nomi
   // vengono aggiornati subito in tutte le parti e salvati poco dopo.
   const names=normalizeTableParamNames(appState.tableParamNames).slice();
+  if(i<0||i>=names.length) return;
   names[i]=v==null?'':String(v);
   appState.tableParamNames=names;
   appState.pages.forEach(pg=>{
     if(!pg||!Array.isArray(pg.connections)) return;
     pg.connections.forEach(c=>{
-      if(!Array.isArray(c.tableValues)) c.tableValues=createTableValuesFrom(names);
-      while(c.tableValues.length<5) c.tableValues.push({name:names[c.tableValues.length],value:''});
-      if(c.tableValues[i]) c.tableValues[i].name=names[i];
+      const old=Array.isArray(c.tableValues)?c.tableValues:[];
+      c.tableValues=names.map((name,idx)=>({
+        name,
+        value:old[idx]&&old[idx].value!=null?String(old[idx].value):''
+      }));
     });
   });
   if(paramNameLiveTimer) clearTimeout(paramNameLiveTimer);
@@ -2976,14 +3089,9 @@ function resetSettingsToDefault(){
     if(divInput) divInput.value=DEFAULT_PRIORITY_SCORE_DIVISOR;
     appState.pages.forEach(pg=>recalculatePriorities(pg));
   }
-  DEFAULT_TABLE_PARAM_NAMES.forEach((name,i)=>renameParamEverywhere(i,name,{quiet:true,render:false}));
-  const c=document.getElementById('settingsParamInputs');
-  if(c){
-    c.innerHTML='';
-    appState.tableParamNames.forEach((n,i)=>{
-      c.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`;
-    });
-  }
+  appState.tableParamNames=DEFAULT_TABLE_PARAM_NAMES.slice();
+  alignParamNamesAcrossParts(appState);
+  renderParamSettings();
   saveAppState();
   renderDiagram();
   showToast(isCurrentUserAdmin()?'Impostazioni ripristinate: nomi e priorità aggiornati':'Nomi parametri ripristinati in tutte le parti','info');
@@ -2998,7 +3106,7 @@ function openFusionModal(){
   const info=document.getElementById('fusionBridgeInfo');
   if(info){
     const parts=appState.pages.reduce((n,pg)=>n+((pg.connections||[]).filter(c=>!c.disconnected).length),0);
-    info.textContent=appState.pages.length+' pagine · '+parts+' parti · 5 parametri globali';
+    info.textContent=appState.pages.length+' pagine · '+parts+' parti · '+getGlobalNames().length+' parametri globali';
   }
   m.classList.remove('hidden'); m.classList.add('open');
 }
@@ -3884,7 +3992,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score" title="Punteggio">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
