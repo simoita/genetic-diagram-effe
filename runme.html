@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261201bb">
+<link rel="stylesheet" href="styles.css?v=20261202a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -212,10 +212,10 @@
     </div>
   </div>
 </div>
-<div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Generato dal percorso della cascata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome segue il percorso: Macchina A_1a.2b_1c (zona della fase + ordine della parte nella zona).</p></div>
+<div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Generato dal percorso della cascata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome segue il percorso e si blocca quando la parte passa a In corso, Fatto o Fallito. Due parti non possono avere lo stesso nome.</p></div>
 <div class="form-row">
-<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
-<div class="form-group"><label class="label">Punteggio Strada</label><input type="number" class="input" id="spaceScore" step="any" value="0" style="font-family:monospace"></div>
+<div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed');toggleSpaceScoreField(this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
+<div class="form-group"><label class="label" for="spaceScore">Punteggio Strada (0–100)</label><input type="number" class="input" id="spaceScore" step="1" min="0" max="100" value="0" title="Punteggio da 0 a 100" style="font-family:monospace"></div>
 </div>
 <div class="form-group hidden" id="spaceFailReasonGroup"><label class="label" for="spaceFailReason">Motivo del fallimento</label><textarea class="input" id="spaceFailReason" rows="3" placeholder="Perché questa parte è fallita? Descrivi il motivo…" style="resize:none"></textarea></div>
 
@@ -304,6 +304,23 @@
 <div class="modal-form-body">
 <p class="form-section-text">Imposta i nomi dei 5 parametri della tabella. Sono usati in <b>tutte le parti</b> di tutte le pagine: rinominando un parametro il nome cambia subito ovunque, anche nelle parti già esistenti.</p>
 <div id="settingsParamInputs" class="table-inputs"></div>
+<div class="access-users-settings hidden" id="accessUsersSettings">
+  <div class="form-section-header">Utenti autorizzati</div>
+  <p class="form-section-text access-users-help">Solo l'amministratore può aggiungere, rinominare, riordinare o rimuovere gli utenti che compaiono nella schermata di accesso.</p>
+  <div id="accessUsersList" class="access-users-list"></div>
+  <div class="access-user-add">
+    <input type="text" class="input" id="newAccessUserName" maxlength="40" autocomplete="off" placeholder="Nome nuovo utente" aria-label="Nome nuovo utente" onkeydown="if(event.key==='Enter'){event.preventDefault();addAccessUser();}">
+    <button type="button" class="btn btn-secondary btn-sm" onclick="addAccessUser()">Aggiungi</button>
+  </div>
+</div>
+<div class="priority-settings hidden" id="prioritySettings">
+  <div class="form-section-header">Priorità delle parti</div>
+  <p class="form-section-text">La priorità teorica si riduce in base al punteggio della parte: <b>priorità − priorità × (punteggio / divisore)</b>, arrotondata per eccesso e mai sotto 1. Cambiando il divisore tutte le priorità vengono ricalcolate.</p>
+  <div class="form-group">
+    <label class="label" for="priorityScoreDivisor">Divisore del punteggio</label>
+    <input type="number" class="input" id="priorityScoreDivisor" min="1" max="1000" step="1" inputmode="numeric" value="75">
+  </div>
+</div>
 <div class="fusion-settings">
   <div class="form-section-header">Fusion 360</div>
   <p class="form-section-text">Esporta il diagramma con le coordinate del cloud per l'add-in Cascade Bridge. I nomi dei parametri vengono allineati anche nel modello Fusion.</p>
@@ -347,7 +364,7 @@
     <div class="sb-title"><span class="sb-cloud">&#9729;</span><span>Account e sincronizzazione</span></div>
     <input type="text" id="html_supabase_url" class="sb-input" placeholder="URL Supabase" autocomplete="off" spellcheck="false">
     <input type="password" id="html_supabase_key" class="sb-input" placeholder="Anon key" autocomplete="off" spellcheck="false">
-    <input type="text" id="html_display_name" class="sb-input" placeholder="Il tuo nome" autocomplete="off" maxlength="40">
+    <input type="text" id="html_display_name" class="sb-input" placeholder="Utente selezionato" readonly aria-readonly="true" title="L'utente si sceglie nella schermata di accesso">
     <button type="button" class="btn btn-primary btn-sm" onclick="saveSupabaseFromHtml()" title="Salva e connetti">Salva e connetti</button>
     <button type="button" class="btn btn-secondary btn-sm" onclick="testConnection()" title="Verifica la connessione">Test</button>
     <button type="button" class="btn btn-secondary btn-sm" onclick="syncNow()" title="Sincronizza ora">Sincronizza ora</button>
@@ -358,21 +375,23 @@
 </div>
 </div>
 
-<!-- Nome utente / avvio sincronizzazione -->
+<!-- Scelta utente / avvio sincronizzazione -->
 <div class="modal-overlay hidden" id="nameModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Come ti chiami?</h3>
+<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Seleziona l'utente</h3>
 </div>
 <form id="nameForm" onsubmit="submitStartName(event)">
 <div class="modal-form-body">
-<p class="form-section-text">Inserisci il tuo nome: la sincronizzazione con Supabase parte subito e ogni modifica viene salvata automaticamente per tutti i collaboratori.</p>
+<p class="form-section-text">Scegli il tuo nome dall'elenco per accedere: prima di aprire il diagramma viene eseguita la sincronizzazione con il Cloud, poi ogni modifica viene salvata automaticamente per tutti i collaboratori.</p>
 <div class="form-group">
-<label class="label">Il tuo nome</label>
-<input type="text" class="input" id="startName" maxlength="40" required autocomplete="off" placeholder="Es. Mario">
+<label class="label" for="startUser">Utente</label>
+<select class="input" id="startUser" autocomplete="off">
+<option value="" selected>Seleziona utente…</option>
+</select>
 </div>
 </div>
-<div class="modal-actions"><button type="submit" class="btn btn-primary">Entra e sincronizza</button></div>
+<div class="modal-actions"><button type="submit" class="btn btn-primary" id="startUserBtn">Entra</button></div>
 </form>
 </div>
 </div>
@@ -421,9 +440,9 @@
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
 <!-- Toast -->
-<div id="toast" class="hidden"></div>
+<div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261201bb"></script>
+<script src="app.js?v=20261202a"></script>
 </body>
 </html>

@@ -8,6 +8,8 @@ const CLOUD_HEARTBEAT_MS = 10000;
 const CLOUD_ACTIVE_WINDOW_MS = 60000;
 const CLOUD_SYNC_VERSION = 1;
 const CLOUD_ENTITY_KEYS = new Set(['pages', 'phases', 'levels', 'boxes', 'connections']);
+// Il nome visibile resta derivato; quando viene bloccato, il valore stabile
+// viene conservato in lockedFile, che è un campo sincronizzato.
 const CLOUD_DERIVED_KEYS = new Set(['_multiIndex', 'file']);
 const SYNC_MISSING = Symbol('sync-missing');
 
@@ -68,7 +70,118 @@ const CLOUD_USER_ID = (() => {
   }
 })();
 
+// ===== UTENTI AUTORIZZATI =====
+// L'elenco è condiviso tramite lo stato del diagramma. L'ID resta stabile
+// quando l'amministratore rinomina o riordina un utente.
+const ACCESS_USER_ID_KEY = 'cascade_access_user_id';
+const DEFAULT_ACCESS_USERS = [
+  {id:'simone', name:'Simone', admin:true},
+  {id:'saracca', name:'Saracca', admin:false},
+  {id:'scamorri', name:'Scamorri', admin:false},
+  {id:'amoruso', name:'Amoruso', admin:false},
+  {id:'innocenti-l', name:'Innocenti l.', admin:false},
+  {id:'tofanelli', name:'Tofanelli', admin:false},
+  {id:'fioretti', name:'Fioretti', admin:false},
+  {id:'ospite', name:'Ospite', admin:false}
+];
+function defaultAccessUsers(){
+  return DEFAULT_ACCESS_USERS.map(user=>({id:user.id, name:user.name, admin:user.admin}));
+}
+function newAccessUserId(){
+  return 'user_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
+}
+function normalizeAccessUsers(list){
+  const source=Array.isArray(list)&&list.length?list:DEFAULT_ACCESS_USERS;
+  const users=[], ids=new Set();
+  source.forEach(entry=>{
+    let name='', id='', admin=false;
+    if(typeof entry==='string') name=entry;
+    else if(entry&&typeof entry==='object'){
+      name=entry.name;
+      id=entry.id;
+      admin=entry.admin===true;
+    }
+    name=String(name==null?'':name).trim();
+    if(!name) return;
+    const lower=name.toLowerCase();
+    if(users.some(user=>user.name.toLowerCase()===lower)) return;
+    const known=DEFAULT_ACCESS_USERS.find(user=>user.name.toLowerCase()===lower);
+    id=String(id||'').trim().replace(/[^A-Za-z0-9_-]/g,'').slice(0,64);
+    if(!id || ids.has(id)) id=known?known.id:newAccessUserId();
+    while(ids.has(id)) id=newAccessUserId();
+    ids.add(id);
+    if(id==='simone') admin=true;
+    users.push({id, name, admin});
+  });
+  if(!users.length) return defaultAccessUsers();
+  const admins=users.filter(user=>user.admin);
+  if(admins.length>1){
+    users.forEach(user=>{ user.admin=false; });
+    (users.find(user=>user.id==='simone')||admins[0]).admin=true;
+  } else if(!admins.length){
+    const simone=users.find(user=>user.name.toLowerCase()==='simone');
+    (simone||users[0]).admin=true;
+  }
+  return users;
+}
+function ensureAccessUsers(){
+  if(!appState) return false;
+  const current=JSON.stringify(Array.isArray(appState.accessUsers)?appState.accessUsers:null);
+  const normalized=normalizeAccessUsers(appState.accessUsers);
+  if(current!==JSON.stringify(normalized)){
+    appState.accessUsers=normalized;
+    return true;
+  }
+  return false;
+}
+function getAccessUsers(){
+  if(appState&&Array.isArray(appState.accessUsers)&&appState.accessUsers.length) return appState.accessUsers;
+  return defaultAccessUsers();
+}
+function getCurrentAccessUser(){
+  try {
+    const users=appState&&Array.isArray(appState.accessUsers)?appState.accessUsers:[];
+    if(!users.length) return null;
+    const id=(localStorage.getItem(ACCESS_USER_ID_KEY)||'').trim();
+    if(id) return users.find(user=>user.id===id) || null;
+    const storedName=(localStorage.getItem('user_display_name')||'').trim().toLowerCase();
+    return users.find(user=>storedName&&user.name.toLowerCase()===storedName) || null;
+  } catch (e) { return null; }
+}
+function isCurrentUserAdmin(){
+  const user=getCurrentAccessUser();
+  return !!(user&&user.admin===true);
+}
+function updateCurrentUserStorage(user){
+  if(!user) return;
+  try {
+    localStorage.setItem(ACCESS_USER_ID_KEY,user.id);
+    localStorage.setItem('user_display_name',user.name);
+  } catch (e) {}
+  const nameEl=document.getElementById('html_display_name');
+  if(nameEl) nameEl.value=user.name;
+}
+function syncAccessIdentity(){
+  const user=getCurrentAccessUser();
+  if(user){ updateCurrentUserStorage(user); return true; }
+  let hadIdentity=false;
+  try {
+    hadIdentity=!!(localStorage.getItem(ACCESS_USER_ID_KEY)||localStorage.getItem('user_display_name'));
+    if(hadIdentity){
+      localStorage.removeItem(ACCESS_USER_ID_KEY);
+      localStorage.removeItem('user_display_name');
+    }
+  } catch (e) {}
+  if(hadIdentity){
+    const modal=document.getElementById('nameModal');
+    if(modal&&!modal.classList.contains('open')) openNameGate();
+  }
+  return false;
+}
+
 function getDisplayName() {
+  const user=getCurrentAccessUser();
+  if(user) return user.name;
   const stored = (localStorage.getItem('user_display_name') || '').trim();
   return stored || ('Utente ' + CLOUD_USER_ID.slice(-4));
 }
@@ -125,7 +238,7 @@ function prefillSupabaseBar() {
   const nameEl = document.getElementById('html_display_name');
   const builtIn = getBuiltInSupabaseConfig();
   const usingBuiltIn = !!(builtIn.url && builtIn.key);
-  const storedName = localStorage.getItem('user_display_name') || '';
+  const currentUser = getCurrentAccessUser();
   if (urlEl) {
     urlEl.value = builtIn.url || localStorage.getItem('supabase_url') || '';
     urlEl.style.display = usingBuiltIn ? 'none' : '';
@@ -134,7 +247,7 @@ function prefillSupabaseBar() {
     keyEl.value = builtIn.key || localStorage.getItem('supabase_key') || '';
     keyEl.style.display = usingBuiltIn ? 'none' : '';
   }
-  if (nameEl && storedName) nameEl.value = storedName;
+  if (nameEl) nameEl.value = currentUser ? currentUser.name : '';
 }
 
 function openCollaborationModal(){ prefillSupabaseBar(); const m=document.getElementById('collaborationModal'); if(!m) return; m.classList.remove('hidden'); m.classList.add('open'); }
@@ -250,13 +363,36 @@ function openImportFile(){
 
 function openNameGate() {
   const modal = document.getElementById('nameModal');
-  const input = document.getElementById('startName');
-  if (!modal || !input) return;
-  input.value = (localStorage.getItem('user_display_name') || '').trim();
+  const select = document.getElementById('startUser');
+  if (!modal || !select) return;
+  ensureAccessUsers();
+  const users = getAccessUsers();
+  select.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = 'Seleziona utente…';
+  placeholder.selected = true;
+  select.appendChild(placeholder);
+  users.forEach(user => {
+    const option = document.createElement('option');
+    option.value = user.id;
+    option.textContent = user.name;
+    select.appendChild(option);
+  });
+  let storedId = '';
+  let storedName = '';
+  try {
+    storedId = localStorage.getItem(ACCESS_USER_ID_KEY) || '';
+    storedName = (localStorage.getItem('user_display_name') || '').trim().toLowerCase();
+  } catch (e) {}
+  const current = users.find(user => storedId && user.id === storedId) ||
+    users.find(user => storedName && user.name.toLowerCase() === storedName);
+  select.value = current ? current.id : '';
+  if (!current) select.selectedIndex = 0;
   modal.classList.remove('hidden');
   modal.classList.add('open');
   setTimeout(() => {
-    try { input.focus(); input.select(); } catch (e) {}
+    try { select.focus(); } catch (e) {}
   }, 120);
 }
 
@@ -267,26 +403,67 @@ function closeNameGate() {
   setTimeout(() => modal.classList.add('hidden'), 200);
 }
 
-function submitStartName(ev) {
+function setStartSyncBusy(busy) {
+  const btn = document.getElementById('startUserBtn');
+  if (!btn) return;
+  btn.disabled = !!busy;
+  btn.textContent = busy ? 'Sincronizzazione…' : 'Entra';
+}
+
+// La sincronizzazione iniziale è il primo passo della sessione: il diagramma
+// non viene dichiarato pronto finché il Cloud non ha risposto.
+async function syncUserSession(user, options) {
+  const opts = options || {};
+  setSyncStatus('syncing', 'Sincronizzazione...');
+  if (!supabaseClient) initSupabase();
+  if (!supabaseClient) {
+    setSyncStatus('error', 'Cloud non disponibile');
+    showToast('Cloud non disponibile: sincronizzazione non riuscita. Il diagramma resta in locale.', 'error', 8000);
+    return false;
+  }
+  let ok = false;
+  try {
+    ok = await connectCloud(true, { silent: true });
+  } catch (e) {
+    console.error('Sincronizzazione iniziale fallita:', e);
+  }
+  if (ok) {
+    if (opts.announceSuccess) {
+      showToast('Ciao ' + user.name + '! Diagramma sincronizzato con il Cloud.', 'success', 4000);
+    }
+    return true;
+  }
+  setSyncStatus('error', 'Errore Cloud');
+  showToast('Sincronizzazione con il Cloud non riuscita. Il diagramma resta in locale.', 'error', 8000);
+  return false;
+}
+
+async function submitStartName(ev) {
   if (ev) ev.preventDefault();
-  const input = document.getElementById('startName');
-  const nameEl = document.getElementById('html_display_name');
-  const name = (input ? input.value : '').trim();
-  if (!name) {
-    showToast('Inserisci il tuo nome per entrare', 'error');
-    if (input) input.focus();
+  const select = document.getElementById('startUser');
+  const user = select ? getAccessUsers().find(item => item.id === select.value) : null;
+  if (!user) {
+    showToast('Seleziona un utente per entrare', 'error');
+    if (select) {
+      try { select.focus(); } catch (e) {}
+    }
     return;
   }
-  localStorage.setItem('user_display_name', name);
-  if (nameEl) nameEl.value = name;
-  closeNameGate();
-  if (!supabaseClient) initSupabase();
-  if (supabaseClient) {
-    setSyncStatus('syncing', 'Connessione...');
-    connectCloud(true);
-    showToast('Ciao ' + name + '! Salvataggio automatico attivo.', 'success');
-  } else {
-    showToast('Supabase non configurato: apri supabase-config.js', 'error');
+  updateCurrentUserStorage(user);
+  setStartSyncBusy(true);
+  let ok = false;
+  try {
+    ok = await syncUserSession(user, { announceSuccess: false });
+  } catch (e) {
+    console.error('Avvio sessione fallito:', e);
+    setSyncStatus('error', 'Errore Cloud');
+    showToast('Sincronizzazione con il Cloud non riuscita. Il diagramma resta in locale.', 'error', 8000);
+  } finally {
+    setStartSyncBusy(false);
+    closeNameGate();
+  }
+  if (ok) {
+    showToast('Ciao ' + user.name + '! Diagramma sincronizzato con il Cloud.', 'success', 4000);
   }
 }
 
@@ -770,6 +947,8 @@ function adoptLocalState(merged, options) {
   const previousComparable = syncComparable(appState);
   appState = merged;
   alignParamNamesAcrossParts(appState);
+  ensureAccessUsers();
+  appState.priorityScoreDivisor=getPriorityScoreDivisor();
 
   persistParamNamesToStorage(appState.tableParamNames);
   if (!Number.isInteger(appState.activePageIndex) || appState.activePageIndex < 0 || appState.activePageIndex >= appState.pages.length) {
@@ -780,6 +959,9 @@ function adoptLocalState(merged, options) {
   }
 
   syncShadow = safeClone(appState);
+  // I nomi file vengono normalizzati dopo la fotografia del merge: le
+  // eventuali correzioni locali (blocco e unicità) restano da sincronizzare.
+  ensurePartFileNames();
   observeMetaClocks(appState.__sync);
   try {
     localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
@@ -793,6 +975,7 @@ function adoptLocalState(merged, options) {
   }
   if (opts.status) setSyncStatus('online', opts.status);
   if (opts.toast && changed) showToast('Diagramma aggiornato da un collaboratore', 'info');
+  syncAccessIdentity();
   return changed;
 }
 
@@ -843,13 +1026,17 @@ function initSupabase() {
 function saveSupabaseFromHtml() {
   const urlEl = document.getElementById('html_supabase_url');
   const keyEl = document.getElementById('html_supabase_key');
-  const nameEl = document.getElementById('html_display_name');
+  const currentUser = getCurrentAccessUser();
+  if (!currentUser) {
+    showToast('Seleziona un utente per accedere', 'error');
+    openNameGate();
+    return;
+  }
   const builtIn = getBuiltInSupabaseConfig();
   const typedUrl = (urlEl ? urlEl.value : '').trim().replace(/\/+$/, '');
   const typedKey = (keyEl ? keyEl.value : '').trim();
   const url = builtIn.url || typedUrl;
   const key = builtIn.key || typedKey;
-  const name = (nameEl ? nameEl.value : '').trim();
   if (!url || !key) {
     showToast('Supabase non configurato: mancano URL e Anon Key', 'error');
     setSyncStatus('error', 'Credenziali mancanti');
@@ -861,30 +1048,33 @@ function saveSupabaseFromHtml() {
   }
   if (!builtIn.url && typedUrl) localStorage.setItem('supabase_url', typedUrl);
   if (!builtIn.key && typedKey) localStorage.setItem('supabase_key', typedKey);
-  if (name) {
-    localStorage.setItem('user_display_name', name);
-    const gate = document.getElementById('startName');
-    if (gate) gate.value = name;
-  }
+  updateCurrentUserStorage(currentUser);
   if (initSupabase()) {
     connectCloud(true);
-    showToast(name ? 'Nome salvato. Sincronizzazione avviata.' : 'Connessione a Supabase...', 'info');
+    showToast('Sincronizzazione avviata come ' + currentUser.name + '.', 'info');
   } else {
     showToast('Impossibile inizializzare Supabase (libreria CDN non caricata?)', 'error');
   }
 }
 
-async function connectCloud(force) {
+async function connectCloud(force, options) {
+  const opts = options || {};
   if (!supabaseClient) return false;
   const token = ++cloudConnectToken;
   const generation = cloudGeneration;
-  setSyncStatus('syncing', 'Connessione...');
+  setSyncStatus('syncing', 'Sincronizzazione...');
   try {
-    setupRealtime();
-    setupPresence();
+    // Prima si allinea il documento, poi si attivano realtime e presenza:
+    // il diagramma non parte da una copia locale prima del confronto Cloud.
     const ok = await requestCloudSync(true);
     if (token !== cloudConnectToken || generation !== cloudGeneration) return false;
     if (!ok) throw new Error('Sincronizzazione iniziale non riuscita');
+    try {
+      setupRealtime();
+      setupPresence();
+    } catch (realtimeError) {
+      console.warn('Realtime/presenza non disponibili:', realtimeError);
+    }
     await touchPresence();
     if (token !== cloudConnectToken || generation !== cloudGeneration) return false;
     startHeartbeat();
@@ -896,7 +1086,7 @@ async function connectCloud(force) {
     if (token === cloudConnectToken && generation === cloudGeneration) {
       console.error('Connessione Cloud fallita:', e);
       setSyncStatus('error', 'Connessione fallita');
-      showToast('Supabase: ' + (e && e.message ? e.message : e), 'error');
+      if (!opts.silent) showToast('Supabase: ' + (e && e.message ? e.message : e), 'error');
     }
     return false;
   }
@@ -1253,6 +1443,8 @@ async function syncNow() {
 let appState = {
   activePageIndex: 0,
   pages: [],
+  accessUsers: defaultAccessUsers(),
+  priorityScoreDivisor: 75,
   tableParamNames: ["Parametro A","Parametro B","Parametro C","Parametro D","Parametro E"]
 };
 let fileHandle = null;
@@ -1352,8 +1544,17 @@ const getCurrentPage = () => appState.pages[appState.activePageIndex] || appStat
 const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.phases)) return map; pg.phases.forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach(b=>map.set(b.id,{box:b,phase:ph,phaseIdx:pi,level:lv,levelIdx:li})))); return map; };
 const saveAppState = () => {
   try { persistParamNamesToStorage(appState && appState.tableParamNames); } catch (e) {}
+  ensureAccessUsers();
   const currentPage = (appState && Array.isArray(appState.pages) && appState.pages[appState.activePageIndex]) || null;
-  if (currentPage) { migrateLegacyPriorities(currentPage); enforceStatusConstraints(currentPage); recalculatePriorities(currentPage); }
+  if (currentPage) {
+    migrateLegacyPriorities(currentPage);
+    // Assegna un nome alle parti appena create prima che la cascata degli
+    // stati possa bloccarle definitivamente.
+    ensurePartFileNames();
+    enforceStatusConstraints(currentPage);
+    recalculatePriorities(currentPage);
+  }
+  appState.priorityScoreDivisor=getPriorityScoreDivisor();
   lastLocalChangeAt = Date.now();
   const changed = captureLocalChanges();
   if (changed > 0) localDocWasBlank = false;
@@ -1361,17 +1562,32 @@ const saveAppState = () => {
   localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
   scheduleCloudSave();
 };
-const showToast = (msg,type='info') => { const t=document.getElementById('toast'); t.textContent=msg; t.className=type; t.classList.remove('hidden'); setTimeout(()=>{t.style.animation='slideOut .3s ease';setTimeout(()=>t.classList.add('hidden'),300)},2500); };
+let toastTimer=null, toastHideTimer=null;
+const showToast = (msg,type='info',duration=2500) => {
+  const t=document.getElementById('toast');
+  if(!t) return;
+  if(toastTimer) clearTimeout(toastTimer);
+  if(toastHideTimer) clearTimeout(toastHideTimer);
+  t.style.animation='';
+  t.textContent=msg;
+  t.className=type;
+  t.classList.remove('hidden');
+  const ms=Math.max(1200,Number(duration)||2500);
+  toastTimer=setTimeout(()=>{
+    t.style.animation='slideOut .3s ease';
+    toastHideTimer=setTimeout(()=>t.classList.add('hidden'),300);
+  },ms);
+};
 
 // ===== LOCALSTORAGE INIT =====
 function initAppState(){
   const saved = localStorage.getItem('cascade_diagram_app');
   if(saved){
-    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); return; }
+    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; ensureAccessUsers(); restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); return; }
     catch(e){ console.error(e); }
   }
   localDocWasBlank = true;
-  appState = { activePageIndex:0, pages:[ createDefaultPage('Diagramma Principale') ] };
+  appState = { activePageIndex:0, pages:[ createDefaultPage('Diagramma Principale') ], accessUsers: defaultAccessUsers() };
   restoreParamNamesFromStorage();
   alignParamNamesAcrossParts(appState);
   prepareLocalStateAfterLoad();
@@ -1388,8 +1604,8 @@ function createDefaultPage(name){
   return {
     id:uid('page'), name:name,
     connections:[
-      {id:c1,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1a,file:'variante_alpha.py',priority:null,status:'todo',score:95,notes:'Strada principale',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:0},
-      {id:c2,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1b,file:'variante_beta.py',priority:null,status:'todo',score:70,notes:'Strada secondaria',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:1}
+      {id:c1,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1a,file:'variante_alpha.py',priority:null,status:'todo',score:0,notes:'Strada principale',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:0},
+      {id:c2,srcBoxId:p0,srcSpaceIndex:0,targetBoxId:p1b,file:'variante_beta.py',priority:null,status:'todo',score:0,notes:'Strada secondaria',disconnected:false,tableValues:createDefaultTableValues(),_multiIndex:1}
     ],
     phases:[
       {id:uid('phase'),name:'Fase 0 (Partenza)',color:'#ff0000',status:'done',levels:[{id:uid('level'),name:'Zona 1',status:'done',boxes:[{id:p0,title:'Radice Iniziale A0',priority:null,status:'todo'}]}]},
@@ -1537,11 +1753,11 @@ function ensureAutomaticCombinations(){
     if(!iterChanged) break;
     changed=true;
   }
-  if(changed) saveAppState();
-
-  // Normalizza l'indice di ogni parte all'interno della sua modifica (0..n-1)
+  // Normalizza l'indice e il nome delle parti prima del salvataggio, così
+  // un'eventuale cascata di stato non blocca un nome ancora provvisorio.
   reindexAllBoxParts(pg);
-  renameAllPartFiles(pg);
+  ensurePartFileNames();
+  if(changed) saveAppState();
 }
 function findBoxTitle(id){ for(const ph of getCurrentPage().phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===id); if(b) return b.title; } return 'Sconosciuto'; }
 
@@ -1617,7 +1833,9 @@ function partLetter(i){
 }
 // Nome file gerarchico: Macchina_zonaParte.zonaParte_zonaParte
 // Es: Macchina A_1b.2d_1c (1/2 = zona nella fase, a/b/c = ordine della parte nella zona)
-function renameAllPartFiles(pg){
+function computePartAutoNames(pg){
+  const autoNames=new Map();
+  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return autoNames;
   const partsByBox=new Map();
   pg.connections.forEach(c=>{
     let arr=partsByBox.get(c.targetBoxId);
@@ -1664,8 +1882,77 @@ function renameAllPartFiles(pg){
   pg.connections.forEach(c=>{
     const p=pathOf(c);
     const tail=p.blocks.map(b=>b.segs.join('.')).filter(Boolean).join('_');
-    c.file=tail ? p.root+'_'+tail : p.root;
+    autoNames.set(c.id, tail ? p.root+'_'+tail : p.root);
   });
+  return autoNames;
+}
+
+function cleanPartFileName(value){
+  return String(value == null ? '' : value).trim();
+}
+
+// Unicità senza distinzione tra maiuscole/minuscole: i nomi devono restare
+// diversi anche su file system che non distinguono il caso.
+function uniquePartFileName(base, used){
+  const fallback=cleanPartFileName(base)||'parte';
+  const extMatch=fallback.match(/(\.[A-Za-z0-9]+)$/);
+  const stem=extMatch?fallback.slice(0,-extMatch[1].length):fallback;
+  const ext=extMatch?extMatch[1]:'';
+  let candidate=fallback, n=2;
+  while(used.has(candidate.toLowerCase())){
+    candidate=stem+'_'+n+ext;
+    n++;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+// Il nome diventa definitivo appena la parte esce da "Da fare". Da quel
+// momento non viene più rigenerato, anche se cambia la gerarchia. I nomi
+// sono unici in tutto il diagramma, non solo nella pagina corrente.
+function ensurePartFileNames(){
+  if(!appState || !Array.isArray(appState.pages)) return false;
+  const entries=[];
+  let changed=false;
+  appState.pages.forEach(pg=>{
+    if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return;
+    // _multiIndex è derivato e non arriva dal cloud: va ricostruito prima di
+    // calcolare i nomi, soprattutto quando si adotta uno stato remoto.
+    reindexAllBoxParts(pg);
+    const autoNames=computePartAutoNames(pg);
+    pg.connections.forEach(c=>{
+      const auto=autoNames.get(c.id)||'parte';
+      if(normalizeStatus(c.status)!=='todo' && c.fileLocked!==true){
+        // Il nome corrente diventa quello definitivo, anche se in seguito
+        // la parte tornasse "Da fare".
+        c.fileLocked=true;
+        c.lockedFile=cleanPartFileName(c.file)||auto;
+        changed=true;
+      } else if(c.fileLocked===true && !cleanPartFileName(c.lockedFile)){
+        c.lockedFile=cleanPartFileName(c.file)||auto;
+        changed=true;
+      }
+      entries.push({c, auto});
+    });
+  });
+
+  const used=new Set();
+  // Le parti già avviate mantengono il nome conservato in lockedFile.
+  entries.forEach(({c, auto})=>{
+    if(c.fileLocked!==true) return;
+    const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||auto, used);
+    if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
+    if(c.file!==next){ c.file=next; changed=true; }
+  });
+  // Le parti ancora da fare ricevono il nome dal percorso attuale, evitando
+  // qualunque nome già usato.
+  entries.forEach(({c, auto})=>{
+    if(c.fileLocked===true) return;
+    const next=uniquePartFileName(auto, used);
+    if(c.file!==next){ c.file=next; changed=true; }
+    if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+  });
+  return changed;
 }
 // Collega OGNI parte della zona precedente a una parte della modifica di destinazione
 function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
@@ -1678,7 +1965,7 @@ function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
       pg.connections.push({
         id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
         file:autoRoadFileName(srcBox,targetBox), priority:null,
-        score:50, notes:'', disconnected:false, status:'todo',
+        score:0, notes:'', disconnected:false, status:'todo',
         tableValues:createDefaultTableValues(),
         _multiIndex:boxSpaceCount(pg,targetBox.id)
       });
@@ -1696,7 +1983,7 @@ function connectBoxToLevel(pg, srcBox, nextLevel){
       pg.connections.push({
         id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:tgtBox.id,
         file:autoRoadFileName(srcBox,tgtBox), priority:null,
-        score:50, notes:'', disconnected:false, status:'todo',
+        score:0, notes:'', disconnected:false, status:'todo',
         tableValues:createDefaultTableValues(),
         _multiIndex:boxSpaceCount(pg,tgtBox.id)
       });
@@ -1743,7 +2030,7 @@ function openLevelModal(pid,lid){
   document.getElementById('zonePhaseId').value=pid;
   document.getElementById('zoneId').value=lid;
   document.getElementById('zoneName').value=lv.name||'';
-  document.getElementById('zoneDesc').value=lv.description||''; document.getElementById('zoneStatus').value=normalizeStatus(lv.status);
+  document.getElementById('zoneDesc').value=lv.description||''; const zoneStatusSelect=document.getElementById('zoneStatus'); zoneStatusSelect.value=normalizeStatus(lv.status); syncDoneStatusOptions(zoneStatusSelect,lv.status,isDoneStatus(ph.status));
   const m=document.getElementById('zoneModal');
   m.classList.remove('hidden'); m.classList.add('open');
 }
@@ -1828,6 +2115,33 @@ const PRIORITY_PALETTE = [
   {color:'#f43f5e', rgb:'244,63,94'},
   {color:'#0ea5e9', rgb:'14,165,233'}
 ];
+// ===== PUNTEGGIO E PRIORITÀ EFFETTIVA =====
+// La priorità teorica (la cascata automatica) si riduce in base al punteggio
+// della parte: teorica - teorica * (punteggio / divisore). Il divisore è
+// impostato dall'amministratore; il risultato è arrotondato per eccesso e non
+// può scendere sotto 1.
+const DEFAULT_PRIORITY_SCORE_DIVISOR = 75;
+const PRIORITY_SCORE_MAX = 100;
+function normalizePriorityScoreDivisor(value){
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<1||n>1000) return DEFAULT_PRIORITY_SCORE_DIVISOR;
+  return Math.round(n);
+}
+function getPriorityScoreDivisor(){
+  return normalizePriorityScoreDivisor(appState&&appState.priorityScoreDivisor);
+}
+function normalizePartScore(value){
+  const n=Number(value);
+  if(!Number.isFinite(n)||n<=0) return 0;
+  return Math.min(PRIORITY_SCORE_MAX,Math.round(n));
+}
+function effectivePartPriority(theoretical,score){
+  const t=Number(theoretical);
+  if(!Number.isFinite(t)||t<=0) return null;
+  const div=getPriorityScoreDivisor();
+  const s=normalizePartScore(score);
+  return Math.max(1,Math.ceil(t-t*(s/div)-1e-9));
+}
 function priorityPaletteEntry(rank){
   const n=Number(rank);
   if(!Number.isFinite(n)||n<1) return null;
@@ -1856,6 +2170,18 @@ function priorityBandValue(value,max){
 function priorityBandColor(band){
   const b=Number(band);
   return b>=1&&b<=6 ? PRIORITY_PALETTE[b-1].color : '#94a3b8';
+}
+// Attenuazione progressiva: P1 resta piena, le priorità successive si
+// alleggeriscono senza scendere sotto il 50%, così restano leggibili.
+function priorityAttenuation(level){
+  const n=Number(level);
+  if(!Number.isFinite(n)||n<=1) return 1;
+  return Math.max(.5,1-(Math.floor(n)-1)*.12);
+}
+// Spessore delle strade legato alla stessa fascia che determina il colore.
+function priorityStrokeWidth(band){
+  const b=Math.max(1,Math.min(6,Math.floor(Number(band))||6));
+  return [4.2,3.4,2.8,2.3,1.9,1.5][b-1];
 }
 function priorityMaps(pg){
   const index=buildBoxIndex(pg);
@@ -1925,9 +2251,21 @@ function recalculatePriorities(pg){
     failed.forEach(b=>{ if(b.priority!==null){ b.priority=null; changed=true; } });
   }));
 
+  // Le parti fallite non hanno punteggio; le altre lo mantengono tra 0 e 100.
+  (pg.connections||[]).forEach(c=>{
+    if(normalizeStatus(c.status)==='failed'){
+      if(c.score!==null){ c.score=null; changed=true; }
+    } else {
+      const s=normalizePartScore(c.score);
+      if(c.score!==s){ c.score=s; changed=true; }
+    }
+  });
+
   reindexAllBoxParts(pg);
   const index=buildBoxIndex(pg);
-  const valueById=new Map();
+  // La priorità teorica è la cascata automatica pura: ogni parte riduce poi la
+  // propria priorità in base al proprio punteggio.
+  const theoreticalById=new Map();
 
   // Le strade valide vanno solo alla zona successiva: elaborando le zone in
   // ordine, la priorità della parte a monte è già disponibile.
@@ -1941,19 +2279,20 @@ function recalculatePriorities(pg){
         const srcInfo=index.get(c.srcBoxId)||null;
         const sourceFailed=(srcInfo&&normalizeStatus(srcInfo.box.status)==='failed') || (srcPart&&normalizeStatus(srcPart.status)==='failed');
         let sourceValue=null;
-        if(srcPart) sourceValue=valueById.has(srcPart.id)?valueById.get(srcPart.id):null;
+        if(srcPart) sourceValue=theoreticalById.has(srcPart.id)?theoreticalById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
-        const value=(!c.disconnected && !targetFailed && targetRank!==null && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue)) ? sourceValue*targetRank : null;
+        const theoretical=(!c.disconnected && !targetFailed && targetRank!==null && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue)) ? sourceValue*targetRank : null;
+        if(theoretical!==null) theoreticalById.set(c.id,theoretical);
+        const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
         if(c.priority!==value){ c.priority=value; changed=true; }
-        if(value!==null) valueById.set(c.id,value);
       });
     });
   }));
   // Le priorità appena calcolate possono cambiare l'ordine delle parti:
   // riallineiamo indici e nomi prima del render, così le schede si riordinano subito.
   reindexAllBoxParts(pg);
-  renameAllPartFiles(pg);
+  ensurePartFileNames();
   return changed;
 }
 // ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
@@ -1965,9 +2304,35 @@ function statusChipMarkup(status, onclick, titlePrefix){
   const s=normalizeStatus(status);
   return `<button type="button" class="status-chip status-${s}" onclick="event.stopPropagation();${onclick}" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}"><span class="status-dot"></span>${statusLabel(s)}</button>`;
 }
-function statusSelectMarkup(status, kind, id, titlePrefix){
+// Una fase, una zona o una modifica completata non può tornare indietro a
+// "Da fare" o "In corso". Il blocco si eredita a tutti i discendenti, parti
+// comprese, anche quando il discendente è fallito.
+function isDoneStatus(status){
+  return normalizeStatus(status)==='done';
+}
+function parentHierarchyDone(phase, level, box){
+  return isDoneStatus(phase&&phase.status) ||
+    isDoneStatus(level&&level.status) ||
+    isDoneStatus(box&&box.status);
+}
+function doneLocksLowerStatus(kind, status){
+  const hasChildren=kind==='phase'||kind==='level'||kind==='box';
+  return hasChildren && isDoneStatus(status);
+}
+function syncDoneStatusOptions(select, status, parentDone, lockOwnDone){
+  if(!select) return;
+  const locked=(lockOwnDone!==false&&isDoneStatus(status))||!!parentDone;
+  [...select.options].forEach(option=>{
+    if(option.value==='todo'||option.value==='in-progress') option.disabled=locked;
+  });
+}
+function statusSelectMarkup(status, kind, id, titlePrefix, parentDone){
   const s=normalizeStatus(status);
-  const options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
+  const lockedLower=doneLocksLowerStatus(kind,s)||!!parentDone;
+  const options=STATUS_VALUES.map(v=>{
+    const disabled=lockedLower && (v==='todo'||v==='in-progress');
+    return `<option value="${v}"${v===s?' selected':''}${disabled?' disabled':''}>${statusLabel(v)}</option>`;
+  }).join('');
   return `<select class="status-select status-${s}" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
 }
 // La cascata scende lungo la gerarchia. Fatto e fallito sono stati del padre:
@@ -2130,13 +2495,50 @@ function saveFailReason(e) {
 }
 
 // ===== BOX DETAIL MODAL =====
-function openBoxTitleModal(bid){ const pg=getCurrentPage(); let box=null; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ box=b; break } } if(!box) return; const st=normalizeStatus(box.status); document.getElementById('editBoxId').value=bid; document.getElementById('editBoxTitle').value=box.title||''; document.getElementById('editBoxDesc').value=box.description||''; document.getElementById('editBoxPriority').value=st==='failed'?'Fallita · nessuna priorità':(box.priority!=null?'P'+box.priority:'—'); document.getElementById('editBoxFailReason').value=box.failReason||''; document.getElementById('editBoxStatus').value=st; toggleFailReasonField('editBoxFailReasonGroup',st==='failed');
-  const m=document.getElementById('boxModal'); m.classList.remove('hidden'); m.classList.add('open'); }
+function openBoxTitleModal(bid){
+  const pg=getCurrentPage();
+  const info=buildBoxIndex(pg).get(bid);
+  if(!info) return;
+  const box=info.box;
+  const st=normalizeStatus(box.status);
+  const parentDone=parentHierarchyDone(info.phase,info.level);
+  document.getElementById('editBoxId').value=bid;
+  document.getElementById('editBoxTitle').value=box.title||'';
+  document.getElementById('editBoxDesc').value=box.description||'';
+  document.getElementById('editBoxPriority').value=st==='failed'?'Fallita · nessuna priorità':(box.priority!=null?'P'+box.priority:'—');
+  document.getElementById('editBoxFailReason').value=box.failReason||'';
+  const boxStatusSelect=document.getElementById('editBoxStatus');
+  boxStatusSelect.value=st;
+  syncDoneStatusOptions(boxStatusSelect,st,parentDone);
+  toggleFailReasonField('editBoxFailReasonGroup',st==='failed');
+  const m=document.getElementById('boxModal'); m.classList.remove('hidden'); m.classList.add('open');
+}
 function closeBoxModal(){ const m=document.getElementById('boxModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=normalizeStatus(boxStatusEl?boxStatusEl.value:'todo'); let box=null, wasFailed=false; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ wasFailed=normalizeStatus(b.status)==='failed'; b.title=nt; b.description=nd; b.status=nstatus; b.failReason=nfr; box=b; break } } enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && nstatus==='failed' && !wasFailed){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
 
 // ===== SPACE MODAL =====
-function openSpaceModal(cid){ const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid); if(!c) return; const st=normalizeStatus(c.status); document.getElementById('spaceConnId').value=cid; document.getElementById('spaceFile').value=c.file||''; document.getElementById('spaceScore').value=c.score??0; document.getElementById('spaceNotes').value=c.notes||''; document.getElementById('spaceFailReason').value=c.failReason||''; document.getElementById('spaceStatus').value=st; toggleFailReasonField('spaceFailReasonGroup',st==='failed'); document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId); document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId); if(!c.tableValues||c.tableValues.length<5) c.tableValues=createDefaultTableValues();
+function openSpaceModal(cid){
+  const pg=getCurrentPage();
+  const c=pg.connections.find(x=>x.id===cid);
+  if(!c) return;
+  const info=buildBoxIndex(pg).get(c.targetBoxId);
+  const parentDone=info?parentHierarchyDone(info.phase,info.level,info.box):false;
+  const st=normalizeStatus(c.status);
+  document.getElementById('spaceConnId').value=cid;
+  document.getElementById('spaceFile').value=c.file||'';
+  const spaceScoreInput=document.getElementById('spaceScore');
+  const scoreLocked=st==='failed';
+  spaceScoreInput.value=scoreLocked?'':normalizePartScore(c.score);
+  toggleSpaceScoreField(scoreLocked);
+  document.getElementById('spaceNotes').value=c.notes||'';
+  document.getElementById('spaceFailReason').value=c.failReason||'';
+  const spaceStatusSelect=document.getElementById('spaceStatus');
+  spaceStatusSelect.value=st;
+  syncDoneStatusOptions(spaceStatusSelect,st,parentDone,false);
+  toggleFailReasonField('spaceFailReasonGroup',st==='failed');
+  document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
+  document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
+  if(!c.tableValues||c.tableValues.length<5) c.tableValues=createDefaultTableValues();
   // I nomi sono globali: mostra sempre quelli correnti, anche per le parti
   // create prima di una rinomina.
   const globalNames=getGlobalNames();
@@ -2144,6 +2546,13 @@ function openSpaceModal(cid){ const pg=getCurrentPage(); const c=pg.connections.
   for(let i=0;i<5;i++){ const tv=c.tableValues[i]; alignedValues.push({name:globalNames[i],value:tv?tv.value:''}); }
   c.tableValues=alignedValues;
   const cont=document.getElementById('tableInputs'); cont.innerHTML=''; c.tableValues.forEach((tv,i)=>{ cont.innerHTML+=`<div class="table-input-row"><span class="table-input-index">${i+1}</span><input type="text" value="${escapeHtml(tv.name)}" placeholder="Nome ${i+1}" onchange="updateTableField('${cid}',${i},'name',this.value)" class="input"><input type="text" value="${escapeHtml(tv.value)}" placeholder="Valore ${i+1}" onchange="updateTableField('${cid}',${i},'value',this.value)" class="input"></div>`; }); const m=document.getElementById('spaceModal'); m.classList.remove('hidden'); m.classList.add('open'); }
+function toggleSpaceScoreField(locked){
+  const el=document.getElementById('spaceScore');
+  if(!el) return;
+  el.disabled=!!locked;
+  if(locked) el.value='';
+  el.title=locked?'Le parti fallite non hanno punteggio':'Punteggio da 0 a 100';
+}
 function closeSpaceModal(){ const m=document.getElementById('spaceModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function updateTableField(cid,i,field,val){
   const c=getCurrentPage().connections.find(x=>x.id===cid);
@@ -2168,11 +2577,24 @@ function saveSpaceForm(e){
   const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const wasFailed=normalizeStatus(c.status)==='failed';
+  const spaceStatusEl=document.getElementById('spaceStatus');
+  const nextStatus=spaceStatusEl?normalizeStatus(spaceStatusEl.value):normalizeStatus(c.status);
+  const spaceScoreEl=document.getElementById('spaceScore');
+  let nextScore=null;
+  if(nextStatus!=='failed'){
+    const raw=spaceScoreEl?String(spaceScoreEl.value).trim():'';
+    const n=Number(raw);
+    if(raw!=='' && (!Number.isFinite(n)||n<0||n>PRIORITY_SCORE_MAX)){
+      showToast('Il punteggio deve essere un numero tra 0 e 100','error');
+      if(spaceScoreEl) spaceScoreEl.focus();
+      return;
+    }
+    nextScore=normalizePartScore(n);
+  }
   const spaceReasonEl=document.getElementById('spaceFailReason');
   if(spaceReasonEl) c.failReason=spaceReasonEl.value.trim();
-  const spaceStatusEl=document.getElementById('spaceStatus');
-  if(spaceStatusEl) c.status=normalizeStatus(spaceStatusEl.value);
-  c.score=parseFloat(document.getElementById('spaceScore').value)||0;
+  if(spaceStatusEl) c.status=nextStatus;
+  c.score=nextScore;
   c.notes=document.getElementById('spaceNotes').value;
   enforceStatusConstraints(pg);
   if(wasFailed!==(c.status==='failed')) applySpaceFailureCascade(pg, c);
@@ -2382,7 +2804,7 @@ function toggleConnectionFromManager(sid,tid){
         pg.connections.push({
           id:uid('conn'), srcBoxId:sid, srcSpaceIndex:outlet, targetBoxId:tid,
           file:autoRoadFileName(srcBox,tgtBox), 
-          score:50, notes:'', disconnected:false, status:'todo',
+          score:0, notes:'', disconnected:false, status:'todo',
           tableValues:createDefaultTableValues(),
           _multiIndex:boxSpaceCount(pg,tid)
         });
@@ -2393,7 +2815,114 @@ function toggleConnectionFromManager(sid,tid){
 }
 
 // ===== SETTINGS MODAL =====
-function openSettingsModal(){ const cont=document.getElementById('settingsParamInputs'); cont.innerHTML=''; getGlobalNames().forEach((n,i)=>{ cont.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`; }); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
+function cleanAccessUserName(value){
+  return String(value==null?'':value).trim().replace(/\s+/g,' ');
+}
+function adminAccessGuard(){
+  if(isCurrentUserAdmin()) return true;
+  showToast('Solo l\'amministratore può gestire gli utenti','error');
+  return false;
+}
+function renderAccessUsersSettings(){
+  const section=document.getElementById('accessUsersSettings');
+  const list=document.getElementById('accessUsersList');
+  if(!section||!list) return;
+  const admin=isCurrentUserAdmin();
+  section.classList.toggle('hidden',!admin);
+  const prioritySection=document.getElementById('prioritySettings');
+  if(prioritySection) prioritySection.classList.toggle('hidden',!admin);
+  if(!admin){ list.innerHTML=''; return; }
+  const users=getAccessUsers();
+  list.innerHTML=users.map((user,index)=>`<div class="access-user-row">
+    <span class="access-user-index">${index+1}</span>
+    <input type="text" class="input" value="${escapeHtml(user.name)}" maxlength="40" autocomplete="off" aria-label="Nome utente ${index+1}" onchange="renameAccessUser('${user.id}',this.value)" onblur="renameAccessUser('${user.id}',this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();renameAccessUser('${user.id}',this.value);}">
+    ${user.admin?'<span class="access-admin-badge" title="Amministratore">Admin</span>':''}
+    <div class="access-user-actions">
+      <button type="button" class="access-order-btn" onclick="moveAccessUser('${user.id}',-1)" ${index===0?'disabled':''} aria-label="Sposta su" title="Sposta su">↑</button>
+      <button type="button" class="access-order-btn" onclick="moveAccessUser('${user.id}',1)" ${index===users.length-1?'disabled':''} aria-label="Sposta giù" title="Sposta giù">↓</button>
+      <button type="button" class="access-remove-btn" onclick="removeAccessUser('${user.id}')" ${user.admin?'disabled':''} aria-label="Rimuovi utente" title="${user.admin?'L\'amministratore non può essere rimosso':'Rimuovi utente'}">✕</button>
+    </div>
+  </div>`).join('');
+}
+function addAccessUser(){
+  if(!adminAccessGuard()) return;
+  const input=document.getElementById('newAccessUserName');
+  const name=cleanAccessUserName(input?input.value:'');
+  if(!name){
+    showToast('Inserisci il nome del nuovo utente','error');
+    if(input) input.focus();
+    return;
+  }
+  if(name.length>40){
+    showToast('Il nome utente è troppo lungo (massimo 40 caratteri)','error');
+    if(input) input.select();
+    return;
+  }
+  const users=getAccessUsers();
+  if(users.some(user=>user.name.toLowerCase()===name.toLowerCase())){
+    showToast('Esiste già un utente con questo nome','error');
+    if(input) input.select();
+    return;
+  }
+  users.push({id:newAccessUserId(),name,admin:false});
+  appState.accessUsers=users;
+  saveAppState();
+  if(input) input.value='';
+  renderAccessUsersSettings();
+  showToast('Utente aggiunto','success');
+}
+function renameAccessUser(id,name){
+  if(!adminAccessGuard()){ renderAccessUsersSettings(); return; }
+  const users=getAccessUsers();
+  const user=users.find(item=>item.id===id);
+  if(!user){ renderAccessUsersSettings(); return; }
+  const nextName=cleanAccessUserName(name);
+  if(!nextName || nextName.length>40){
+    showToast('Il nome utente deve avere tra 1 e 40 caratteri','error');
+    renderAccessUsersSettings();
+    return;
+  }
+  if(users.some(item=>item.id!==id&&item.name.toLowerCase()===nextName.toLowerCase())){
+    showToast('Esiste già un utente con questo nome','error');
+    renderAccessUsersSettings();
+    return;
+  }
+  if(user.name===nextName) return;
+  user.name=nextName;
+  if(getCurrentAccessUser()&&getCurrentAccessUser().id===user.id) updateCurrentUserStorage(user);
+  saveAppState();
+  if(supabaseClient) touchPresence();
+  showToast('Utente aggiornato','success');
+}
+function moveAccessUser(id,delta){
+  if(!adminAccessGuard()) return;
+  const users=getAccessUsers();
+  const index=users.findIndex(user=>user.id===id);
+  const nextIndex=index+Number(delta);
+  if(index<0 || nextIndex<0 || nextIndex>=users.length) return;
+  const moved=users.splice(index,1)[0];
+  users.splice(nextIndex,0,moved);
+  appState.accessUsers=users;
+  saveAppState();
+  renderAccessUsersSettings();
+}
+function removeAccessUser(id){
+  if(!adminAccessGuard()) return;
+  const users=getAccessUsers();
+  const user=users.find(item=>item.id===id);
+  if(!user) return;
+  if(user.admin){
+    showToast('L\'amministratore non può essere rimosso','error');
+    renderAccessUsersSettings();
+    return;
+  }
+  if(!confirm('Rimuovere "'+user.name+'" dagli utenti autorizzati?')) return;
+  appState.accessUsers=users.filter(item=>item.id!==id);
+  saveAppState();
+  renderAccessUsersSettings();
+  showToast('Utente rimosso','success');
+}
+function openSettingsModal(){ const cont=document.getElementById('settingsParamInputs'); cont.innerHTML=''; getGlobalNames().forEach((n,i)=>{ cont.innerHTML+=`<div class="settings-param-row"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(n)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input"></div>`; }); ensureAccessUsers(); renderAccessUsersSettings(); const divInput=document.getElementById('priorityScoreDivisor'); if(divInput) divInput.value=getPriorityScoreDivisor(); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
 function closeSettingsModal(){ const modal=document.getElementById('settingsModal'); modal.classList.remove('open'); setTimeout(()=>{ modal.classList.add('hidden'); }, 200); }
 function updateGlobalParamName(i,v){ renameParamEverywhere(i,v); }
 // Anteprima mentre si scrive: aggiorna subito tutti i nomi in memoria,
@@ -2418,8 +2947,34 @@ function updateGlobalParamNameLive(i,v){
     try{ persistParamNamesToStorage(appState.tableParamNames); saveAppState(); }catch(e){}
   },350);
 }
-function saveSettings(e){ e.preventDefault(); alignParamNamesAcrossParts(appState); saveAppState(); closeSettingsModal(); renderDiagram(); showToast('Impostazioni salvate: nomi aggiornati in tutte le parti','success'); }
+function saveSettings(e){
+  e.preventDefault();
+  const divInput=document.getElementById('priorityScoreDivisor');
+  if(divInput && isCurrentUserAdmin()){
+    const raw=String(divInput.value).trim();
+    const div=Number(raw);
+    if(raw==='' || !Number.isFinite(div) || div<1 || div>1000 || Math.round(div)!==div){
+      showToast('Il divisore del punteggio deve essere un numero intero tra 1 e 1000','error');
+      divInput.focus();
+      return;
+    }
+    appState.priorityScoreDivisor=div;
+  }
+  alignParamNamesAcrossParts(appState);
+  // Il divisore vale per tutte le pagine: ricalcola ogni priorità del diagramma.
+  appState.pages.forEach(pg=>recalculatePriorities(pg));
+  saveAppState();
+  closeSettingsModal();
+  renderDiagram();
+  showToast('Impostazioni salvate: priorità ricalcolate in tutto il diagramma','success');
+}
 function resetSettingsToDefault(){
+  if(isCurrentUserAdmin()){
+    appState.priorityScoreDivisor=DEFAULT_PRIORITY_SCORE_DIVISOR;
+    const divInput=document.getElementById('priorityScoreDivisor');
+    if(divInput) divInput.value=DEFAULT_PRIORITY_SCORE_DIVISOR;
+    appState.pages.forEach(pg=>recalculatePriorities(pg));
+  }
   DEFAULT_TABLE_PARAM_NAMES.forEach((name,i)=>renameParamEverywhere(i,name,{quiet:true,render:false}));
   const c=document.getElementById('settingsParamInputs');
   if(c){
@@ -2430,7 +2985,7 @@ function resetSettingsToDefault(){
   }
   saveAppState();
   renderDiagram();
-  showToast('Nomi parametri ripristinati in tutte le parti','info');
+  showToast(isCurrentUserAdmin()?'Impostazioni ripristinate: nomi e priorità aggiornati':'Nomi parametri ripristinati in tutte le parti','info');
 }
 
 // ===== FUSION 360 BRIDGE =====
@@ -2489,6 +3044,7 @@ function tryLoad(txt){
     if(imp&&Array.isArray(imp.pages)){
       appState=imp;
       alignParamNamesAcrossParts(appState);
+      ensureAccessUsers();
       saveAppState();
       renderTabs();
       renderDiagram();
@@ -3025,6 +3581,9 @@ function roadmapItemMarkup(it){
   const focused=!!(focusState && focusState.kind===it.kind && focusState.id===it.id);
   const desc=roadmapShort(it.desc,220);
   const kindLabel=it.kind==='conn'?'Parte':it.kind==='box'?'Modifica':'';
+  const parentDone=it.kind==='conn'
+    ? parentHierarchyDone(it.phase,it.level,it.box)
+    : (it.kind==='box' ? parentHierarchyDone(it.phase,it.level) : false);
   return `<article class="rm-item rm-part-card rm-status-${it.status}${focused?' is-focus':''}">
   <div class="rm-item-head">
     ${roadmapPriorityChip(it.priority,it.kind)}
@@ -3033,7 +3592,7 @@ function roadmapItemMarkup(it){
       <button type="button" class="rm-item-title" onclick="roadmapGo('${it.kind}','${it.id}')">${escapeHtml(it.title)}</button>
       <div class="rm-item-sub">${escapeHtml(it.sub)}</div>
     </div>
-    ${statusSelectMarkup(it.status,it.kind,it.id,'Cambia stato')}
+    ${statusSelectMarkup(it.status,it.kind,it.id,'Cambia stato',parentDone)}
   </div>
   ${desc?`<p class="rm-item-desc" title="${escapeHtml(it.desc)}">${escapeHtml(desc)}</p>`:''}
   <div class="rm-item-actions">
@@ -3061,7 +3620,7 @@ function roadmapCurrentModificationMarkup(it, parts){
   ];
   const desc=roadmapShort(it.desc,260);
   return `<section class="rm-now rm-mod-now rm-status-${status}">
-    <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority,'box')}${statusSelectMarkup(status,'box',it.id,'Cambia stato')}</div>
+    <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority,'box')}${statusSelectMarkup(status,'box',it.id,'Cambia stato',parentHierarchyDone(it.phase,it.level))}</div>
     <div class="rm-now-title">${escapeHtml(it.title)}</div>
     <div class="rm-now-path">${crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
     ${ps.total?`<div class="rm-mod-progress"><span><b>${ps.done.length}/${ps.total}</b> parti fatte</span><span>${ps.active.length} in corso</span></div><div class="rm-mod-meter"><span style="width:${pct}%"></span></div>`:`<p class="rm-now-desc rm-muted">Nessuna parte collegata a questa modifica.</p>`}
@@ -3083,7 +3642,7 @@ function roadmapModificationRowMarkup(it, parts){
       <span class="rm-mod-row-title">${escapeHtml(it.title)}</span>
       <span class="rm-mod-row-sub">${escapeHtml(it.phase.name)} › ${escapeHtml(it.level.name)} · ${ps.total?`${ps.done.length}/${ps.total} parti fatte`:'nessuna parte'}</span>
     </button>
-    ${statusSelectMarkup(it.status,'box',it.id,'Cambia stato')}
+    ${statusSelectMarkup(it.status,'box',it.id,'Cambia stato',parentHierarchyDone(it.phase,it.level))}
   </div>`;
 }
 function roadmapSectionMarkup(title,count,items,emptyText,hint){
@@ -3263,6 +3822,7 @@ function renderDiagram(){
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
+    const phaseDone=isDoneStatus(ph.status);
     const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
     const sb=statusSelectMarkup(ph.status,'phase',ph.id,'Stato fase');
 
@@ -3275,8 +3835,9 @@ function renderDiagram(){
     const lvCont=document.createElement('div'); lvCont.className='levels-container';
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
+      const levelDone=isDoneStatus(lv.status);
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona')}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
@@ -3286,9 +3847,11 @@ function renderDiagram(){
         const inc=spacesOf(bx.id);
         const act=inc.filter(()=>true);
         const bst=normalizeStatus(bx.status);
+        const boxParentLocked=phaseDone||levelDone;
         const failedBox=bst==='failed';
         const boxRank=failedBox?null:(Number(bx.priority)||null);
         const bc=failedBox?'#ef4444':priorityColorForRank(boxRank||1);
+        const boxFade=failedBox?.58:priorityAttenuation(boxRank||1);
 
         let spHTML='';
         if(act.length===0){
@@ -3298,13 +3861,15 @@ function renderDiagram(){
           act.forEach((cn,si)=>{
             // La priorita della parte e' il prodotto del suo percorso automatico.
             const cst=normalizeStatus(cn.status);
+            const partParentLocked=boxParentLocked||bst==='done';
             const failedPart=cst==='failed';
             const partValue=Number(cn.priority);
             const partBand=failedPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
             const pb=failedPart?'failed-border':'';
             const pbc=failedPart?'#ef4444':priorityBandColor(partBand);
-            const partSource=!failedPart && Number.isFinite(partValue) ? sourcePartOf(pg,cn) : null;
-            const partPrioTitle=failedPart?'Parte fallita: nessuna priorità':(Number.isFinite(partValue)?'Priorità automatica: '+partValue+(partSource?' = '+partSource.priority+' × '+boxRank:''):'Priorità in calcolo');
+            const partFade=failedPart?.58:priorityAttenuation(partBand||1);
+            const partScore=normalizePartScore(cn.score);
+            const partPrioTitle=failedPart?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo');
             if(failedPart) failedSpaces++;
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
@@ -3318,7 +3883,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span><span class="space-score" title="Punteggio">${failedPart?0:(Number(cn.score)||0)} pt</span></div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score" title="Punteggio">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -3327,7 +3892,7 @@ function renderDiagram(){
         const fr=(failedBox&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
         const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">${act.length} ${act.length===1?'parte':'parti'}</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.setProperty('--prio-fade',String(boxFade)); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id,undefined,boxParentLocked)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
         boxesDiv.appendChild(boxDiv);
       });
       if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessuna modifica in questa zona</div>';
@@ -3479,7 +4044,7 @@ function drawSVGConnections(){
     const p=document.createElementNS('http://www.w3.org/2000/svg','path');
     p.setAttribute('d',`M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}`);
     const pcolor=priorityBandColor(s.band);
-    const pwidth=s.band===1?3:s.band===2?2.4:s.band===3?2:s.band===4?1.7:s.band===5?1.4:1.2;
+    const pwidth=priorityStrokeWidth(s.band);
     p.setAttribute('class','connection-line'+(activeSet?(activeSet.has(s.id)?' highlighted':' dimmed'):''));
     // Stile inline: il CSS .connection-line ha uno stroke di fallback che
     // altrimenti sovrascriverebbe l'attributo e renderebbe tutte le strade verdi.
@@ -3869,19 +4434,26 @@ function syncStickyOffsets(){
 // ===== EVENTS =====
 window.addEventListener('resize', ()=>{ syncMobilePagerMode(); updateMobileChrome(); updateProgressBar(getCurrentPage()); drawSVGConnections(); syncStickyOffsets(); });
 document.addEventListener('DOMContentLoaded', ()=>{
-  const storedName = (localStorage.getItem('user_display_name') || '').trim();
   prefillSupabaseBar();
-  if (storedName) initSupabase();
   initAppState();
-  if (storedName && supabaseClient) connectCloud(true);
-  if (!storedName) openNameGate();
+  const currentUser = getCurrentAccessUser();
+  if (currentUser) {
+    updateCurrentUserStorage(currentUser);
+    syncUserSession(currentUser, { announceSuccess: false });
+  } else {
+    try {
+      localStorage.removeItem(ACCESS_USER_ID_KEY);
+      localStorage.removeItem('user_display_name');
+    } catch (e) {}
+    openNameGate();
+  }
   syncStickyOffsets();
   updateMobileChrome();
   if (isMobilePager()) mobilePageIndex = mobilePagerIndex();
   // Auto-salvataggio continuo ogni 30 secondi (backup di sicurezza).
-  // Parte solo dopo il nome, per non scrivere un diagramma vuoto prima del merge.
+  // Parte solo dopo aver scelto un utente autorizzato.
   setInterval(() => {
-    if (!(localStorage.getItem('user_display_name') || '').trim()) return;
+    if (!getCurrentAccessUser()) return;
     try { saveAppState(); } catch (e) {}
   }, 30000);
 });
@@ -3924,7 +4496,7 @@ function getSelectMenu(){
   document.body.appendChild(menu);
   menu.addEventListener('pointermove', e=>{
     const option=e.target.closest && e.target.closest('.nice-select-option');
-    if(option && selectMenuActive) setSelectMenuIndex(Number(option.dataset.index), false);
+    if(option && option.getAttribute('aria-disabled')!=='true' && selectMenuActive) setSelectMenuIndex(Number(option.dataset.index), false);
   });
   menu.addEventListener('click', e=>{
     const option=e.target.closest && e.target.closest('.nice-select-option');
@@ -3985,7 +4557,17 @@ function setSelectMenuIndex(index, scroll){
   if(!selectMenuActive || !selectMenuEl) return;
   const options=[...selectMenuEl.querySelectorAll('.nice-select-option')];
   if(!options.length) return;
-  index=((index%options.length)+options.length)%options.length;
+  const count=options.length;
+  let next=((index%count)+count)%count;
+  if(options[next].getAttribute('aria-disabled')==='true'){
+    const direction=index>=selectMenuIndex?1:-1;
+    for(let step=0;step<count;step++){
+      next=((next+direction)%count+count)%count;
+      if(options[next].getAttribute('aria-disabled')!=='true') break;
+    }
+  }
+  if(options[next].getAttribute('aria-disabled')==='true') return;
+  index=next;
   selectMenuIndex=index;
   options.forEach((option,i)=>option.classList.toggle('is-active', i===index));
   const active=options[index];
