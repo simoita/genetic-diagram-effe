@@ -2030,7 +2030,7 @@ function openLevelModal(pid,lid){
   document.getElementById('zonePhaseId').value=pid;
   document.getElementById('zoneId').value=lid;
   document.getElementById('zoneName').value=lv.name||'';
-  document.getElementById('zoneDesc').value=lv.description||''; const zoneStatusSelect=document.getElementById('zoneStatus'); zoneStatusSelect.value=normalizeStatus(lv.status); syncDoneStatusOptions(zoneStatusSelect,lv.status,isDoneStatus(ph.status));
+  document.getElementById('zoneDesc').value=lv.description||''; document.getElementById('zoneStatus').value=normalizeStatus(lv.status);
   const m=document.getElementById('zoneModal');
   m.classList.remove('hidden'); m.classList.add('open');
 }
@@ -2048,7 +2048,9 @@ function saveLevelDetails(e){
   if(!lv) return;
   lv.name=document.getElementById('zoneName').value;
   lv.description=document.getElementById('zoneDesc').value;
+  const wasDone=normalizeStatus(lv.status)==='done';
   lv.status=normalizeStatus(document.getElementById('zoneStatus').value);
+  if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id);
   closeLevelModal();
   saveAppState();
   renderDiagram();
@@ -2305,9 +2307,8 @@ function statusChipMarkup(status, onclick, titlePrefix){
   const s=normalizeStatus(status);
   return `<button type="button" class="status-chip status-${s}" onclick="event.stopPropagation();${onclick}" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}"><span class="status-dot"></span>${statusLabel(s)}</button>`;
 }
-// Una fase, una zona o una modifica completata non può tornare indietro a
-// "Da fare" o "In corso". Il blocco si eredita a tutti i discendenti, parti
-// comprese, anche quando il discendente è fallito.
+// Gli stati sono liberi in entrambi i sensi: anche un elemento "Fatto" può
+// tornare a "Da fare" o "In corso", a qualsiasi livello della gerarchia.
 function isDoneStatus(status){
   return normalizeStatus(status)==='done';
 }
@@ -2316,28 +2317,32 @@ function parentHierarchyDone(phase, level, box){
     isDoneStatus(level&&level.status) ||
     isDoneStatus(box&&box.status);
 }
-function doneLocksLowerStatus(kind, status){
-  const hasChildren=kind==='phase'||kind==='level'||kind==='box';
-  return hasChildren && isDoneStatus(status);
-}
-function syncDoneStatusOptions(select, status, parentDone, lockOwnDone){
-  if(!select) return;
-  const locked=(lockOwnDone!==false&&isDoneStatus(status))||!!parentDone;
-  [...select.options].forEach(option=>{
-    if(option.value==='todo'||option.value==='in-progress') option.disabled=locked;
-  });
-}
-function statusSelectMarkup(status, kind, id, titlePrefix, parentDone){
+function statusSelectMarkup(status, kind, id, titlePrefix){
   const s=normalizeStatus(status);
-  const lockedLower=doneLocksLowerStatus(kind,s)||!!parentDone;
-  const options=STATUS_VALUES.map(v=>{
-    const disabled=lockedLower && (v==='todo'||v==='in-progress');
-    return `<option value="${v}"${v===s?' selected':''}${disabled?' disabled':''}>${statusLabel(v)}</option>`;
-  }).join('');
+  const options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
   return `<select class="status-select status-${s}" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
 }
-// La cascata scende lungo la gerarchia. Fatto e fallito sono stati del padre:
-// se il padre è fallito, tutte le parti sotto sono fallite; se è fatto, sono fatte.
+// Segnare "Fatto" completa una volta i discendenti ancora aperti; dopo,
+// ognuno resta libero di tornare a "Da fare" o "In corso".
+function completeDescendants(pg, kind, id){
+  if(!pg) return;
+  const mark=ent=>{ if(ent && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
+  const completeBoxParts=boxId=>{ (pg.connections||[]).forEach(c=>{ if(c.targetBoxId===boxId) mark(c); }); };
+  if(kind==='phase'){
+    const ph=(pg.phases||[]).find(p=>p.id===id);
+    if(!ph) return;
+    (ph.levels||[]).forEach(lv=>{ mark(lv); (lv.boxes||[]).forEach(b=>{ mark(b); completeBoxParts(b.id); }); });
+  }else if(kind==='level'){
+    let lv=null;
+    (pg.phases||[]).forEach(ph=>{ const found=(ph.levels||[]).find(l=>l.id===id); if(found) lv=found; });
+    if(!lv) return;
+    (lv.boxes||[]).forEach(b=>{ mark(b); completeBoxParts(b.id); });
+  }else if(kind==='box'){
+    completeBoxParts(id);
+  }
+}
+// Il fallimento scende lungo la gerarchia: se il padre è fallito, tutte le
+// parti sotto sono fallite. "Fatto" invece non blocca i discendenti.
 function enforceStatusConstraints(pg){
   if(!pg||!Array.isArray(pg.phases)||!Array.isArray(pg.connections)) return false;
   let changed=false;
@@ -2347,12 +2352,9 @@ function enforceStatusConstraints(pg){
     if(ent.status!==current){ ent.status=current; changed=true; }
     if(status && ent.status!==status){ ent.status=status; changed=true; }
   };
-  // Fatto completa i figli ancora aperti; il fallito resta visibile anche
-  // dentro una zona o modifica completata. Un padre fallito li fa fallire tutti.
+  // Un padre fallito fa fallire tutti i discendenti; "Fatto" non li forza.
   const forceFromParent=(ent,parentStatus)=>{
-    if(!ent) return;
-    if(parentStatus==='failed') force(ent,'failed');
-    else if(parentStatus==='done' && normalizeStatus(ent.status)!=='failed') force(ent,'done');
+    if(ent && parentStatus==='failed') force(ent,'failed');
   };
   pg.phases.forEach(ph=>{
     force(ph);
@@ -2387,16 +2389,16 @@ function deleteLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find
 function deletePhase(pid){ const pg=getCurrentPage(); const i=pg.phases.findIndex(x=>x.id===pid); if(i===0){ alert('Fase 0 non eliminabile'); return } if(pg.phases.length<=1){ alert('Almeno una fase'); return } const ph=pg.phases.find(x=>x.id===pid); if(ph){ ph.levels.forEach(l=>l.boxes.forEach(b=>pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id))); } pg.phases=pg.phases.filter(x=>x.id!==pid); saveAppState(); renderDiagram(); }
 function updatePhaseName(pid,val){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.name=val; saveAppState(); } }
 function updatePhaseColor(pid,col){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.color=col; saveAppState(); renderDiagram(); } }
-function togglePhaseStatus(pid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); if(!ph) return; ph.status=nextStatus(ph.status); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
-function cycleLevelStatus(pid,lid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const lv=ph&&ph.levels.find(l=>l.id===lid); if(!lv) return; const phaseDone=normalizeStatus(ph.status)==='done'; lv.status=nextStatus(lv.status); if(phaseDone) showToast('Fase completata: riapri la fase per cambiare lo stato delle zone','info'); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
+function togglePhaseStatus(pid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); if(!ph) return; const wasDone=normalizeStatus(ph.status)==='done'; ph.status=nextStatus(ph.status); if(ph.status==='done' && !wasDone) completeDescendants(pg,'phase',ph.id); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
+function cycleLevelStatus(pid,lid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const lv=ph&&ph.levels.find(l=>l.id===lid); if(!lv) return; const wasDone=normalizeStatus(lv.status)==='done'; lv.status=nextStatus(lv.status); if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
 function cycleBoxStatus(bid){
   const pg=getCurrentPage();
   for(const ph of pg.phases) for(const lv of ph.levels){
     const b=lv.boxes.find(x=>x.id===bid);
     if(b){
-      const phaseDone=normalizeStatus(ph.status)==='done'||normalizeStatus(lv.status)==='done';
+      const wasDone=normalizeStatus(b.status)==='done';
       b.status=nextStatus(b.status);
-      if(phaseDone) showToast('Fase o zona completata: riapri il livello superiore per cambiare lo stato delle modifiche','info');
+      if(b.status==='done' && !wasDone) completeDescendants(pg,'box',b.id);
       enforceStatusConstraints(pg); saveAppState(); renderDiagram(); return;
     }
   }
@@ -2405,11 +2407,9 @@ function cyclePartStatus(cid){
   const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
-  const parentDone=!!info && (normalizeStatus(info.phase.status)==='done' || normalizeStatus(info.level.status)==='done' || normalizeStatus(info.box.status)==='done');
   const next=nextStatus(c.status);
   c.status=next;
-  if(next==='in-progress' && info && !parentDone && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
-  if(parentDone) showToast('Zona, modifica o fase completata: riapri il livello superiore per cambiare lo stato della parte','info');
+  if(next==='in-progress' && info && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
 }
 function toggleColorMenu(pid){ document.getElementById('color-menu-'+pid)?.classList.toggle('hidden'); }
@@ -2502,7 +2502,6 @@ function openBoxTitleModal(bid){
   if(!info) return;
   const box=info.box;
   const st=normalizeStatus(box.status);
-  const parentDone=parentHierarchyDone(info.phase,info.level);
   document.getElementById('editBoxId').value=bid;
   document.getElementById('editBoxTitle').value=box.title||'';
   document.getElementById('editBoxDesc').value=box.description||'';
@@ -2510,12 +2509,11 @@ function openBoxTitleModal(bid){
   document.getElementById('editBoxFailReason').value=box.failReason||'';
   const boxStatusSelect=document.getElementById('editBoxStatus');
   boxStatusSelect.value=st;
-  syncDoneStatusOptions(boxStatusSelect,st,parentDone);
   toggleFailReasonField('editBoxFailReasonGroup',st==='failed');
   const m=document.getElementById('boxModal'); m.classList.remove('hidden'); m.classList.add('open');
 }
 function closeBoxModal(){ const m=document.getElementById('boxModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
-function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=normalizeStatus(boxStatusEl?boxStatusEl.value:'todo'); let box=null, wasFailed=false; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ wasFailed=normalizeStatus(b.status)==='failed'; b.title=nt; b.description=nd; b.status=nstatus; b.failReason=nfr; box=b; break } } enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && nstatus==='failed' && !wasFailed){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
+function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=normalizeStatus(boxStatusEl?boxStatusEl.value:'todo'); let box=null, wasFailed=false; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ wasFailed=normalizeStatus(b.status)==='failed'; b.title=nt; b.description=nd; const wasDone=normalizeStatus(b.status)==='done'; b.status=nstatus; b.failReason=nfr; box=b; if(nstatus==='done' && !wasDone) completeDescendants(pg,'box',b.id); break } } enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && nstatus==='failed' && !wasFailed){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
 
 // ===== SPACE MODAL =====
 function openSpaceModal(cid){
@@ -2523,7 +2521,6 @@ function openSpaceModal(cid){
   const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
-  const parentDone=info?parentHierarchyDone(info.phase,info.level,info.box):false;
   const st=normalizeStatus(c.status);
   document.getElementById('spaceConnId').value=cid;
   document.getElementById('spaceFile').value=c.file||'';
@@ -2535,7 +2532,6 @@ function openSpaceModal(cid){
   document.getElementById('spaceFailReason').value=c.failReason||'';
   const spaceStatusSelect=document.getElementById('spaceStatus');
   spaceStatusSelect.value=st;
-  syncDoneStatusOptions(spaceStatusSelect,st,parentDone,false);
   toggleFailReasonField('spaceFailReasonGroup',st==='failed');
   document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
@@ -3657,7 +3653,9 @@ function roadmapStatusBuckets(items){
 function roadmapWorkStats(boxes, parts){
   const mods=roadmapStatusBuckets(boxes);
   const prts=roadmapStatusBuckets(parts);
-  const pct=prts.total?Math.round(prts.done.length/prts.total*100):0;
+  // Anche le parti fallite sono lavoro concluso: contano nei progressi.
+  const completed=prts.done.length+prts.failed.length;
+  const pct=prts.total?Math.round(completed/prts.total*100):0;
   return {mods,parts:prts,pct};
 }
 function roadmapCurrentModification(pg, boxes, parts){
@@ -3721,7 +3719,8 @@ function roadmapCurrentModificationMarkup(it, parts){
   }
   const status=normalizeStatus(it.status);
   const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
-  const pct=ps.total?Math.round(ps.done.length/ps.total*100):0;
+  const completedParts=ps.done.length+ps.failed.length;
+  const pct=ps.total?Math.round(completedParts/ps.total*100):0;
   const kicker=status==='done'?'Modifica completata':status==='failed'?'Modifica fallita':'Modifica da fare ora';
   const crumbs=[
     {kind:'phase',id:it.phase.id,label:it.phase.name,status:it.phase.status},
@@ -3732,7 +3731,7 @@ function roadmapCurrentModificationMarkup(it, parts){
     <div class="rm-now-head"><span class="rm-kicker">${kicker}</span>${roadmapPriorityChip(it.priority,'box')}${statusSelectMarkup(status,'box',it.id,'Cambia stato',parentHierarchyDone(it.phase,it.level))}</div>
     <div class="rm-now-title">${escapeHtml(it.title)}</div>
     <div class="rm-now-path">${crumbs.map(roadmapCrumb).join('<span class="rm-sep">›</span>')}</div>
-    ${ps.total?`<div class="rm-mod-progress"><span><b>${ps.done.length}/${ps.total}</b> parti fatte</span><span>${ps.active.length} in corso</span></div><div class="rm-mod-meter"><span style="width:${pct}%"></span></div>`:`<p class="rm-now-desc rm-muted">Nessuna parte collegata a questa modifica.</p>`}
+    ${ps.total?`<div class="rm-mod-progress"><span><b>${completedParts}/${ps.total}</b> parti fatte</span><span>${ps.active.length} in corso</span></div><div class="rm-mod-meter"><span style="width:${pct}%"></span></div>`:`<p class="rm-now-desc rm-muted">Nessuna parte collegata a questa modifica.</p>`}
     ${desc?`<p class="rm-now-desc">${escapeHtml(desc)}</p>`:'<p class="rm-now-desc rm-muted">Nessuna descrizione.</p>'}
     <div class="rm-now-actions">
       <button type="button" class="rm-btn rm-btn-primary" onclick="roadmapGo('box','${it.id}')">Vai</button>
@@ -3745,11 +3744,12 @@ function roadmapCurrentModificationMarkup(it, parts){
 }
 function roadmapModificationRowMarkup(it, parts){
   const ps=roadmapStatusBuckets(roadmapBoxParts(parts,it.id));
+  const completedParts=ps.done.length+ps.failed.length;
   return `<div class="rm-mod-row rm-status-${it.status}">
     ${roadmapPriorityChip(it.priority,'box')}
     <button type="button" class="rm-mod-row-main" onclick="roadmapGo('box','${it.id}')">
       <span class="rm-mod-row-title">${escapeHtml(it.title)}</span>
-      <span class="rm-mod-row-sub">${escapeHtml(it.phase.name)} › ${escapeHtml(it.level.name)} · ${ps.total?`${ps.done.length}/${ps.total} parti fatte`:'nessuna parte'}</span>
+      <span class="rm-mod-row-sub">${escapeHtml(it.phase.name)} › ${escapeHtml(it.level.name)} · ${ps.total?`${completedParts}/${ps.total} parti fatte`:'nessuna parte'}</span>
     </button>
     ${statusSelectMarkup(it.status,'box',it.id,'Cambia stato',parentHierarchyDone(it.phase,it.level))}
   </div>`;
@@ -3810,7 +3810,7 @@ function renderRoadmap(){
       <div class="rm-section-head"><h3>Altre modifiche</h3><span class="rm-count">${others.length}</span><span class="rm-sort">stato e priorità</span></div>
       ${others.length?`<div class="rm-other-list">${others.map(i=>roadmapModificationRowMarkup(i,parts)).join('')}</div>`:'<div class="rm-empty">Nessun\'altra modifica.</div>'}
     </section>
-    <p class="rm-footnote">Le parti sono il lavoro effettivo da fare; le modifiche le raggruppano. “Inizia” avvia una parte; “Fatto” aggiorna subito il diagramma.</p>`;
+    <p class="rm-footnote">Le parti sono il lavoro effettivo da fare; le modifiche le raggruppano. “Inizia” avvia una parte; “Fatto” aggiorna subito il diagramma. Le parti fallite contano come fatte nei progressi.</p>`;
 }
 function openRoadmap(){
   roadmapOpen=true;
@@ -3866,10 +3866,12 @@ function setWorkStatus(kind,id,status){
   else if(kind==='phase'){ target=(pg.phases||[]).find(p=>p.id===id); }
   if(!target) return false;
   const wasFailed=normalizeStatus(target.status)==='failed';
+  const wasDone=normalizeStatus(target.status)==='done';
   target.status=normalizeStatus(status);
   if(kind==='conn' && target.status==='in-progress' && parentBox && normalizeStatus(parentBox.status)==='todo'){
     parentBox.status='in-progress';
   }
+  if(target.status==='done' && !wasDone) completeDescendants(pg,kind,id);
   enforceStatusConstraints(pg);
   saveAppState();
   renderDiagram();
@@ -4028,7 +4030,7 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=arr=>(arr||[]).forEach(x=>{ total++; if(normalizeStatus(x.status)==='done') done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
