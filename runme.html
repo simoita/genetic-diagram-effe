@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261202d">
+<link rel="stylesheet" href="styles.css?v=20261204a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -212,7 +212,7 @@
     </div>
   </div>
 </div>
-<div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Generato dal percorso della cascata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome segue il percorso e si blocca quando la parte passa a In corso, Fatto o Fallito. Due parti non possono avere lo stesso nome.</p></div>
+<div class="form-group"><label class="label">Nome File (automatico)</label><input type="text" class="input" id="spaceFile" readonly title="Derivato dal nome file della parte precedente collegata"><p class="form-section-text" style="margin:.35rem 0 0">Il nome deriva dal nome file visibile della parte precedente collegata e si blocca quando la parte passa a In corso, Fatto o Fallito. Due parti non possono avere lo stesso nome.</p></div>
 <div class="form-row">
 <div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed');toggleSpaceScoreField(this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
 <div class="form-group"><label class="label" for="spaceScore">Punteggio Strada (0–100)</label><input type="number" class="input" id="spaceScore" step="1" min="0" max="100" value="0" title="Punteggio da 0 a 100" style="font-family:monospace"></div>
@@ -443,6 +443,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261202d"></script>
+<script src="app.js?v=20261204a"></script>
 </body>
 </html>

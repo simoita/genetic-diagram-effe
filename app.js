@@ -1831,11 +1831,11 @@ function partLetter(i){
   do { s=String.fromCharCode(97+(n%26))+s; n=Math.floor(n/26)-1; } while(n>=0);
   return s;
 }
-// Nome file gerarchico: Macchina_zonaParte.zonaParte_zonaParte
-// Es: Macchina A_1b.2d_1c (1/2 = zona nella fase, a/b/c = ordine della parte nella zona)
-function computePartAutoNames(pg){
-  const autoNames=new Map();
-  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return autoNames;
+// Nome file della parte: parte dal nome file VISIBILE della parte precedente
+// collegata (non dalla sua posizione) e aggiunge zona e ordine della parte
+// corrente. Se la parte precedente si vede come "Macchina_1b", la parte che
+// arriva nella zona 2 diventa "Macchina_1b.2d".
+function buildPartNameContext(pg){
   const partsByBox=new Map();
   pg.connections.forEach(c=>{
     let arr=partsByBox.get(c.targetBoxId);
@@ -1854,37 +1854,21 @@ function computePartAutoNames(pg){
     });
     parts.forEach((c,i)=>ordinal.set(c.id,i));
   }));
-
-  // Risale la catena delle parti fino alla macchina di Fase 0 (memo per parte)
-  const memo=new Map();
-  const pathOf=conn=>{
-    if(memo.has(conn.id)) return memo.get(conn.id);
-    const tInfo=boxIndex.get(conn.targetBoxId);
-    if(!tInfo){ const empty={root:'Macchina', blocks:[]}; memo.set(conn.id,empty); return empty; }
-    const srcParts=partsByBox.get(conn.srcBoxId)||[];
-    let base;
-    if(srcParts.length){
-      base=pathOf(srcParts[(conn.srcSpaceIndex||0)%srcParts.length]);
-    } else {
-      const sInfo=boxIndex.get(conn.srcBoxId);
-      base={root:sInfo?sInfo.box.title:'Macchina', blocks:[]};
-    }
-    const seg=(tInfo.levelIdx+1)+partLetter(ordinal.get(conn.id)||0);
-    const blocks=base.blocks.map(b=>({phaseIdx:b.phaseIdx, segs:b.segs.slice()}));
-    const last=blocks[blocks.length-1];
-    if(last && last.phaseIdx===tInfo.phaseIdx) last.segs.push(seg);
-    else blocks.push({phaseIdx:tInfo.phaseIdx, segs:[seg]});
-    const res={root:base.root, blocks};
-    memo.set(conn.id,res);
-    return res;
-  };
-
-  pg.connections.forEach(c=>{
-    const p=pathOf(c);
-    const tail=p.blocks.map(b=>b.segs.join('.')).filter(Boolean).join('_');
-    autoNames.set(c.id, tail ? p.root+'_'+tail : p.root);
-  });
-  return autoNames;
+  return {partsByBox, boxIndex, ordinal};
+}
+function autoPartFileName(pg, conn, ctx, nameOf){
+  const tInfo=ctx.boxIndex.get(conn.targetBoxId);
+  if(!tInfo) return '';
+  const seg=(tInfo.levelIdx+1)+partLetter(ctx.ordinal.get(conn.id)||0);
+  const srcPart=sourcePartOf(pg, conn);
+  const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
+  if(sourceName){
+    const sInfo=ctx.boxIndex.get(conn.srcBoxId);
+    const sep=(sInfo && sInfo.phaseIdx===tInfo.phaseIdx) ? '.' : '_';
+    return sourceName+sep+seg;
+  }
+  const sInfo=ctx.boxIndex.get(conn.srcBoxId);
+  return (sInfo?sInfo.box.title:'Macchina')+'_'+seg;
 }
 
 function cleanPartFileName(value){
@@ -1912,45 +1896,62 @@ function uniquePartFileName(base, used){
 // sono unici in tutto il diagramma, non solo nella pagina corrente.
 function ensurePartFileNames(){
   if(!appState || !Array.isArray(appState.pages)) return false;
-  const entries=[];
   let changed=false;
+  const contexts=new Map();
+
+  // Prima fase: il nome delle parti già avviate diventa definitivo.
   appState.pages.forEach(pg=>{
     if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return;
     // _multiIndex è derivato e non arriva dal cloud: va ricostruito prima di
     // calcolare i nomi, soprattutto quando si adotta uno stato remoto.
     reindexAllBoxParts(pg);
-    const autoNames=computePartAutoNames(pg);
+    const ctx=buildPartNameContext(pg);
+    contexts.set(pg,ctx);
     pg.connections.forEach(c=>{
-      const auto=autoNames.get(c.id)||'parte';
       if(normalizeStatus(c.status)!=='todo' && c.fileLocked!==true){
         // Il nome corrente diventa quello definitivo, anche se in seguito
         // la parte tornasse "Da fare".
         c.fileLocked=true;
-        c.lockedFile=cleanPartFileName(c.file)||auto;
+        c.lockedFile=cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null);
         changed=true;
       } else if(c.fileLocked===true && !cleanPartFileName(c.lockedFile)){
-        c.lockedFile=cleanPartFileName(c.file)||auto;
+        c.lockedFile=cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null);
         changed=true;
       }
-      entries.push({c, auto});
     });
   });
 
   const used=new Set();
-  // Le parti già avviate mantengono il nome conservato in lockedFile.
-  entries.forEach(({c, auto})=>{
-    if(c.fileLocked!==true) return;
-    const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||auto, used);
-    if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
-    if(c.file!==next){ c.file=next; changed=true; }
+  const resolved=new Map();
+  // Le parti già avviate tengono il nome visibile e lo riservano prima di
+  // qualunque nome automatico.
+  appState.pages.forEach(pg=>{
+    const ctx=contexts.get(pg);
+    if(!ctx) return;
+    pg.connections.forEach(c=>{
+      if(c.fileLocked!==true) return;
+      const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null), used);
+      if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
+      if(c.file!==next){ c.file=next; changed=true; }
+      resolved.set(c.id,next);
+    });
   });
-  // Le parti ancora da fare ricevono il nome dal percorso attuale, evitando
-  // qualunque nome già usato.
-  entries.forEach(({c, auto})=>{
-    if(c.fileLocked===true) return;
-    const next=uniquePartFileName(auto, used);
-    if(c.file!==next){ c.file=next; changed=true; }
-    if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+  // Le parti ancora da fare ricevono il nome dalla parte precedente visibile,
+  // in ordine di cascata: così il nome segue quello che si vede a monte e non
+  // la posizione della parte precedente nella gerarchia.
+  appState.pages.forEach(pg=>{
+    const ctx=contexts.get(pg);
+    if(!ctx) return;
+    pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
+      (ctx.partsByBox.get(box.id)||[]).forEach(c=>{
+        if(c.fileLocked===true) return;
+        const auto=autoPartFileName(pg,c,ctx,part=>resolved.get(part.id)||cleanPartFileName(part.file));
+        const next=uniquePartFileName(auto, used);
+        if(c.file!==next){ c.file=next; changed=true; }
+        if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+        resolved.set(c.id,next);
+      });
+    })));
   });
   return changed;
 }
