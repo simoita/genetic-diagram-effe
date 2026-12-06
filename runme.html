@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261206f">
+<link rel="stylesheet" href="styles.css?v=20261206g">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -453,12 +453,48 @@
 </div>
 </div>
 
+<!-- Conferma Attivazione Anteprima -->
+<div class="modal-overlay hidden" id="previewAttachModal" role="dialog" aria-modal="true" aria-labelledby="previewAttachTitle">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title" id="previewAttachTitle">Attiva anteprima</h3>
+<button type="button" class="modal-close" onclick="closePreviewAttachModal()" aria-label="Chiudi">✕</button>
+</div>
+<div class="modal-form-body">
+<p class="form-section-text" id="previewAttachIntro"></p>
+<div id="previewAttachDetails"></div>
+</div>
+<div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closePreviewAttachModal()">Annulla</button><button type="button" class="btn btn-primary" id="previewAttachConfirmBtn" onclick="confirmPreviewAttach()">Attiva</button></div>
+</div>
+</div>
+
+<!-- Modifica Anteprima -->
+<div class="modal-overlay hidden" id="previewBoxModal" role="dialog" aria-modal="true" aria-labelledby="previewBoxModalTitle">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title" id="previewBoxModalTitle">Modifica anteprima</h3>
+<button type="button" class="modal-close" onclick="closePreviewBoxModal()" aria-label="Chiudi">✕</button>
+</div>
+<form id="previewBoxForm" onsubmit="savePreviewBox(event)">
+<input type="hidden" id="previewBoxPhaseId">
+<input type="hidden" id="previewBoxLevelId">
+<input type="hidden" id="previewBoxId">
+<div class="modal-form-body">
+<p class="form-section-text">Bozza di anteprima: non genera parti e non modifica il diagramma reale.</p>
+<div class="form-group"><label class="label" for="previewBoxTitleInput">Titolo modifica</label><input type="text" class="input" id="previewBoxTitleInput" required></div>
+<div class="form-group"><label class="label" for="previewBoxDesc">Descrizione</label><textarea class="input" id="previewBoxDesc" rows="3" placeholder="Descrizione della modifica di anteprima..." style="resize:none"></textarea></div>
+</div>
+<div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closePreviewBoxModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva bozza</button></div>
+</form>
+</div>
+</div>
+
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
 <!-- Toast -->
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261206f"></script>
+<script src="app.js?v=20261206g"></script>
 </body>
 </html>

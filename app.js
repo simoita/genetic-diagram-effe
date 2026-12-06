@@ -7,7 +7,7 @@ const CLOUD_DIAGRAM_NAME = 'Diagramma Cascata';
 const CLOUD_HEARTBEAT_MS = 10000;
 const CLOUD_ACTIVE_WINDOW_MS = 60000;
 const CLOUD_SYNC_VERSION = 1;
-const CLOUD_ENTITY_KEYS = new Set(['pages', 'phases', 'levels', 'boxes', 'connections']);
+const CLOUD_ENTITY_KEYS = new Set(['pages', 'phases', 'levels', 'boxes', 'connections', 'previewPhases']);
 // Il nome visibile resta derivato; quando viene bloccato, il valore stabile
 // viene conservato in lockedFile, che è un campo sincronizzato.
 const CLOUD_DERIVED_KEYS = new Set(['_multiIndex', 'file']);
@@ -714,6 +714,7 @@ function captureLocalChanges() {
 
 function prepareLocalStateAfterLoad() {
   if (!appState || !Array.isArray(appState.pages)) return;
+  appState.pages.forEach(pg => normalizePreviewPhases(pg));
   const hadMeta = !!appState.__sync;
   if (!appState.__sync) appState.__sync = { v: CLOUD_SYNC_VERSION, clocks: {}, tombs: {} };
   const meta = appState.__sync;
@@ -3532,6 +3533,9 @@ function exportFusionBridge(){
   const storedUrl=(localStorage.getItem('supabase_url')||'').trim().replace(/\/+$/,'');
   const storedKey=(localStorage.getItem('supabase_key')||'').trim();
   const cfg=(builtIn.url&&builtIn.key)?builtIn:{url:builtIn.url||storedUrl,key:builtIn.key||storedKey};
+  // Fusion vede solo il diagramma reale: le anteprime restano fuori dal ponte.
+  const exportState=diagramForExport(appState);
+  (exportState.pages||[]).forEach(pg=>{ if(pg) delete pg.previewPhases; });
   const payload={
     format:'cascade-fusion-bridge',
     version:1,
@@ -3539,7 +3543,7 @@ function exportFusionBridge(){
     exportedAt:new Date().toISOString(),
     diagramId:CLOUD_DIAGRAM_ID,
     supabase:{url:cfg.url||'',anonKey:cfg.key||''},
-    state:diagramForExport(appState)
+    state:exportState
   };
   const data=JSON.stringify(payload,null,2);
   const a=document.createElement('a');
@@ -4319,6 +4323,475 @@ document.addEventListener('keydown',(ev)=>{
   if(ev.key==='Escape' && roadmapOpen && !document.querySelector('.modal-overlay.open')) closeRoadmap();
 });
 
+// ===== ANTEPRIMA (CATENA SCOLLEGATA) =====
+// Le fasi di anteprima vivono in pg.previewPhases, fuori da pg.phases e
+// pg.connections: finche' restano qui non generano parti, nomi file,
+// priorita' o stati reali. L'ordine dell'array e' l'ordine della catena.
+const PREVIEW_PHASE_COLORS = ['#38bdf8','#a78bfa','#f472b6','#fbbf24','#34d399','#fb7185'];
+const PREVIEW_TRASH_SVG = '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>';
+
+function normalizePreviewPhases(pg){
+  if(!pg) return [];
+  if(!Array.isArray(pg.previewPhases)) pg.previewPhases=[];
+  pg.previewPhases.forEach((ph,pi)=>{
+    if(!ph || typeof ph!=='object'){
+      pg.previewPhases[pi]={id:uid('preview_phase'),name:'Anteprima '+(pi+1),color:PREVIEW_PHASE_COLORS[pi%PREVIEW_PHASE_COLORS.length],levels:[]};
+      return;
+    }
+    if(!ph.id) ph.id=uid('preview_phase');
+    if(!ph.name) ph.name='Anteprima '+(pi+1);
+    if(!ph.color) ph.color=PREVIEW_PHASE_COLORS[pi%PREVIEW_PHASE_COLORS.length];
+    if(!Array.isArray(ph.levels)) ph.levels=[];
+    ph.levels.forEach((lv,li)=>{
+      if(!lv || typeof lv!=='object'){
+        ph.levels[li]={id:uid('preview_level'),name:'Zona '+(li+1),boxes:[]};
+        return;
+      }
+      if(!lv.id) lv.id=uid('preview_level');
+      if(!lv.name) lv.name='Zona '+(li+1);
+      if(!Array.isArray(lv.boxes)) lv.boxes=[];
+      lv.boxes.forEach((bx,bi)=>{
+        if(!bx || typeof bx!=='object'){
+          lv.boxes[bi]={id:uid('preview_box'),title:'Modifica '+(bi+1),description:''};
+          return;
+        }
+        if(!bx.id) bx.id=uid('preview_box');
+        if(!bx.title) bx.title='Modifica '+(bi+1);
+      });
+    });
+  });
+  return pg.previewPhases;
+}
+
+function panToPreviewPhase(id){
+  if(isMobilePager()){
+    requestAnimationFrame(()=>{ const el=document.querySelector(`[data-preview-phase-id="${id}"]`); if(el) scrollMobilePage(el,false); });
+    return;
+  }
+  requestAnimationFrame(()=>{
+    const el=document.querySelector(`[data-preview-phase-id="${id}"]`);
+    if(!el) return;
+    const vp=document.getElementById('viewport').getBoundingClientRect();
+    const r=el.getBoundingClientRect();
+    const pad=24;
+    const dx=r.width<=vp.width-pad*2
+      ? Math.round(vp.left+vp.width/2-(r.left+r.width/2))
+      : Math.round(vp.left+pad-r.left);
+    panX += dx;
+    updateTransform();
+    if(typeof drawSVGConnections==='function') drawSVGConnections();
+  });
+}
+
+function addPreviewPhase(){
+  const pg=getCurrentPage();
+  const list=normalizePreviewPhases(pg);
+  const id=uid('preview_phase');
+  list.push({id,name:'Anteprima '+(list.length+1),color:PREVIEW_PHASE_COLORS[list.length%PREVIEW_PHASE_COLORS.length],levels:[]});
+  saveAppState();
+  renderDiagram();
+  panToPreviewPhase(id);
+}
+
+function addPreviewLevel(pid){
+  const pg=getCurrentPage();
+  const ph=normalizePreviewPhases(pg).find(p=>p.id===pid);
+  if(!ph) return;
+  ph.levels.push({id:uid('preview_level'),name:'Zona '+(ph.levels.length+1),boxes:[]});
+  saveAppState();
+  renderDiagram();
+}
+
+function addPreviewBox(pid,lid){
+  const ph=normalizePreviewPhases(getCurrentPage()).find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  if(!lv) return;
+  lv.boxes.push({id:uid('preview_box'),title:'Modifica '+(lv.boxes.length+1),description:''});
+  saveAppState();
+  renderDiagram();
+}
+
+function renamePreviewPhase(pid,value,el){
+  const ph=normalizePreviewPhases(getCurrentPage()).find(p=>p.id===pid);
+  if(!ph) return;
+  const name=String(value||'').trim();
+  if(!name){ if(el) el.value=ph.name||''; return; }
+  if(name===ph.name) return;
+  ph.name=name;
+  saveAppState();
+}
+
+function renamePreviewLevel(pid,lid,value,el){
+  const ph=normalizePreviewPhases(getCurrentPage()).find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  if(!lv) return;
+  const name=String(value||'').trim();
+  if(!name){ if(el) el.value=lv.name||''; return; }
+  if(name===lv.name) return;
+  lv.name=name;
+  saveAppState();
+}
+
+function deletePreviewPhase(pid){
+  const pg=getCurrentPage();
+  const list=normalizePreviewPhases(pg);
+  const ph=list.find(p=>p.id===pid);
+  if(!ph) return;
+  if(!confirm('Eliminare la fase di anteprima "'+(ph.name||'')+'"? Il diagramma reale non verrà toccato.')) return;
+  pg.previewPhases=list.filter(p=>p.id!==pid);
+  saveAppState();
+  renderDiagram();
+}
+
+function deletePreviewLevel(pid,lid){
+  const pg=getCurrentPage();
+  const ph=normalizePreviewPhases(pg).find(p=>p.id===pid);
+  if(!ph) return;
+  ph.levels=ph.levels.filter(l=>l.id!==lid);
+  saveAppState();
+  renderDiagram();
+}
+
+function deletePreviewBox(pid,lid,bid){
+  const pg=getCurrentPage();
+  const ph=normalizePreviewPhases(pg).find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  if(!lv) return;
+  lv.boxes=lv.boxes.filter(b=>b.id!==bid);
+  saveAppState();
+  renderDiagram();
+}
+
+function openPreviewBoxModal(pid,lid,bid){
+  const ph=normalizePreviewPhases(getCurrentPage()).find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  const bx=lv&&lv.boxes.find(b=>b.id===bid);
+  if(!bx) return;
+  document.getElementById('previewBoxPhaseId').value=pid;
+  document.getElementById('previewBoxLevelId').value=lid;
+  document.getElementById('previewBoxId').value=bid;
+  document.getElementById('previewBoxTitleInput').value=bx.title||'';
+  document.getElementById('previewBoxDesc').value=bx.description||'';
+  const m=document.getElementById('previewBoxModal');
+  if(m){ m.classList.remove('hidden'); m.classList.add('open'); }
+}
+
+function closePreviewBoxModal(){
+  const m=document.getElementById('previewBoxModal');
+  if(!m) return;
+  m.classList.remove('open');
+  setTimeout(()=>{ m.classList.add('hidden'); },200);
+}
+
+function savePreviewBox(e){
+  if(e) e.preventDefault();
+  const pg=getCurrentPage();
+  const ph=normalizePreviewPhases(pg).find(p=>p.id===document.getElementById('previewBoxPhaseId').value);
+  const lv=ph&&ph.levels.find(l=>l.id===document.getElementById('previewBoxLevelId').value);
+  const bx=lv&&lv.boxes.find(b=>b.id===document.getElementById('previewBoxId').value);
+  if(!bx){ closePreviewBoxModal(); return; }
+  const title=String(document.getElementById('previewBoxTitleInput').value||'').trim();
+  bx.title=title||bx.title||'Modifica';
+  bx.description=String(document.getElementById('previewBoxDesc').value||'');
+  closePreviewBoxModal();
+  saveAppState();
+  renderDiagram();
+  showToast('Bozza di anteprima aggiornata','success');
+}
+
+function previewActivationBlockers(pg,mode,phaseId){
+  const list=normalizePreviewPhases(pg);
+  const blockers=[];
+  let moved=[];
+  if(mode==='all'){
+    moved=list.slice();
+    if(!moved.length) blockers.push('Non ci sono fasi di anteprima da attivare.');
+  } else {
+    if(!list.length) blockers.push('Non ci sono fasi di anteprima da attivare.');
+    else if(list[0].id!==phaseId) blockers.push('Solo la prima fase di anteprima può essere attivata. Attiva prima «'+list[0].name+'».');
+    else moved=[list[0]];
+  }
+  const realPhases=Array.isArray(pg.phases)?pg.phases:[];
+  const anchor=realPhases[realPhases.length-1]||null;
+  if(!anchor){
+    blockers.push('Il diagramma reale non ha fasi.');
+  } else {
+    const anchorLevel=anchor.levels&&anchor.levels.length?anchor.levels[anchor.levels.length-1]:null;
+    const active=anchorLevel?(anchorLevel.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed').length:0;
+    if(!anchorLevel) blockers.push('L\'ultima fase reale «'+anchor.name+'» non ha zone.');
+    else if(active===0) blockers.push('L\'ultima zona reale «'+anchorLevel.name+'» non ha modifiche attive: l\'anteprima non avrebbe parti da cui partire.');
+  }
+  moved.forEach(ph=>{
+    if(!ph.levels.length) blockers.push('La fase «'+ph.name+'» non ha zone.');
+    ph.levels.forEach(lv=>{
+      if(!lv.boxes.length) blockers.push('La zona «'+lv.name+'» della fase «'+ph.name+'» non ha modifiche: le parti non potrebbero proseguire.');
+    });
+  });
+  return {blockers,moved,anchor};
+}
+
+function simulatePreviewActivation(mode,phaseId){
+  const pg=getCurrentPage();
+  const base=previewActivationBlockers(pg,mode,phaseId);
+  if(base.blockers.length) return {blockers:base.blockers};
+  const pages=appState.pages;
+  let clones=null;
+  try{ clones=JSON.parse(JSON.stringify(pages)); }catch(e){ return {blockers:['Simulazione non disponibile: stato non serializzabile.']}; }
+  const idx=pages.indexOf(pg);
+  if(idx<0||!clones[idx]) return {blockers:['Simulazione non disponibile per questa pagina.']};
+  const cpg=clones[idx];
+  const moved=mode==='all'?cpg.previewPhases.splice(0):[cpg.previewPhases.shift()];
+  moved.forEach(ph=>{
+    if(previewAutoPhaseName(ph)) ph.name='Fase '+cpg.phases.length;
+    cpg.phases.push(ph);
+  });
+  suppressAutoSave=true;
+  appState.pages=clones;
+  try{
+    ensureAutomaticCombinations();
+    ensurePartFileNames();
+    recalculatePriorities(cpg);
+  }catch(err){
+    console.error(err);
+  }finally{
+    suppressAutoSave=false;
+    appState.pages=pages;
+  }
+  const levelByBox=new Map();
+  moved.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>levelByBox.set(b.id,lv.id))));
+  const newParts=(cpg.connections||[]).filter(c=>!c.disconnected&&levelByBox.has(c.targetBoxId));
+  const zones=new Set(newParts.map(c=>levelByBox.get(c.targetBoxId)));
+  const names=[...new Set(newParts.map(c=>String(c.file||'').trim()).filter(Boolean))].slice(0,5);
+  return {
+    blockers:[],
+    movedCount:moved.length,
+    newParts:newParts.length,
+    zoneCount:zones.size,
+    names,
+    remaining:cpg.previewPhases.length,
+    anchorName:base.anchor?base.anchor.name:'',
+    movedNames:moved.map(ph=>ph.name)
+  };
+}
+
+function previewAutoPhaseName(ph){
+  return /^\s*anteprima\s+\d+\s*$/i.test(String(ph&&ph.name||''));
+}
+
+let pendingPreviewAttach=null;
+
+function renderPreviewAttachConfirm(info,mode){
+  const title=document.getElementById('previewAttachTitle');
+  const intro=document.getElementById('previewAttachIntro');
+  const details=document.getElementById('previewAttachDetails');
+  const btn=document.getElementById('previewAttachConfirmBtn');
+  const blocked=!info||(info.blockers&&info.blockers.length>0);
+  if(title) title.textContent=blocked?'Anteprima non attivabile':(mode==='all'?'Attivare tutta la catena di anteprima?':'Attivare questa fase di anteprima?');
+  if(intro){
+    intro.innerHTML=blocked
+      ? 'Prima di attivare, sistema i punti qui sotto. Il diagramma reale non è stato modificato.'
+      : (mode==='all'
+        ? 'La catena di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le parti verranno create come in una fase normale.'
+        : 'La prima fase di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le fasi successive resteranno in anteprima.');
+  }
+  let html='';
+  if(blocked){
+    html='<ul class="preview-blockers">'+(info?info.blockers:['Simulazione non disponibile.']).slice(0,8).map(t=>'<li>'+escapeHtml(t)+'</li>').join('')+'</ul>';
+  } else {
+    html+='<p class="form-section-text"><b>'+info.newParts+' '+(info.newParts===1?'parte verrà creata':'parti verranno create')+'</b> in <b>'+info.zoneCount+' '+(info.zoneCount===1?'zona':'zone')+'</b>.</p>';
+    if(info.names.length){
+      html+='<ul class="single-zone-changes">'+info.names.map(n=>'<li><span>Nuova parte</span> → <b>'+escapeHtml(n)+'</b></li>').join('')+'</ul>';
+      if(info.newParts>info.names.length) html+='<p class="form-section-text">… e altre '+(info.newParts-info.names.length)+' parti.</p>';
+    } else {
+      html+='<p class="form-section-text">Nessuna nuova parte: verifica che la zona reale precedente abbia modifiche attive.</p>';
+    }
+    html+='<p class="form-section-text">'+(info.remaining
+      ? 'Restano in anteprima <b>'+info.remaining+' '+(info.remaining===1?'fase':'fasi')+'</b>: continueranno al 50% di trasparenza e non genereranno parti finché non le attivi.'
+      : 'Non restano fasi in anteprima: la catena è stata agganciata per intero.')+'</p>';
+  }
+  if(details) details.innerHTML=html;
+  if(btn){ btn.disabled=!!blocked; btn.textContent=mode==='all'?'Attiva tutto':'Attiva fase'; }
+}
+
+function openPreviewAttachModal(mode,phaseId){
+  const normalized=mode==='all'?'all':'one';
+  const info=simulatePreviewActivation(normalized,phaseId||null);
+  pendingPreviewAttach={mode:normalized,phaseId:phaseId||null,info};
+  renderPreviewAttachConfirm(info,normalized);
+  const m=document.getElementById('previewAttachModal');
+  if(m){ m.classList.remove('hidden'); m.classList.add('open'); }
+}
+
+function closePreviewAttachModal(){
+  const m=document.getElementById('previewAttachModal');
+  if(m){ m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); },200); }
+  pendingPreviewAttach=null;
+}
+
+function confirmPreviewAttach(){
+  const pending=pendingPreviewAttach;
+  if(!pending) return;
+  const pg=getCurrentPage();
+  const list=normalizePreviewPhases(pg);
+  const check=previewActivationBlockers(pg,pending.mode,pending.phaseId);
+  if(check.blockers.length){
+    pending.info={blockers:check.blockers};
+    renderPreviewAttachConfirm(pending.info,pending.mode);
+    return;
+  }
+  const moved=pending.mode==='all'?list.splice(0,list.length):list.splice(0,1);
+  moved.forEach(ph=>{
+    if(previewAutoPhaseName(ph)) ph.name='Fase '+pg.phases.length;
+    pg.phases.push(ph);
+  });
+  const movedBoxIds=new Set();
+  moved.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>movedBoxIds.add(b.id))));
+  pendingPreviewAttach=null;
+  ensureAutomaticCombinations();
+  ensurePartFileNames();
+  recalculatePriorities(pg);
+  saveAppState();
+  renderTabs();
+  renderDiagram();
+  closePreviewAttachModal();
+  const created=pg.connections.filter(c=>!c.disconnected&&movedBoxIds.has(c.targetBoxId)).length;
+  showToast((moved.length===1?'Fase attivata':'Catena attivata')+': '+created+' nuove parti','success',3200);
+  if(moved[0]) panToPhase(moved[0].id);
+}
+
+function renderPreviewSection(container,pg){
+  const list=normalizePreviewPhases(pg);
+  let zoneCount=0, boxCount=0;
+  list.forEach(ph=>(ph.levels||[]).forEach(lv=>{ zoneCount++; boxCount+=(lv.boxes||[]).length; }));
+  const section=document.createElement('section');
+  section.className='preview-section';
+  section.setAttribute('aria-label','Anteprima scollegata dal diagramma');
+  const parts=[];
+  parts.push(`<div class="preview-section-header">
+    <div class="preview-section-heading">
+      <span class="preview-eyebrow">ANTEPRIMA</span>
+      <div class="preview-section-copy">
+        <h3>Anteprima · scollegata dal diagramma</h3>
+        <p>Fasi, zone e modifiche che non generano parti. Restano al 50% di trasparenza finché non le attivi.</p>
+      </div>
+    </div>
+    <div class="preview-section-actions">
+      <span class="preview-counts">${list.length} fasi · ${zoneCount} zone · ${boxCount} modifiche · 0 parti</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewPhase()">＋ Fase di anteprima</button>
+      ${list.length?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('all')">Attiva tutto</button>`:''}
+    </div>
+  </div>`);
+  parts.push('<div class="preview-phases">');
+  if(!list.length){
+    parts.push('<div class="preview-empty"><b>Nessuna fase di anteprima.</b><span>Crea una fase, poi aggiungi zone e modifiche: resteranno collegate tra loro ma staccate dal diagramma reale.</span></div>');
+  } else {
+    list.forEach((ph,idx)=>{
+      const phBoxes=(ph.levels||[]).reduce((n,lv)=>n+(lv.boxes||[]).length,0);
+      parts.push(`<div class="preview-phase-block" data-preview-phase-id="${ph.id}">
+        <div class="preview-phase-header">
+          <span class="phase-color-dot" style="background:${ph.color||'#38bdf8'}"></span>
+          <input type="text" class="phase-name-input preview-phase-name" value="${escapeHtml(ph.name||'')}" onchange="renamePreviewPhase('${ph.id}',this.value,this)" aria-label="Nome fase di anteprima">
+          <span class="preview-phase-badge">ANTEPRIMA</span>
+          <span class="preview-phase-meta">${ph.levels.length} zone · ${phBoxes} mod.</span>
+        </div>
+        <div class="preview-phase-actions">
+          ${idx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('one','${ph.id}')">Attiva</button>`:'<span class="preview-waiting" title="Si attiva dopo la fase precedente">In attesa</span>'}
+          <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewLevel('${ph.id}')">＋ Zona</button>
+          <button type="button" class="icon-btn preview-delete" onclick="deletePreviewPhase('${ph.id}')" title="Elimina fase di anteprima" aria-label="Elimina fase di anteprima">${PREVIEW_TRASH_SVG}</button>
+        </div>
+        <div class="preview-levels">`);
+      if(!ph.levels.length){
+        parts.push('<div class="preview-empty preview-empty-small">Nessuna zona. Aggiungine una per costruire la catena.</div>');
+      } else {
+        ph.levels.forEach(lv=>{
+          parts.push(`<div class="preview-level-block" data-preview-level-id="${lv.id}">
+            <div class="preview-level-header">
+              <input type="text" class="preview-level-name" value="${escapeHtml(lv.name||'')}" onchange="renamePreviewLevel('${ph.id}','${lv.id}',this.value,this)" aria-label="Nome zona di anteprima">
+              <span class="preview-level-meta">${(lv.boxes||[]).length} mod.</span>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewBox('${ph.id}','${lv.id}')">＋ Modifica</button>
+              <button type="button" class="icon-btn preview-delete" onclick="deletePreviewLevel('${ph.id}','${lv.id}')" title="Elimina zona di anteprima" aria-label="Elimina zona di anteprima">${PREVIEW_TRASH_SVG}</button>
+            </div>
+            <div class="preview-boxes">`);
+          if(!lv.boxes.length){
+            parts.push('<div class="preview-empty preview-empty-small">Nessuna modifica in questa zona.</div>');
+          }
+          lv.boxes.forEach(bx=>{
+            parts.push(`<div class="preview-box-card" role="button" tabindex="0" data-preview-box-id="${bx.id}" onclick="openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')}">
+              <div class="preview-box-copy">
+                <div class="preview-box-title">${escapeHtml(bx.title||'Modifica')}</div>
+                ${bx.description?`<div class="preview-box-desc">${escapeHtml(bx.description)}</div>`:''}
+              </div>
+              <button type="button" class="icon-btn preview-delete" onclick="event.stopPropagation();deletePreviewBox('${ph.id}','${lv.id}','${bx.id}')" title="Elimina modifica di anteprima" aria-label="Elimina modifica di anteprima">${PREVIEW_TRASH_SVG}</button>
+            </div>`);
+          });
+          parts.push('</div></div>');
+        });
+      }
+      parts.push('</div></div>');
+    });
+  }
+  parts.push('</div>');
+  section.innerHTML=parts.join('');
+  container.appendChild(section);
+}
+
+function drawPreviewConnections(svg,vr,pg){
+  const list=(pg&&Array.isArray(pg.previewPhases))?pg.previewPhases:[];
+  if(!list.length) return;
+  let defs=svg.querySelector('defs');
+  if(!defs){ defs=document.createElementNS('http://www.w3.org/2000/svg','defs'); svg.appendChild(defs); }
+  if(!svg.querySelector('#preview-arrow')){
+    const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
+    marker.setAttribute('id','preview-arrow');
+    marker.setAttribute('viewBox','0 0 7 7');
+    marker.setAttribute('refX','6'); marker.setAttribute('refY','3.5');
+    marker.setAttribute('markerWidth','7'); marker.setAttribute('markerHeight','7');
+    marker.setAttribute('markerUnits','userSpaceOnUse'); marker.setAttribute('orient','auto');
+    const tip=document.createElementNS('http://www.w3.org/2000/svg','path');
+    tip.setAttribute('d','M0,0 L7,3.5 L0,7 Z'); tip.setAttribute('fill','#94a3b8');
+    marker.appendChild(tip); defs.appendChild(marker);
+  }
+  const group=document.createElementNS('http://www.w3.org/2000/svg','g');
+  group.setAttribute('class','preview-connections');
+  const addLink=(x1,y1,x2,y2,label,vertical)=>{
+    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+    const d=vertical
+      ? `M ${x1} ${y1} C ${x1} ${y1+Math.max(28,Math.abs(y2-y1)*.45)}, ${x2} ${y2-Math.max(28,Math.abs(y2-y1)*.45)}, ${x2} ${y2}`
+      : `M ${x1} ${y1} C ${x1+Math.max(40,Math.abs(x2-x1)*.45)} ${y1}, ${x2-Math.max(40,Math.abs(x2-x1)*.45)} ${y2}, ${x2} ${y2}`;
+    path.setAttribute('d',d);
+    path.setAttribute('class','preview-connection-line');
+    path.setAttribute('marker-end','url(#preview-arrow)');
+    group.appendChild(path);
+    if(label){
+      const text=document.createElementNS('http://www.w3.org/2000/svg','text');
+      text.setAttribute('x',String(Math.round((x1+x2)/2)));
+      text.setAttribute('y',String(Math.round((y1+y2)/2-6)));
+      text.setAttribute('text-anchor','middle');
+      text.setAttribute('class','preview-connection-label');
+      text.textContent=label;
+      group.appendChild(text);
+    }
+  };
+  const realPhases=pg.phases||[];
+  const lastReal=realPhases[realPhases.length-1];
+  const firstEl=list[0]?document.querySelector(`[data-preview-phase-id="${list[0].id}"]`):null;
+  if(lastReal&&firstEl){
+    const realEl=document.querySelector(`.phase-block[data-phase-id="${lastReal.id}"]`);
+    if(realEl){
+      const a=realEl.getBoundingClientRect(), b=firstEl.getBoundingClientRect();
+      addLink(a.right-vr.left,a.top+a.height/2-vr.top,b.left-vr.left,b.top+Math.min(40,b.height/2)-vr.top,'staccata',false);
+    }
+  }
+  for(let i=0;i<list.length-1;i++){
+    const aEl=document.querySelector(`[data-preview-phase-id="${list[i].id}"]`);
+    const bEl=document.querySelector(`[data-preview-phase-id="${list[i+1].id}"]`);
+    if(!aEl||!bEl) continue;
+    const a=aEl.getBoundingClientRect(), b=bEl.getBoundingClientRect();
+    addLink(a.left+a.width/2-vr.left,a.bottom-vr.top,b.left+b.width/2-vr.left,b.top-vr.top,'collegata in anteprima',true);
+  }
+  svg.appendChild(group);
+}
+
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
 function renderDiagram(){
   const pg=getCurrentPage();
@@ -4437,6 +4910,7 @@ function renderDiagram(){
     phBlock.appendChild(lvCont);
     phasesDiv.appendChild(phBlock);
   });
+  renderPreviewSection(phasesDiv, pg);
   cont.appendChild(phasesDiv);
 
   // stats
@@ -4587,6 +5061,7 @@ function drawSVGConnections(){
     frag.appendChild(p);
   });
   svg.appendChild(frag);
+  drawPreviewConnections(svg, vr, pg);
 
   document.getElementById('statPaths').textContent=segs.length;
   updateSpaceHighlight();
