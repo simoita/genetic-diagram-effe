@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261206c">
+<link rel="stylesheet" href="styles.css?v=20261206f">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -272,10 +272,25 @@
 <div class="form-group"><label class="label">Nome Zona</label><input type="text" class="input" id="zoneName" required></div>
 <div class="form-group"><label class="label">Descrizione</label><textarea class="input" id="zoneDesc" rows="4" placeholder="Descrizione della zona..." style="resize:none"></textarea></div>
 <div class="form-group"><label class="label" for="zoneStatus">Stato</label><select class="input" id="zoneStatus"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option></select></div>
-<div class="form-group"><label class="checkbox-row" for="zoneSingleModification"><input type="checkbox" id="zoneSingleModification" style="accent-color:#22c55e"> Zona a modifica singola</label><p class="form-section-text" style="margin:.45rem 0 0">La prima modifica continua nomi, stato e priorità delle parti precedenti; le modifiche successive aggiungono solo una lettera (3g → 3ga). La zona successiva riprende la numerazione (es. …3ga.4c).</p></div>
+<div class="form-group"><label class="checkbox-row" for="zoneSingleModification"><input type="checkbox" id="zoneSingleModification" onchange="onZoneSingleCheckboxChange(this)" style="accent-color:#22c55e"> Zona a modifica singola</label><p class="form-section-text" style="margin:.45rem 0 0">La prima modifica continua nomi, stato e priorità delle parti precedenti; le modifiche successive aggiungono solo una lettera (3g → 3ga). La zona successiva riprende la numerazione (es. …3ga.4c).</p></div>
 </div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeLevelModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Zona</button></div>
 </form>
+</div>
+</div>
+
+<!-- Conferma Zona a Modifica Singola -->
+<div class="modal-overlay hidden" id="singleZoneModal" role="dialog" aria-modal="true" aria-labelledby="singleZoneTitle">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title" id="singleZoneTitle">Zona a modifica singola</h3>
+<button class="modal-close" onclick="closeSingleZoneModal(true)" aria-label="Chiudi">✕</button>
+</div>
+<div class="modal-form-body">
+<p class="form-section-text" id="singleZoneIntro"></p>
+<div id="singleZoneDetails"></div>
+</div>
+<div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeSingleZoneModal(true)">Annulla</button><button type="button" class="btn btn-primary" id="singleZoneConfirmBtn" onclick="confirmSingleZoneToggle()">Conferma</button></div>
 </div>
 </div>
 
@@ -444,6 +459,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261206c"></script>
+<script src="app.js?v=20261206f"></script>
 </body>
 </html>

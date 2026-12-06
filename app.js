@@ -1542,7 +1542,9 @@ function renameParamEverywhere(index, rawName, opts) {
 }
 const getCurrentPage = () => appState.pages[appState.activePageIndex] || appState.pages[0];
 const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.phases)) return map; pg.phases.forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach(b=>map.set(b.id,{box:b,phase:ph,phaseIdx:pi,level:lv,levelIdx:li})))); return map; };
+let suppressAutoSave=false;
 const saveAppState = () => {
+  if(suppressAutoSave) return;
   try { persistParamNamesToStorage(appState && appState.tableParamNames); } catch (e) {}
   ensureAccessUsers();
   const currentPage = (appState && Array.isArray(appState.pages) && appState.pages[appState.activePageIndex]) || null;
@@ -2201,15 +2203,171 @@ function setSingleModificationLevel(pg,lv,on){
   ensurePartFileNames();
   return true;
 }
-function toggleLevelSingleModification(pid,lid){
+// Anteprima dei cambiamenti di una zona singola: lavora su una copia della
+// pagina, così il diagramma reale non viene toccato finché non si conferma.
+function snapshotPageForPreview(pg){
+  const parts=new Map();
+  (pg.connections||[]).forEach(c=>parts.set(c.id,{
+    file:String(c.file||'').trim(),
+    priority:c.priority==null?null:Number(c.priority),
+    status:normalizeStatus(c.status)
+  }));
+  const zones=new Map();
+  (pg.phases||[]).forEach(ph=>(ph.levels||[]).forEach(lv=>zones.set(lv.id,{name:lv.name||''})));
+  return {parts,zones};
+}
+function diffPageSnapshots(before,after){
+  const nameChanges=[], priorityChanges=[], statusChanges=[];
+  after.parts.forEach((a,id)=>{
+    const b=before.parts.get(id);
+    if(!b) return;
+    if(b.file!==a.file) nameChanges.push({id,from:b.file,to:a.file});
+    if(String(b.priority)!==String(a.priority)) priorityChanges.push({id,from:b.priority,to:a.priority});
+    if(b.status!==a.status) statusChanges.push({id,from:b.status,to:a.status});
+  });
+  const changed=new Set([...nameChanges,...priorityChanges,...statusChanges].map(x=>x.id));
+  return {nameChanges,priorityChanges,statusChanges,changedCount:changed.size};
+}
+function simulateSingleToggle(pg,lv,on){
+  ensurePartFileNames();
+  recalculatePriorities(pg);
+  const before=snapshotPageForPreview(pg);
+  const pages=appState.pages;
+  let clones=null;
+  try{ clones=JSON.parse(JSON.stringify(pages)); }catch(e){ return null; }
+  const idx=pages.indexOf(pg);
+  if(idx<0 || !clones[idx]) return null;
+  const cpg=clones[idx];
+  let clv=null;
+  (cpg.phases||[]).forEach(ph=>(ph.levels||[]).forEach(l=>{ if(l.id===lv.id) clv=l; }));
+  if(!clv) return null;
+  clv.singleModification=!!on;
+  appState.pages=clones;
+  suppressAutoSave=true;
+  try{
+    ensurePartFileNames();
+    recalculatePriorities(cpg);
+  } finally {
+    suppressAutoSave=false;
+    appState.pages=pages;
+  }
+  const after=snapshotPageForPreview(cpg);
+  const diff=diffPageSnapshots(before,after);
+  const oldName=(before.zones.get(lv.id)||{}).name || lv.name || '';
+  const newName=(after.zones.get(lv.id)||{}).name || oldName;
+  let nextZone=null;
+  const ph=(pg.phases||[]).find(p=>(p.levels||[]).includes(lv));
+  if(ph){
+    const i=ph.levels.indexOf(lv);
+    for(let j=i+1;j<ph.levels.length;j++){
+      const next=ph.levels[j];
+      if(isSingleModificationLevel(next)) continue;
+      const b=before.zones.get(next.id), a=after.zones.get(next.id);
+      if(b && a && b.name!==a.name) nextZone={from:b.name,to:a.name};
+      break;
+    }
+  }
+  return {diff,oldName,newName,nextZone};
+}
+let pendingSingleToggle=null;
+function requestSingleModificationToggle(pid,lid,on,opts){
   const pg=getCurrentPage();
   const ph=pg.phases.find(p=>p.id===pid);
   const lv=ph&&ph.levels.find(l=>l.id===lid);
   if(!lv) return;
-  if(!setSingleModificationLevel(pg,lv,!isSingleModificationLevel(lv))) return;
-  saveAppState();
-  renderDiagram();
-  showToast(lv.singleModification?'Zona a modifica singola attiva':'Zona normale','success');
+  if(on && !isSingleModificationLevel(lv)){
+    const idx=ph.levels.indexOf(lv);
+    const hasBase=idx>0 && ph.levels.slice(0,idx).some(l=>!isSingleModificationLevel(l));
+    if(!hasBase){
+      showToast('Una zona a modifica singola deve seguire una zona normale','error');
+      if(opts && opts.onCancel) opts.onCancel();
+      return;
+    }
+  }
+  const info=simulateSingleToggle(pg,lv,on);
+  pendingSingleToggle={pid,lid,on,opts:opts||{}};
+  renderSingleZoneConfirm(info,lv,on);
+  const m=document.getElementById('singleZoneModal');
+  if(m){ m.classList.remove('hidden'); m.classList.add('open'); }
+}
+function renderSingleZoneConfirm(info,lv,on){
+  const title=document.getElementById('singleZoneTitle');
+  const intro=document.getElementById('singleZoneIntro');
+  const details=document.getElementById('singleZoneDetails');
+  const confirmBtn=document.getElementById('singleZoneConfirmBtn');
+  const zoneName=(info && info.newName) || lv.name || '';
+  if(title) title.textContent=on?'Attivare la zona a modifica singola?':'Disattivare la zona a modifica singola?';
+  if(intro){
+    intro.innerHTML=on
+      ? `La zona selezionata (<b>${escapeHtml(lv.name||'')}</b>) diventerà <b>${escapeHtml(zoneName)}</b>: non consumerà un numero di zona e le parti continueranno la catena della zona precedente.`
+      : `La zona selezionata (<b>${escapeHtml(lv.name||'')}</b>) tornerà una zona normale (<b>${escapeHtml(zoneName)}</b>): le parti riprenderanno lo schema con il numero di zona.`;
+  }
+  let html='';
+  if(info){
+    const d=info.diff;
+    if(d.changedCount===0){
+      html+=`<p class="form-section-text">Nessuna parte cambierebbe nome, priorità o stato.</p>`;
+    } else {
+      html+=`<p class="form-section-text"><b>${d.changedCount} ${d.changedCount===1?'parte cambierebbe':'parti cambierebbero'}</b>: ${d.nameChanges.length} nomi file, ${d.priorityChanges.length} priorità, ${d.statusChanges.length} stati.</p>`;
+      if(d.nameChanges.length){
+        html+='<ul class="single-zone-changes">'+d.nameChanges.slice(0,4).map(x=>`<li><span>${escapeHtml(x.from||'—')}</span> → <b>${escapeHtml(x.to||'—')}</b></li>`).join('');
+        if(d.nameChanges.length>4) html+=`<li>… e altre ${d.nameChanges.length-4}</li>`;
+        html+='</ul>';
+      }
+    }
+    if(info.nextZone) html+=`<p class="form-section-text">La zona successiva <b>${escapeHtml(info.nextZone.from)}</b> diventerà <b>${escapeHtml(info.nextZone.to)}</b>.</p>`;
+  }
+  html+= on
+    ? `<p class="form-section-text">La prima modifica proseguirà la parte precedente (stesso nome, stato e priorità); le modifiche successive aggiungeranno una lettera (es. <code>…3g</code> → <code>…3ga</code>). I nomi scelti a mano restano invariati.</p>`
+    : `<p class="form-section-text">La zona tornerà normale: i nomi riprenderanno lo schema <code>…4a</code>, <code>…4b</code> e le priorità saranno ricalcolate con il rango della modifica. I nomi scelti a mano restano invariati.</p>`;
+  if(details) details.innerHTML=html;
+  if(confirmBtn) confirmBtn.textContent=on?'Attiva singola':'Disattiva singola';
+}
+function closeSingleZoneModal(cancelled){
+  const m=document.getElementById('singleZoneModal');
+  if(m){ m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
+  const p=pendingSingleToggle;
+  pendingSingleToggle=null;
+  if(cancelled && p && p.opts && p.opts.onCancel) p.opts.onCancel();
+}
+function confirmSingleZoneToggle(){
+  const p=pendingSingleToggle;
+  if(!p){ closeSingleZoneModal(false); return; }
+  const pg=getCurrentPage();
+  const ph=pg.phases.find(x=>x.id===p.pid);
+  const lv=ph&&ph.levels.find(l=>l.id===p.lid);
+  pendingSingleToggle=null;
+  if(!lv){ closeSingleZoneModal(false); return; }
+  const applied=setSingleModificationLevel(pg,lv,p.on);
+  if(applied){
+    saveAppState();
+    renderDiagram();
+    showToast(p.on?'Zona a modifica singola attiva':'Zona a modifica singola disattivata','success');
+  } else if(p.opts && p.opts.onCancel){
+    p.opts.onCancel();
+  }
+  closeSingleZoneModal(false);
+  if(applied && p.opts && p.opts.onConfirm) p.opts.onConfirm();
+}
+function onZoneSingleCheckboxChange(el){
+  const pid=document.getElementById('zonePhaseId').value;
+  const lid=document.getElementById('zoneId').value;
+  const pg=getCurrentPage();
+  const ph=pg.phases.find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  if(!lv){ el.checked=false; return; }
+  const was=isSingleModificationLevel(lv);
+  const on=!!el.checked;
+  if(on===was) return;
+  requestSingleModificationToggle(pid,lid,on,{
+    fromModal:true,
+    onCancel:()=>{ el.checked=was; },
+    onConfirm:()=>{
+      el.checked=isSingleModificationLevel(lv);
+      const nameEl=document.getElementById('zoneName');
+      if(nameEl) nameEl.value=lv.name||'';
+    }
+  });
 }
 function saveLevelDetails(e){
   e.preventDefault();
@@ -2224,10 +2382,9 @@ function saveLevelDetails(e){
   const singleEl=document.getElementById('zoneSingleModification');
   const nextSingle=!!(singleEl && singleEl.checked);
   if(nextSingle!==isSingleModificationLevel(lv)){
-    if(!setSingleModificationLevel(pg,lv,nextSingle)){
-      if(singleEl) singleEl.checked=isSingleModificationLevel(lv);
-      return;
-    }
+    if(singleEl) singleEl.checked=isSingleModificationLevel(lv);
+    showToast('Conferma il cambio della zona singola nel riquadro di conferma','error');
+    return;
   }
   if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id);
   closeLevelModal();
@@ -4204,10 +4361,12 @@ function renderDiagram(){
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
       const zoneCode=zoneLabels.get(lv.id);
-      const showZoneCode=!!lv.singleModification && !isAutoZoneName(lv.name);
+      const singleBadge=lv.singleModification
+        ? `<button type="button" class="level-single-toggle active" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',false)" title="Zona a modifica singola (sotto-zona ${escapeHtml(String(zoneCode))}): clicca per disattivare con conferma"><span class="level-single-dot"></span>SINGOLA · ${escapeHtml(String(zoneCode))}</button>`
+        : `<button type="button" class="level-single-toggle" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',true)" title="Zona a modifica singola: clicca per attivare con conferma">singola</button>`;
       const levelDone=isDoneStatus(lv.status);
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${showZoneCode?`<span class="level-zone-code" title="Sotto-zona ${escapeHtml(String(zoneCode))}">${escapeHtml(String(zoneCode))}</span>`:''}${pi!==0?`<button type="button" class="level-single-toggle${lv.singleModification?' active':''}" onclick="event.stopPropagation();toggleLevelSingleModification('${ph.id}','${lv.id}')" title="Zona a modifica singola: la prima modifica non cambia nomi, stato e priorità, le successive aggiungono una lettera">singola</button>`:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
