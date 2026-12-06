@@ -4524,16 +4524,32 @@ function savePreviewBox(e){
   showToast('Bozza di anteprima aggiornata','success');
 }
 
-function previewActivationBlockers(pg,mode,phaseId){
+function previewActivationBlockers(pg,req){
   const list=normalizePreviewPhases(pg);
+  const mode=(req&&req.mode)||'all';
+  const destination=(req&&req.destination==='last')?'last':'new';
   const blockers=[];
-  let moved=[];
+  let moved=[], zones=[];
   if(mode==='all'){
     moved=list.slice();
     if(!moved.length) blockers.push('Non ci sono fasi di anteprima da attivare.');
+  } else if(mode==='zone'){
+    if(!list.length){
+      blockers.push('Non ci sono zone di anteprima da attivare.');
+    } else {
+      const ph=list[0];
+      const lv=ph.levels[0];
+      if(!lv){
+        blockers.push('La fase «'+ph.name+'» non ha zone.');
+      } else if(ph.id!==req.phaseId || lv.id!==req.levelId){
+        blockers.push('Si attiva per prima la zona «'+lv.name+'» della fase «'+ph.name+'»: le zone successive restano in anteprima.');
+      } else {
+        zones=[{phase:ph,level:lv}];
+      }
+    }
   } else {
     if(!list.length) blockers.push('Non ci sono fasi di anteprima da attivare.');
-    else if(list[0].id!==phaseId) blockers.push('Solo la prima fase di anteprima può essere attivata. Attiva prima «'+list[0].name+'».');
+    else if(list[0].id!==req.phaseId) blockers.push('Solo la prima fase di anteprima può essere attivata. Attiva prima «'+list[0].name+'».');
     else moved=[list[0]];
   }
   const realPhases=Array.isArray(pg.phases)?pg.phases:[];
@@ -4552,24 +4568,59 @@ function previewActivationBlockers(pg,mode,phaseId){
       if(!lv.boxes.length) blockers.push('La zona «'+lv.name+'» della fase «'+ph.name+'» non ha modifiche: le parti non potrebbero proseguire.');
     });
   });
-  return {blockers,moved,anchor};
+  if(mode==='zone'){
+    zones.forEach(z=>{
+      if(!(z.level.boxes||[]).length) blockers.push('La zona «'+z.level.name+'» non ha modifiche: le parti non potrebbero proseguire.');
+    });
+    if(destination==='last' && realPhases.length<2){
+      blockers.push('La fase 0 non può ricevere altre zone: scegli «In una nuova fase del diagramma».');
+    }
+  }
+  return {blockers,moved,zones,anchor,destination,anchorName:anchor?anchor.name:''};
 }
 
-function simulatePreviewActivation(mode,phaseId){
+function simulatePreviewActivation(req){
   const pg=getCurrentPage();
-  const base=previewActivationBlockers(pg,mode,phaseId);
-  if(base.blockers.length) return {blockers:base.blockers};
+  const base=previewActivationBlockers(pg,req);
+  const mode=(req&&req.mode)||'all';
+  const destination=base.destination;
+  if(base.blockers.length) return {blockers:base.blockers,mode,destination,anchorName:base.anchorName};
   const pages=appState.pages;
   let clones=null;
   try{ clones=JSON.parse(JSON.stringify(pages)); }catch(e){ return {blockers:['Simulazione non disponibile: stato non serializzabile.']}; }
   const idx=pages.indexOf(pg);
   if(idx<0||!clones[idx]) return {blockers:['Simulazione non disponibile per questa pagina.']};
   const cpg=clones[idx];
-  const moved=mode==='all'?cpg.previewPhases.splice(0):[cpg.previewPhases.shift()];
-  moved.forEach(ph=>{
-    if(previewAutoPhaseName(ph)) ph.name='Fase '+cpg.phases.length;
-    cpg.phases.push(ph);
-  });
+  const movedLevels=[];
+  let targetPhase=null, sourceZoneName='';
+  if(mode==='zone'){
+    const src=base.zones[0];
+    const ph=cpg.previewPhases.find(p=>p.id===src.phase.id);
+    const lv=ph&&ph.levels.find(l=>l.id===src.level.id);
+    if(!ph||!lv) return {blockers:['Zona di anteprima non trovata.']};
+    sourceZoneName=lv.name||'';
+    const phaseColor=ph.color||PREVIEW_PHASE_COLORS[0];
+    ph.levels=ph.levels.filter(l=>l.id!==lv.id);
+    if(!ph.levels.length) cpg.previewPhases=cpg.previewPhases.filter(p=>p.id!==ph.id);
+    movedLevels.push(lv);
+    if(destination==='last'){
+      targetPhase=cpg.phases[cpg.phases.length-1];
+      targetPhase.levels.push(lv);
+    } else {
+      targetPhase={id:'sim_phase',name:'Fase '+cpg.phases.length,color:phaseColor,status:'todo',levels:[lv]};
+      cpg.phases.push(targetPhase);
+    }
+  } else {
+    const moved=mode==='all'?cpg.previewPhases.splice(0):[cpg.previewPhases.shift()];
+    moved.forEach(ph=>{
+      if(previewAutoPhaseName(ph)) ph.name='Fase '+cpg.phases.length;
+      cpg.phases.push(ph);
+      (ph.levels||[]).forEach(lv=>movedLevels.push(lv));
+    });
+    targetPhase=moved[0]||null;
+  }
+  const movedBoxIds=new Set();
+  movedLevels.forEach(lv=>(lv.boxes||[]).forEach(b=>movedBoxIds.add(b.id)));
   suppressAutoSave=true;
   appState.pages=clones;
   try{
@@ -4583,19 +4634,21 @@ function simulatePreviewActivation(mode,phaseId){
     appState.pages=pages;
   }
   const levelByBox=new Map();
-  moved.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>levelByBox.set(b.id,lv.id))));
+  movedLevels.forEach(lv=>(lv.boxes||[]).forEach(b=>levelByBox.set(b.id,lv.id)));
   const newParts=(cpg.connections||[]).filter(c=>!c.disconnected&&levelByBox.has(c.targetBoxId));
   const zones=new Set(newParts.map(c=>levelByBox.get(c.targetBoxId)));
   const names=[...new Set(newParts.map(c=>String(c.file||'').trim()).filter(Boolean))].slice(0,5);
   return {
     blockers:[],
-    movedCount:moved.length,
+    mode,
+    destination,
     newParts:newParts.length,
     zoneCount:zones.size,
     names,
     remaining:cpg.previewPhases.length,
-    anchorName:base.anchor?base.anchor.name:'',
-    movedNames:moved.map(ph=>ph.name)
+    anchorName:base.anchorName,
+    sourceZoneName,
+    targetPhaseName:targetPhase?targetPhase.name:''
   };
 }
 
@@ -4605,19 +4658,44 @@ function previewAutoPhaseName(ph){
 
 let pendingPreviewAttach=null;
 
-function renderPreviewAttachConfirm(info,mode){
+function renderPreviewAttachConfirm(info,req){
+  const mode=(req&&req.mode)||'all';
+  const destination=(info&&info.destination)||((req&&req.destination==='last')?'last':'new');
   const title=document.getElementById('previewAttachTitle');
   const intro=document.getElementById('previewAttachIntro');
   const details=document.getElementById('previewAttachDetails');
   const btn=document.getElementById('previewAttachConfirmBtn');
+  const destWrap=document.getElementById('previewAttachDestinationWrap');
+  const destSelect=document.getElementById('previewAttachDestination');
+  const destHint=document.getElementById('previewAttachDestinationHint');
   const blocked=!info||(info.blockers&&info.blockers.length>0);
-  if(title) title.textContent=blocked?'Anteprima non attivabile':(mode==='all'?'Attivare tutta la catena di anteprima?':'Attivare questa fase di anteprima?');
+  if(title) title.textContent=blocked?'Anteprima non attivabile':(mode==='all'?'Attivare tutta la catena di anteprima?':(mode==='zone'?'Attivare questa zona di anteprima?':'Attivare questa fase di anteprima?'));
+  if(destWrap) destWrap.classList.toggle('hidden',mode!=='zone'||blocked);
+  if(destSelect&&mode==='zone'){
+    destSelect.value=destination;
+    if(destSelect.options[1]) destSelect.options[1].textContent='Dentro l\'ultima fase'+(info&&info.anchorName?' «'+info.anchorName+'»':'');
+  }
+  if(destHint){
+    if(mode==='zone'&&!blocked){
+      destHint.textContent=destination==='last'
+        ? 'La zona si aggiunge in fondo alla fase «'+((info&&info.anchorName)||'')+'», come ultima zona.'
+        : 'La zona diventa una nuova fase in fondo al diagramma.';
+    } else {
+      destHint.textContent='';
+    }
+  }
   if(intro){
-    intro.innerHTML=blocked
-      ? 'Prima di attivare, sistema i punti qui sotto. Il diagramma reale non è stato modificato.'
-      : (mode==='all'
-        ? 'La catena di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le parti verranno create come in una fase normale.'
-        : 'La prima fase di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le fasi successive resteranno in anteprima.');
+    if(blocked){
+      intro.innerHTML='Prima di attivare, sistema i punti qui sotto. Il diagramma reale non è stato modificato.';
+    } else if(mode==='all'){
+      intro.innerHTML='La catena di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le parti verranno create come in una fase normale.';
+    } else if(mode==='zone'){
+      intro.innerHTML=destination==='last'
+        ? 'La zona <b>'+escapeHtml(info.sourceZoneName||'')+'</b> verrà staccata dall\'anteprima e aggiunta in fondo alla fase <b>'+escapeHtml(info.anchorName)+'</b>.'
+        : 'La zona <b>'+escapeHtml(info.sourceZoneName||'')+'</b> verrà staccata dall\'anteprima e diventerà una nuova fase dopo <b>'+escapeHtml(info.anchorName)+'</b>.';
+    } else {
+      intro.innerHTML='La prima fase di anteprima verrà agganciata dopo <b>'+escapeHtml(info.anchorName)+'</b>. Le fasi successive resteranno in anteprima.';
+    }
   }
   let html='';
   if(blocked){
@@ -4635,16 +4713,29 @@ function renderPreviewAttachConfirm(info,mode){
       : 'Non restano fasi in anteprima: la catena è stata agganciata per intero.')+'</p>';
   }
   if(details) details.innerHTML=html;
-  if(btn){ btn.disabled=!!blocked; btn.textContent=mode==='all'?'Attiva tutto':'Attiva fase'; }
+  if(btn){
+    btn.disabled=!!blocked;
+    btn.textContent=mode==='all'?'Attiva tutto':(mode==='zone'?'Attiva zona':'Attiva fase');
+  }
 }
 
-function openPreviewAttachModal(mode,phaseId){
-  const normalized=mode==='all'?'all':'one';
-  const info=simulatePreviewActivation(normalized,phaseId||null);
-  pendingPreviewAttach={mode:normalized,phaseId:phaseId||null,info};
-  renderPreviewAttachConfirm(info,normalized);
+function openPreviewAttachModal(mode,phaseId,levelId){
+  const normalized=mode==='zone'?'zone':(mode==='all'?'all':'one');
+  const req={mode:normalized,phaseId:phaseId||null,levelId:levelId||null,destination:'new'};
+  const info=simulatePreviewActivation(req);
+  pendingPreviewAttach=req;
+  pendingPreviewAttach.info=info;
+  renderPreviewAttachConfirm(info,req);
   const m=document.getElementById('previewAttachModal');
   if(m){ m.classList.remove('hidden'); m.classList.add('open'); }
+}
+
+function setPreviewAttachDestination(destination){
+  if(!pendingPreviewAttach||pendingPreviewAttach.mode!=='zone') return;
+  pendingPreviewAttach.destination=destination==='last'?'last':'new';
+  const info=simulatePreviewActivation(pendingPreviewAttach);
+  pendingPreviewAttach.info=info;
+  renderPreviewAttachConfirm(info,pendingPreviewAttach);
 }
 
 function closePreviewAttachModal(){
@@ -4657,20 +4748,47 @@ function confirmPreviewAttach(){
   const pending=pendingPreviewAttach;
   if(!pending) return;
   const pg=getCurrentPage();
-  const list=normalizePreviewPhases(pg);
-  const check=previewActivationBlockers(pg,pending.mode,pending.phaseId);
+  const check=previewActivationBlockers(pg,pending);
   if(check.blockers.length){
-    pending.info={blockers:check.blockers};
-    renderPreviewAttachConfirm(pending.info,pending.mode);
+    pending.info={blockers:check.blockers,destination:check.destination};
+    renderPreviewAttachConfirm(pending.info,pending);
     return;
   }
-  const moved=pending.mode==='all'?list.splice(0,list.length):list.splice(0,1);
-  moved.forEach(ph=>{
-    if(previewAutoPhaseName(ph)) ph.name='Fase '+pg.phases.length;
-    pg.phases.push(ph);
-  });
+  const mode=pending.mode;
+  const destination=check.destination;
   const movedBoxIds=new Set();
-  moved.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>movedBoxIds.add(b.id))));
+  let targetPhase=null;
+  if(mode==='zone'){
+    const src=check.zones[0];
+    const ph=normalizePreviewPhases(pg).find(p=>p.id===src.phase.id);
+    const lv=ph&&ph.levels.find(l=>l.id===src.level.id);
+    if(!ph||!lv){ pendingPreviewAttach=null; closePreviewAttachModal(); return; }
+    const phaseColor=ph.color||PREVIEW_PHASE_COLORS[0];
+    ph.levels=ph.levels.filter(l=>l.id!==lv.id);
+    if(!ph.levels.length) pg.previewPhases=pg.previewPhases.filter(p=>p.id!==ph.id);
+    (lv.boxes||[]).forEach(b=>movedBoxIds.add(b.id));
+    if(!lv.status) lv.status='todo';
+    if(destination==='last'){
+      targetPhase=pg.phases[pg.phases.length-1];
+      targetPhase.levels.push(lv);
+    } else {
+      targetPhase={id:uid('phase'),name:'Fase '+pg.phases.length,color:phaseColor,status:'todo',levels:[lv]};
+      pg.phases.push(targetPhase);
+    }
+  } else {
+    const list=normalizePreviewPhases(pg);
+    const moved=mode==='all'?list.splice(0,list.length):list.splice(0,1);
+    moved.forEach(ph=>{
+      if(previewAutoPhaseName(ph)) ph.name='Fase '+pg.phases.length;
+      pg.phases.push(ph);
+      if(!ph.status) ph.status='todo';
+      (ph.levels||[]).forEach(lv=>{
+        if(!lv.status) lv.status='todo';
+        (lv.boxes||[]).forEach(b=>movedBoxIds.add(b.id));
+      });
+    });
+    targetPhase=moved[0]||null;
+  }
   pendingPreviewAttach=null;
   ensureAutomaticCombinations();
   ensurePartFileNames();
@@ -4680,8 +4798,9 @@ function confirmPreviewAttach(){
   renderDiagram();
   closePreviewAttachModal();
   const created=pg.connections.filter(c=>!c.disconnected&&movedBoxIds.has(c.targetBoxId)).length;
-  showToast((moved.length===1?'Fase attivata':'Catena attivata')+': '+created+' nuove parti','success',3200);
-  if(moved[0]) panToPhase(moved[0].id);
+  const label=mode==='zone'?'Zona attivata':(mode==='all'?'Catena attivata':'Fase attivata');
+  showToast(label+': '+created+' nuove parti','success',3200);
+  if(targetPhase) panToPhase(targetPhase.id);
 }
 
 function renderPreviewSection(container,pg){
@@ -4697,7 +4816,7 @@ function renderPreviewSection(container,pg){
       <span class="preview-eyebrow">ANTEPRIMA</span>
       <div class="preview-section-copy">
         <h3>Anteprima · scollegata dal diagramma</h3>
-        <p>Fasi, zone e modifiche che non generano parti. Restano al 50% di trasparenza finché non le attivi.</p>
+        <p>Fasi, zone e modifiche che non generano parti. Restano al 50% di trasparenza finché non le attivi: puoi attivare tutta la catena, una fase o una sola zona.</p>
       </div>
     </div>
     <div class="preview-section-actions">
@@ -4723,7 +4842,7 @@ function renderPreviewSection(container,pg){
               <span class="phase-meta" title="Zone e modifiche in anteprima">0/${ph.levels.length} zone · 0/${phBoxes} mod.</span>
             </div>
             <div class="phase-actions preview-phase-actions">
-              ${idx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('one','${ph.id}')">Attiva</button>`:'<span class="preview-waiting" title="Si attiva dopo la fase precedente">In attesa</span>'}
+              ${idx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('one','${ph.id}')">Attiva fase</button>`:'<span class="preview-waiting" title="Si attiva dopo la fase precedente">In attesa</span>'}
               <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewLevel('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Zona</button>
               <button type="button" class="icon-btn preview-delete" onclick="deletePreviewPhase('${ph.id}')" title="Elimina fase di anteprima" aria-label="Elimina fase di anteprima">${PREVIEW_TRASH_SVG}</button>
             </div>
@@ -4733,7 +4852,7 @@ function renderPreviewSection(container,pg){
       if(!ph.levels.length){
         parts.push('<div class="preview-empty preview-level-empty">Nessuna zona. Aggiungine una per costruire la catena.</div>');
       } else {
-        ph.levels.forEach(lv=>{
+        ph.levels.forEach((lv,lvIdx)=>{
           const lvBoxes=(lv.boxes||[]).length;
           parts.push(`<div class="level-block preview-level-block" data-preview-level-id="${lv.id}">
             <div class="level-header">
@@ -4741,6 +4860,7 @@ function renderPreviewSection(container,pg){
                 <button type="button" class="level-title" onclick="openPreviewLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona di anteprima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name||'')}</button>
               </div>
               <div class="flex items-center gap-1">
+                ${idx===0&&lvIdx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('zone','${ph.id}','${lv.id}')">Attiva zona</button>`:''}
                 <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewBox('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button>
                 <button type="button" class="btn btn-ghost btn-sm" onclick="deletePreviewLevel('${ph.id}','${lv.id}')" title="Elimina zona di anteprima" aria-label="Elimina zona di anteprima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
               </div>

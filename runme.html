@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261206h">
+<link rel="stylesheet" href="styles.css?v=20261206i">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -462,6 +462,14 @@
 </div>
 <div class="modal-form-body">
 <p class="form-section-text" id="previewAttachIntro"></p>
+<div class="form-group hidden" id="previewAttachDestinationWrap">
+<label class="label" for="previewAttachDestination">Dove attivare la zona</label>
+<select class="input" id="previewAttachDestination" onchange="setPreviewAttachDestination(this.value)">
+<option value="new">In una nuova fase del diagramma</option>
+<option value="last">Dentro l'ultima fase</option>
+</select>
+<p class="form-section-text" id="previewAttachDestinationHint"></p>
+</div>
 <div id="previewAttachDetails"></div>
 </div>
 <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closePreviewAttachModal()">Annulla</button><button type="button" class="btn btn-primary" id="previewAttachConfirmBtn" onclick="confirmPreviewAttach()">Attiva</button></div>
@@ -515,6 +523,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261206h"></script>
+<script src="app.js?v=20261206i"></script>
 </body>
 </html>

@@ -4603,6 +4603,8 @@ body {
   .preview-level-header { gap: .3rem; }
   .preview-level-name { flex: 1 1 100%; }
   .preview-box-card { padding: .5rem .55rem; }
+  .preview-section .phase-actions { display: flex !important; }
+  .preview-section .level-block > .level-header > .flex.items-center { display: flex !important; flex-wrap: wrap; }
 }
 
 /* ---------------------------------------------------------------- ANTEPRIMA: STESSO LAYOUT DEL DIAGRAMMA REALE */
