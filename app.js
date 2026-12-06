@@ -1886,6 +1886,44 @@ function singleZoneFirstBox(lv){
   const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
   return active[0]||null;
 }
+// Etichetta della zona: le zone singole non consumano un numero e diventano
+// sotto-zone della zona normale precedente (3 -> 3a, 3b, 3c...). La zona
+// normale successiva riprende la numerazione (4).
+function levelDisplayLabels(ph){
+  const labels=new Map();
+  let n=0, letter=0, inSingleRun=false;
+  (ph.levels||[]).forEach(lv=>{
+    if(isSingleModificationLevel(lv)){
+      if(!inSingleRun) letter=0;
+      const base=n>0?n:1;
+      labels.set(lv.id, base+partLetter(letter));
+      letter++;
+      inSingleRun=true;
+    } else {
+      n++;
+      labels.set(lv.id, String(n));
+      inSingleRun=false;
+    }
+  });
+  return labels;
+}
+// Solo i nomi generati automaticamente ("Zona 4", "Zona 3a") vengono
+// riallineati: quelli scelti a mano restano intatti.
+function isAutoZoneName(name){
+  return /^Zona\s+\d+[a-z]*$/i.test(String(name==null?'':name).trim());
+}
+function syncZoneLabels(pg){
+  let changed=false;
+  (pg.phases||[]).forEach(ph=>{
+    const labels=levelDisplayLabels(ph);
+    (ph.levels||[]).forEach(lv=>{
+      if(!isAutoZoneName(lv.name)) return;
+      const next='Zona '+labels.get(lv.id);
+      if(lv.name!==next){ lv.name=next; changed=true; }
+    });
+  });
+  return changed;
+}
 function isPassThroughPart(pg, conn, ctx){
   if(!pg || !conn) return false;
   const index=(ctx && ctx.boxIndex) || buildBoxIndex(pg);
@@ -2139,7 +2177,16 @@ function closeLevelModal(){
 // Attiva/disattiva la zona a modifica singola. Il cambio di struttura
 // ricalcola i nomi automatici della zona (i nomi scelti a mano restano).
 function setSingleModificationLevel(pg,lv,on){
-  if(!pg || !lv) return;
+  if(!pg || !lv) return false;
+  if(on && !isSingleModificationLevel(lv)){
+    const ph=(pg.phases||[]).find(p=>(p.levels||[]).includes(lv));
+    const idx=ph?ph.levels.indexOf(lv):-1;
+    const hasBase=idx>0 && ph.levels.slice(0,idx).some(l=>!isSingleModificationLevel(l));
+    if(!hasBase){
+      showToast('Una zona a modifica singola deve seguire una zona normale','error');
+      return false;
+    }
+  }
   lv.singleModification=!!on;
   const index=buildBoxIndex(pg);
   (pg.connections||[]).forEach(c=>{
@@ -2152,13 +2199,14 @@ function setSingleModificationLevel(pg,lv,on){
     c.file='';
   });
   ensurePartFileNames();
+  return true;
 }
 function toggleLevelSingleModification(pid,lid){
   const pg=getCurrentPage();
   const ph=pg.phases.find(p=>p.id===pid);
   const lv=ph&&ph.levels.find(l=>l.id===lid);
   if(!lv) return;
-  setSingleModificationLevel(pg,lv,!isSingleModificationLevel(lv));
+  if(!setSingleModificationLevel(pg,lv,!isSingleModificationLevel(lv))) return;
   saveAppState();
   renderDiagram();
   showToast(lv.singleModification?'Zona a modifica singola attiva':'Zona normale','success');
@@ -2175,7 +2223,12 @@ function saveLevelDetails(e){
   lv.status=normalizeStatus(document.getElementById('zoneStatus').value);
   const singleEl=document.getElementById('zoneSingleModification');
   const nextSingle=!!(singleEl && singleEl.checked);
-  if(nextSingle!==isSingleModificationLevel(lv)) setSingleModificationLevel(pg,lv,nextSingle);
+  if(nextSingle!==isSingleModificationLevel(lv)){
+    if(!setSingleModificationLevel(pg,lv,nextSingle)){
+      if(singleEl) singleEl.checked=isSingleModificationLevel(lv);
+      return;
+    }
+  }
   if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id);
   closeLevelModal();
   saveAppState();
@@ -2364,6 +2417,7 @@ function migrateLegacyPriorities(pg){
 function recalculatePriorities(pg){
   if(!pg||!Array.isArray(pg.phases)) return false;
   let changed=migrateLegacyPriorities(pg);
+  if(syncZoneLabels(pg)) changed=true;
   if(enforceStatusConstraints(pg)) changed=true;
 
   // Le modifiche attive stanno in alto nell'ordine della zona; le fallite in fondo.
@@ -4146,11 +4200,14 @@ function renderDiagram(){
 
     // levels container
     const lvCont=document.createElement('div'); lvCont.className='levels-container';
+    const zoneLabels=levelDisplayLabels(ph);
     ph.levels.forEach((lv,li)=>{
       totalLevels++;
+      const zoneCode=zoneLabels.get(lv.id);
+      const showZoneCode=!!lv.singleModification && !isAutoZoneName(lv.name);
       const levelDone=isDoneStatus(lv.status);
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?`<button type="button" class="level-single-toggle${lv.singleModification?' active':''}" onclick="event.stopPropagation();toggleLevelSingleModification('${ph.id}','${lv.id}')" title="Zona a modifica singola: la prima modifica non cambia nomi, stato e priorità, le successive aggiungono una lettera">singola</button>`:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${showZoneCode?`<span class="level-zone-code" title="Sotto-zona ${escapeHtml(String(zoneCode))}">${escapeHtml(String(zoneCode))}</span>`:''}${pi!==0?`<button type="button" class="level-single-toggle${lv.singleModification?' active':''}" onclick="event.stopPropagation();toggleLevelSingleModification('${ph.id}','${lv.id}')" title="Zona a modifica singola: la prima modifica non cambia nomi, stato e priorità, le successive aggiungono una lettera">singola</button>`:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
