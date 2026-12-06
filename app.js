@@ -1854,20 +1854,73 @@ function buildPartNameContext(pg){
     });
     parts.forEach((c,i)=>ordinal.set(c.id,i));
   }));
-  return {partsByBox, boxIndex, ordinal};
+  // Numero della zona usato nei nomi file. Una zona a modifica singola non
+  // consuma un numero: la zona successiva riprende la numerazione normale
+  // (es. 3g -> 3ga nella zona singola, poi ...3ga.4c nella zona dopo).
+  const levelNumber=new Map();
+  pg.phases.forEach(ph=>{
+    let n=0;
+    (ph.levels||[]).forEach(lv=>{
+      if(!isSingleModificationLevel(lv)) n++;
+      levelNumber.set(lv.id,n);
+    });
+  });
+  // Lettera della modifica dentro una zona singola: la prima non aggiunge
+  // nulla, la seconda aggiunge "a", la terza "b" e così via.
+  const boxSuffix=new Map();
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    if(!isSingleModificationLevel(lv)) return;
+    const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
+    active.forEach((b,i)=>boxSuffix.set(b.id, i===0?'':partLetter(i-1)));
+  }));
+  return {partsByBox, boxIndex, ordinal, levelNumber, boxSuffix};
+}
+// ===== ZONA A MODIFICA SINGOLA =====
+// In una zona segnata "modifica singola" la prima modifica prosegue le parti
+// della zona precedente senza cambiarne nome, stato e priorità; le modifiche
+// successive aggiungono solo una lettera al nome (3g -> 3ga) invece di aprire
+// un nuovo livello (3g -> 3g.4a).
+function isSingleModificationLevel(lv){ return !!(lv && lv.singleModification===true); }
+function singleZoneFirstBox(lv){
+  if(!isSingleModificationLevel(lv)) return null;
+  const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
+  return active[0]||null;
+}
+function isPassThroughPart(pg, conn, ctx){
+  if(!pg || !conn) return false;
+  const index=(ctx && ctx.boxIndex) || buildBoxIndex(pg);
+  const tInfo=index.get(conn.targetBoxId);
+  if(!tInfo) return false;
+  const firstBox=singleZoneFirstBox(tInfo.level);
+  if(!firstBox || firstBox.id!==tInfo.box.id) return false;
+  return !!sourcePartOf(pg, conn);
+}
+// Due nomi uguali sono ammessi solo quando una delle due parti è la copia
+// trasparente della sua sorgente in una zona a modifica singola.
+function samePartNameAllowed(pg,a,b){
+  if(!pg || !a || !b) return false;
+  const sourceId=x=>{ const s=sourcePartOf(pg,x); return s?s.id:null; };
+  return (isPassThroughPart(pg,a) && sourceId(a)===b.id) || (isPassThroughPart(pg,b) && sourceId(b)===a.id);
 }
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
-  const seg=(tInfo.levelIdx+1)+partLetter(ctx.ordinal.get(conn.id)||0);
   const srcPart=sourcePartOf(pg, conn);
   const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
+  const sInfo=ctx.boxIndex.get(conn.srcBoxId);
+  if(isSingleModificationLevel(tInfo.level)){
+    // La zona singola non apre un nuovo livello: solo una lettera.
+    const suffix=ctx.boxSuffix.get(conn.targetBoxId)||'';
+    if(sourceName) return sourceName+suffix;
+    const base=(sInfo?sInfo.box.title:'Macchina');
+    return suffix ? base+'_'+suffix : base;
+  }
+  const num=ctx.levelNumber.get(tInfo.level.id)||(tInfo.levelIdx+1);
+  const seg=num+partLetter(ctx.ordinal.get(conn.id)||0);
   if(sourceName){
-    const sInfo=ctx.boxIndex.get(conn.srcBoxId);
     const sep=(sInfo && sInfo.phaseIdx===tInfo.phaseIdx) ? '.' : '_';
     return sourceName+sep+seg;
   }
-  const sInfo=ctx.boxIndex.get(conn.srcBoxId);
   return (sInfo?sInfo.box.title:'Macchina')+'_'+seg;
 }
 
@@ -1908,28 +1961,49 @@ function ensurePartFileNames(){
     const ctx=buildPartNameContext(pg);
     contexts.set(pg,ctx);
     pg.connections.forEach(c=>{
+      // Un nome scelto a mano vince sempre e non viene mai bloccato.
+      if(c.fileManual===true) return;
+      // La prima modifica di una zona singola segue sempre la parte a monte.
+      if(isPassThroughPart(pg,c,ctx)) return;
       if(normalizeStatus(c.status)!=='todo' && c.fileLocked!==true){
         // Il nome corrente diventa quello definitivo, anche se in seguito
-        // la parte tornasse "Da fare".
+        // la parte tornasse "Da fare". Se il nome è vuoto (es. dopo un
+        // ripristino) viene calcolato e bloccato nella fase automatica.
+        const visible=cleanPartFileName(c.file);
+        if(!visible) return;
         c.fileLocked=true;
-        c.lockedFile=cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null);
+        c.lockedFile=visible;
         changed=true;
       } else if(c.fileLocked===true && !cleanPartFileName(c.lockedFile)){
-        c.lockedFile=cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null);
-        changed=true;
+        const visible=cleanPartFileName(c.file);
+        if(visible){ c.lockedFile=visible; changed=true; }
       }
     });
   });
 
   const used=new Set();
   const resolved=new Map();
+  // I nomi scelti a mano sono i primi a essere riservati: le parti create a
+  // valle partiranno da questo nome.
+  appState.pages.forEach(pg=>{
+    const ctx=contexts.get(pg);
+    if(!ctx) return;
+    pg.connections.forEach(c=>{
+      if(c.fileManual!==true) return;
+      const base=cleanPartFileName(c.manualFile)||cleanPartFileName(c.file);
+      const next=uniquePartFileName(base, used);
+      if(c.manualFile!==next){ c.manualFile=next; changed=true; }
+      if(c.file!==next){ c.file=next; changed=true; }
+      resolved.set(c.id,next);
+    });
+  });
   // Le parti già avviate tengono il nome visibile e lo riservano prima di
   // qualunque nome automatico.
   appState.pages.forEach(pg=>{
     const ctx=contexts.get(pg);
     if(!ctx) return;
     pg.connections.forEach(c=>{
-      if(c.fileLocked!==true) return;
+      if(c.fileManual===true || c.fileLocked!==true) return;
       const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null), used);
       if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
       if(c.file!==next){ c.file=next; changed=true; }
@@ -1944,11 +2018,30 @@ function ensurePartFileNames(){
     if(!ctx) return;
     pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
       (ctx.partsByBox.get(box.id)||[]).forEach(c=>{
-        if(c.fileLocked===true) return;
+        if(c.fileManual===true || c.fileLocked===true) return;
+        if(isPassThroughPart(pg,c,ctx)){
+          // Zona singola, prima modifica: nome identico alla parte a monte.
+          const src=sourcePartOf(pg,c);
+          const srcName=src ? (resolved.get(src.id)||cleanPartFileName(src.file)) : '';
+          if(srcName){
+            if(c.file!==srcName){ c.file=srcName; changed=true; }
+            if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+            if(c.fileLocked){ c.fileLocked=false; changed=true; }
+            resolved.set(c.id,srcName);
+            return;
+          }
+        }
         const auto=autoPartFileName(pg,c,ctx,part=>resolved.get(part.id)||cleanPartFileName(part.file));
         const next=uniquePartFileName(auto, used);
         if(c.file!==next){ c.file=next; changed=true; }
         if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+        // Una parte già avviata senza nome (o appena riportata all'automatico)
+        // blocca il nome appena calcolato dalla catena a monte.
+        if(normalizeStatus(c.status)!=='todo'){
+          c.fileLocked=true;
+          c.lockedFile=next;
+          changed=true;
+        }
         resolved.set(c.id,next);
       });
     })));
@@ -2032,6 +2125,8 @@ function openLevelModal(pid,lid){
   document.getElementById('zoneId').value=lid;
   document.getElementById('zoneName').value=lv.name||'';
   document.getElementById('zoneDesc').value=lv.description||''; document.getElementById('zoneStatus').value=normalizeStatus(lv.status);
+  const singleEl=document.getElementById('zoneSingleModification');
+  if(singleEl) singleEl.checked=isSingleModificationLevel(lv);
   const m=document.getElementById('zoneModal');
   m.classList.remove('hidden'); m.classList.add('open');
 }
@@ -2040,6 +2135,33 @@ function closeLevelModal(){
   if(!m) return;
   m.classList.remove('open');
   setTimeout(()=>{ m.classList.add('hidden'); }, 200);
+}
+// Attiva/disattiva la zona a modifica singola. Il cambio di struttura
+// ricalcola i nomi automatici della zona (i nomi scelti a mano restano).
+function setSingleModificationLevel(pg,lv,on){
+  if(!pg || !lv) return;
+  lv.singleModification=!!on;
+  const index=buildBoxIndex(pg);
+  (pg.connections||[]).forEach(c=>{
+    if(c.fileManual===true) return;
+    const t=index.get(c.targetBoxId);
+    if(!t || t.level.id!==lv.id) return;
+    if(c.fileLocked){ c.fileLocked=false; }
+    delete c.lockedFile;
+    // Forza il ricalcolo: il nome deve seguire la nuova regola della zona.
+    c.file='';
+  });
+  ensurePartFileNames();
+}
+function toggleLevelSingleModification(pid,lid){
+  const pg=getCurrentPage();
+  const ph=pg.phases.find(p=>p.id===pid);
+  const lv=ph&&ph.levels.find(l=>l.id===lid);
+  if(!lv) return;
+  setSingleModificationLevel(pg,lv,!isSingleModificationLevel(lv));
+  saveAppState();
+  renderDiagram();
+  showToast(lv.singleModification?'Zona a modifica singola attiva':'Zona normale','success');
 }
 function saveLevelDetails(e){
   e.preventDefault();
@@ -2051,6 +2173,9 @@ function saveLevelDetails(e){
   lv.description=document.getElementById('zoneDesc').value;
   const wasDone=normalizeStatus(lv.status)==='done';
   lv.status=normalizeStatus(document.getElementById('zoneStatus').value);
+  const singleEl=document.getElementById('zoneSingleModification');
+  const nextSingle=!!(singleEl && singleEl.checked);
+  if(nextSingle!==isSingleModificationLevel(lv)) setSingleModificationLevel(pg,lv,nextSingle);
   if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id);
   closeLevelModal();
   saveAppState();
@@ -2254,6 +2379,22 @@ function recalculatePriorities(pg){
     failed.forEach(b=>{ if(b.priority!==null){ b.priority=null; changed=true; } });
   }));
 
+  // Zona a modifica singola: la prima modifica prosegue le parti precedenti,
+  // quindi ne eredita anche lo stato (la priorità è calcolata più sotto).
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    if(!isSingleModificationLevel(lv)) return;
+    const firstBox=singleZoneFirstBox(lv);
+    if(!firstBox) return;
+    (pg.connections||[]).forEach(c=>{
+      if(c.targetBoxId!==firstBox.id || c.disconnected) return;
+      if(normalizeStatus(c.status)==='failed') return;
+      const srcPart=sourcePartOf(pg,c);
+      if(!srcPart || normalizeStatus(srcPart.status)==='failed') return;
+      const st=normalizeStatus(srcPart.status);
+      if(c.status!==st){ c.status=st; changed=true; }
+    });
+  }));
+
   // Le parti fallite non hanno punteggio; le altre lo mantengono tra 0 e 100.
   (pg.connections||[]).forEach(c=>{
     if(normalizeStatus(c.status)==='failed'){
@@ -2276,6 +2417,7 @@ function recalculatePriorities(pg){
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
     (lv.boxes||[]).forEach(box=>{
       const targetFailed=normalizeStatus(box.status)==='failed';
+      const singleZone=isSingleModificationLevel(lv);
       const targetRank=targetFailed?null:(Number(box.priority)||null);
       (pg.connections||[]).forEach(c=>{
         if(c.targetBoxId!==box.id) return;
@@ -2286,7 +2428,8 @@ function recalculatePriorities(pg){
         if(srcPart) sourceValue=effectiveById.has(srcPart.id)?effectiveById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
-        const theoretical=(!c.disconnected && !targetFailed && targetRank!==null && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue)) ? sourceValue*targetRank : null;
+        const canCompute=(!c.disconnected && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
+        const theoretical=canCompute ? (singleZone ? sourceValue : sourceValue*targetRank) : null;
         const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
         if(value!==null) effectiveById.set(c.id,value);
         if(c.priority!==value){ c.priority=value; changed=true; }
@@ -2525,6 +2668,7 @@ function openSpaceModal(cid){
   const st=normalizeStatus(c.status);
   document.getElementById('spaceConnId').value=cid;
   document.getElementById('spaceFile').value=c.file||'';
+  updateSpaceFileUi(c);
   const spaceScoreInput=document.getElementById('spaceScore');
   const scoreLocked=st==='failed';
   spaceScoreInput.value=scoreLocked?'':normalizePartScore(c.score);
@@ -2542,6 +2686,44 @@ function openSpaceModal(cid){
   const previousValues=Array.isArray(c.tableValues)?c.tableValues:[];
   c.tableValues=globalNames.map((name,i)=>({name,value:previousValues[i]&&previousValues[i].value!=null?String(previousValues[i].value):''}));
   const cont=document.getElementById('tableInputs'); cont.innerHTML=''; c.tableValues.forEach((tv,i)=>{ cont.innerHTML+=`<div class="table-input-row"><span class="table-input-index">${i+1}</span><input type="text" value="${escapeHtml(tv.name)}" placeholder="Nome ${i+1}" onchange="updateTableField('${cid}',${i},'name',this.value)" class="input"><input type="text" value="${escapeHtml(tv.value)}" placeholder="Valore ${i+1}" onchange="updateTableField('${cid}',${i},'value',this.value)" class="input"></div>`; }); const m=document.getElementById('spaceModal'); m.classList.remove('hidden'); m.classList.add('open'); }
+function updateSpaceFileUi(c){
+  const manual=!!(c && c.fileManual===true);
+  const pass=c ? isPassThroughPart(getCurrentPage(),c) : false;
+  const hint=document.getElementById('spaceFileHint');
+  if(hint) hint.textContent=pass
+    ? (manual
+      ? 'Parte di passaggio di una zona a modifica singola: nome scelto a mano; stato e priorità seguono la parte precedente.'
+      : 'Parte di passaggio di una zona a modifica singola: nome, stato e priorità seguono automaticamente la parte precedente.')
+    : (manual
+      ? 'Nome scelto a mano: le parti create a valle partiranno da questo nome. Usa "Automatico" per ripristinare il nome derivato.'
+      : 'Automatico: deriva dal nome file della parte precedente collegata e si blocca quando la parte passa a In corso, Fatto o Fallito. Due parti non possono avere lo stesso nome.');
+  const btn=document.getElementById('spaceFileAutoBtn');
+  if(btn){ btn.disabled=!manual; btn.title=manual?'Riporta il nome a quello automatico':'Il nome è già automatico'; }
+}
+// Torna dal nome scelto a mano a quello calcolato dalla parte a monte.
+function resetPartFileNameToAuto(cid){
+  const pg=getCurrentPage();
+  const id=cid || (document.getElementById('spaceConnId')||{}).value;
+  const c=(pg.connections||[]).find(x=>x.id===id);
+  if(!c) return;
+  if(c.fileManual!==true && c.manualFile==null){
+    showToast('Il nome è già automatico','info');
+    return;
+  }
+  c.fileManual=false;
+  delete c.manualFile;
+  // Il nome torna a seguire la parte a monte, anche se prima era bloccato.
+  c.fileLocked=false;
+  delete c.lockedFile;
+  c.file='';
+  ensurePartFileNames();
+  saveAppState();
+  renderDiagram();
+  const fileEl=document.getElementById('spaceFile');
+  if(fileEl) fileEl.value=c.file||'';
+  updateSpaceFileUi(c);
+  showToast('Nome automatico: '+(c.file||'—'),'success');
+}
 function toggleSpaceScoreField(locked){
   const el=document.getElementById('spaceScore');
   if(!el) return;
@@ -2639,6 +2821,25 @@ function saveSpaceForm(e){
   }
   const spaceReasonEl=document.getElementById('spaceFailReason');
   if(spaceReasonEl) c.failReason=spaceReasonEl.value.trim();
+  // Nome file: se è diverso da quello attuale diventa un nome scelto a mano
+  // (un campo vuoto riporta al nome automatico).
+  const spaceFileEl=document.getElementById('spaceFile');
+  const nextFile=cleanPartFileName(spaceFileEl?spaceFileEl.value:'');
+  if(!nextFile){
+    if(c.fileManual===true){ c.fileManual=false; delete c.manualFile; }
+  } else if(nextFile!==cleanPartFileName(c.file)){
+    const clash=(pg.connections||[]).some(o=>o.id!==c.id && cleanPartFileName(o.file).toLowerCase()===nextFile.toLowerCase() && !samePartNameAllowed(pg,o,c));
+    if(clash){
+      showToast('Nome file già usato da un\'altra parte','error');
+      if(spaceFileEl) spaceFileEl.focus();
+      return;
+    }
+    c.fileManual=true;
+    c.manualFile=nextFile;
+    c.file=nextFile;
+    c.fileLocked=false;
+    delete c.lockedFile;
+  }
   if(spaceStatusEl) c.status=nextStatus;
   c.score=nextScore;
   c.notes=document.getElementById('spaceNotes').value;
@@ -3949,7 +4150,7 @@ function renderDiagram(){
       totalLevels++;
       const levelDone=isDoneStatus(lv.status);
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?`<button type="button" class="level-single-toggle${lv.singleModification?' active':''}" onclick="event.stopPropagation();toggleLevelSingleModification('${ph.id}','${lv.id}')" title="Zona a modifica singola: la prima modifica non cambia nomi, stato e priorità, le successive aggiungono una lettera">singola</button>`:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
@@ -3995,7 +4196,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
