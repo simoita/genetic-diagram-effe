@@ -3589,9 +3589,9 @@ function setSearchCount(n,q){
 }
 function applySearch(){
   const q=(searchQuery||'').trim().toLowerCase();
-  const boxEls=document.querySelectorAll('.box-card');
+  const boxEls=document.querySelectorAll('.box-card:not(.preview-box-card)');
   const partEls=document.querySelectorAll('.space-card[data-conn-id]');
-  const levelEls=document.querySelectorAll('.level-block');
+  const levelEls=document.querySelectorAll('.level-block:not(.preview-level-block)');
   if(!q){
     boxEls.forEach(el=>el.classList.remove('search-miss','search-hit'));
     partEls.forEach(el=>el.classList.remove('search-hit'));
@@ -4349,6 +4349,7 @@ function normalizePreviewPhases(pg){
       }
       if(!lv.id) lv.id=uid('preview_level');
       if(!lv.name) lv.name='Zona '+(li+1);
+      if(typeof lv.description!=='string') lv.description='';
       if(!Array.isArray(lv.boxes)) lv.boxes=[];
       lv.boxes.forEach((bx,bi)=>{
         if(!bx || typeof bx!=='object'){
@@ -4357,6 +4358,7 @@ function normalizePreviewPhases(pg){
         }
         if(!bx.id) bx.id=uid('preview_box');
         if(!bx.title) bx.title='Modifica '+(bi+1);
+        if(typeof bx.description!=='string') bx.description='';
       });
     });
   });
@@ -4421,15 +4423,38 @@ function renamePreviewPhase(pid,value,el){
   saveAppState();
 }
 
-function renamePreviewLevel(pid,lid,value,el){
+function openPreviewLevelModal(pid,lid){
   const ph=normalizePreviewPhases(getCurrentPage()).find(p=>p.id===pid);
   const lv=ph&&ph.levels.find(l=>l.id===lid);
   if(!lv) return;
-  const name=String(value||'').trim();
-  if(!name){ if(el) el.value=lv.name||''; return; }
-  if(name===lv.name) return;
-  lv.name=name;
+  document.getElementById('previewLevelPhaseId').value=pid;
+  document.getElementById('previewLevelId').value=lid;
+  document.getElementById('previewLevelName').value=lv.name||'';
+  document.getElementById('previewLevelDesc').value=lv.description||'';
+  const m=document.getElementById('previewLevelModal');
+  if(m){ m.classList.remove('hidden'); m.classList.add('open'); }
+}
+
+function closePreviewLevelModal(){
+  const m=document.getElementById('previewLevelModal');
+  if(!m) return;
+  m.classList.remove('open');
+  setTimeout(()=>{ m.classList.add('hidden'); },200);
+}
+
+function savePreviewLevel(e){
+  if(e) e.preventDefault();
+  const pg=getCurrentPage();
+  const ph=normalizePreviewPhases(pg).find(p=>p.id===document.getElementById('previewLevelPhaseId').value);
+  const lv=ph&&ph.levels.find(l=>l.id===document.getElementById('previewLevelId').value);
+  if(!lv){ closePreviewLevelModal(); return; }
+  const name=String(document.getElementById('previewLevelName').value||'').trim();
+  if(name) lv.name=name;
+  lv.description=String(document.getElementById('previewLevelDesc').value||'');
+  closePreviewLevelModal();
   saveAppState();
+  renderDiagram();
+  showToast('Zona di anteprima aggiornata','success');
 }
 
 function deletePreviewPhase(pid){
@@ -4687,41 +4712,57 @@ function renderPreviewSection(container,pg){
   } else {
     list.forEach((ph,idx)=>{
       const phBoxes=(ph.levels||[]).reduce((n,lv)=>n+(lv.boxes||[]).length,0);
-      parts.push(`<div class="preview-phase-block" data-preview-phase-id="${ph.id}">
-        <div class="preview-phase-header">
-          <span class="phase-color-dot" style="background:${ph.color||'#38bdf8'}"></span>
-          <input type="text" class="phase-name-input preview-phase-name" value="${escapeHtml(ph.name||'')}" onchange="renamePreviewPhase('${ph.id}',this.value,this)" aria-label="Nome fase di anteprima">
-          <span class="preview-phase-badge">ANTEPRIMA</span>
-          <span class="preview-phase-meta">${ph.levels.length} zone · ${phBoxes} mod.</span>
+      const color=ph.color||PREVIEW_PHASE_COLORS[idx%PREVIEW_PHASE_COLORS.length];
+      parts.push(`<div class="phase-block preview-phase-block" data-preview-phase-id="${ph.id}" style="--phase-color:${color}">
+        <div class="phase-header">
+          <div class="phase-header-top">
+            <div class="flex items-center gap-2">
+              <span class="phase-color-dot" style="background:${color}"></span>
+              <input type="text" class="phase-name-input" value="${escapeHtml(ph.name||'')}" onchange="renamePreviewPhase('${ph.id}',this.value,this)" aria-label="Nome fase di anteprima">
+              <span class="preview-phase-badge">ANTEPRIMA</span>
+              <span class="phase-meta" title="Zone e modifiche in anteprima">0/${ph.levels.length} zone · 0/${phBoxes} mod.</span>
+            </div>
+            <div class="phase-actions preview-phase-actions">
+              ${idx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('one','${ph.id}')">Attiva</button>`:'<span class="preview-waiting" title="Si attiva dopo la fase precedente">In attesa</span>'}
+              <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewLevel('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Zona</button>
+              <button type="button" class="icon-btn preview-delete" onclick="deletePreviewPhase('${ph.id}')" title="Elimina fase di anteprima" aria-label="Elimina fase di anteprima">${PREVIEW_TRASH_SVG}</button>
+            </div>
+          </div>
         </div>
-        <div class="preview-phase-actions">
-          ${idx===0?`<button type="button" class="btn btn-primary btn-sm" onclick="openPreviewAttachModal('one','${ph.id}')">Attiva</button>`:'<span class="preview-waiting" title="Si attiva dopo la fase precedente">In attesa</span>'}
-          <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewLevel('${ph.id}')">＋ Zona</button>
-          <button type="button" class="icon-btn preview-delete" onclick="deletePreviewPhase('${ph.id}')" title="Elimina fase di anteprima" aria-label="Elimina fase di anteprima">${PREVIEW_TRASH_SVG}</button>
-        </div>
-        <div class="preview-levels">`);
+        <div class="levels-container">`);
       if(!ph.levels.length){
-        parts.push('<div class="preview-empty preview-empty-small">Nessuna zona. Aggiungine una per costruire la catena.</div>');
+        parts.push('<div class="preview-empty preview-level-empty">Nessuna zona. Aggiungine una per costruire la catena.</div>');
       } else {
         ph.levels.forEach(lv=>{
-          parts.push(`<div class="preview-level-block" data-preview-level-id="${lv.id}">
-            <div class="preview-level-header">
-              <input type="text" class="preview-level-name" value="${escapeHtml(lv.name||'')}" onchange="renamePreviewLevel('${ph.id}','${lv.id}',this.value,this)" aria-label="Nome zona di anteprima">
-              <span class="preview-level-meta">${(lv.boxes||[]).length} mod.</span>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewBox('${ph.id}','${lv.id}')">＋ Modifica</button>
-              <button type="button" class="icon-btn preview-delete" onclick="deletePreviewLevel('${ph.id}','${lv.id}')" title="Elimina zona di anteprima" aria-label="Elimina zona di anteprima">${PREVIEW_TRASH_SVG}</button>
+          const lvBoxes=(lv.boxes||[]).length;
+          parts.push(`<div class="level-block preview-level-block" data-preview-level-id="${lv.id}">
+            <div class="level-header">
+              <div class="level-head-left">
+                <button type="button" class="level-title" onclick="openPreviewLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona di anteprima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name||'')}</button>
+              </div>
+              <div class="flex items-center gap-1">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="addPreviewBox('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="deletePreviewLevel('${ph.id}','${lv.id}')" title="Elimina zona di anteprima" aria-label="Elimina zona di anteprima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+              </div>
             </div>
-            <div class="preview-boxes">`);
+            <div class="level-meta">${lvBoxes} ${lvBoxes===1?'modifica':'modifiche'} · 0 parti</div>
+            ${lv.description?`<div class="level-desc">${escapeHtml(lv.description)}</div>`:''}
+            <div class="boxes-container">`);
           if(!lv.boxes.length){
-            parts.push('<div class="preview-empty preview-empty-small">Nessuna modifica in questa zona.</div>');
+            parts.push('<div class="conn-message">Nessuna modifica in questa zona</div>');
           }
           lv.boxes.forEach(bx=>{
-            parts.push(`<div class="preview-box-card" role="button" tabindex="0" data-preview-box-id="${bx.id}" onclick="openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')}">
-              <div class="preview-box-copy">
-                <div class="preview-box-title">${escapeHtml(bx.title||'Modifica')}</div>
-                ${bx.description?`<div class="preview-box-desc">${escapeHtml(bx.description)}</div>`:''}
+            parts.push(`<div class="box-card preview-box-card" role="button" tabindex="0" data-preview-box-id="${bx.id}" title="Modifica bozza di anteprima" onclick="openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPreviewBoxModal('${ph.id}','${lv.id}','${bx.id}')}">
+              <div class="box-header">
+                <div class="box-title-row">
+                  <span class="box-title">${escapeHtml(bx.title||'Modifica')}</span>
+                  <div class="box-prio-wrap"><span class="prio-btn prio-readonly preview-prio" title="Anteprima: nessuna priorità né parti">—</span></div>
+                </div>
+                <div class="box-actions">
+                  <button type="button" class="icon-btn icon-btn-danger" onclick="event.stopPropagation();deletePreviewBox('${ph.id}','${lv.id}','${bx.id}')" title="Elimina modifica di anteprima" aria-label="Elimina modifica di anteprima">${PREVIEW_TRASH_SVG}</button>
+                </div>
               </div>
-              <button type="button" class="icon-btn preview-delete" onclick="event.stopPropagation();deletePreviewBox('${ph.id}','${lv.id}','${bx.id}')" title="Elimina modifica di anteprima" aria-label="Elimina modifica di anteprima">${PREVIEW_TRASH_SVG}</button>
+              ${bx.description?`<div class="box-desc">${escapeHtml(bx.description)}</div>`:''}
             </div>`);
           });
           parts.push('</div></div>');
@@ -4787,7 +4828,7 @@ function drawPreviewConnections(svg,vr,pg){
     const bEl=document.querySelector(`[data-preview-phase-id="${list[i+1].id}"]`);
     if(!aEl||!bEl) continue;
     const a=aEl.getBoundingClientRect(), b=bEl.getBoundingClientRect();
-    addLink(a.left+a.width/2-vr.left,a.bottom-vr.top,b.left+b.width/2-vr.left,b.top-vr.top,'collegata in anteprima',true);
+    addLink(a.right-vr.left,a.top+a.height/2-vr.top,b.left-vr.left,b.top+b.height/2-vr.top,'collegata in anteprima',false);
   }
   svg.appendChild(group);
 }

@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261206g">
+<link rel="stylesheet" href="styles.css?v=20261206h">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -489,12 +489,32 @@
 </div>
 </div>
 
+<!-- Zona Anteprima -->
+<div class="modal-overlay hidden" id="previewLevelModal" role="dialog" aria-modal="true" aria-labelledby="previewLevelModalTitle">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title" id="previewLevelModalTitle">Zona di anteprima</h3>
+<button type="button" class="modal-close" onclick="closePreviewLevelModal()" aria-label="Chiudi">✕</button>
+</div>
+<form id="previewLevelForm" onsubmit="savePreviewLevel(event)">
+<input type="hidden" id="previewLevelPhaseId">
+<input type="hidden" id="previewLevelId">
+<div class="modal-form-body">
+<p class="form-section-text">Bozza di anteprima: non genera parti e non modifica il diagramma reale.</p>
+<div class="form-group"><label class="label" for="previewLevelName">Nome zona</label><input type="text" class="input" id="previewLevelName" required></div>
+<div class="form-group"><label class="label" for="previewLevelDesc">Descrizione</label><textarea class="input" id="previewLevelDesc" rows="3" placeholder="Descrizione della zona di anteprima..." style="resize:none"></textarea></div>
+</div>
+<div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closePreviewLevelModal()">Annulla</button><button type="submit" class="btn btn-primary">Salva zona</button></div>
+</form>
+</div>
+</div>
+
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
 <!-- Toast -->
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261206g"></script>
+<script src="app.js?v=20261206h"></script>
 </body>
 </html>
