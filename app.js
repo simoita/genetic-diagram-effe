@@ -46,6 +46,7 @@ let lastLocalChangeAt = Date.parse(localStorage.getItem('cascade_local_updated_a
 
 // Metadati di sincronizzazione: non fanno parte del documento visibile.
 let syncShadow = null;              // ultima fotografia confrontata con appState
+let syncShadowDirty = false;        // ci sono modifiche locali da confrontare con la fotografia
 let lastRemoteUpdatedAt = null;     // ultimo updated_at del cloud allineato
 let localCloudDirty = false;        // modifiche locali non ancora scrittu su Supabase
 let localChangeVersion = 0;         // versione locale per non perdere salvataggi concorrenti
@@ -752,8 +753,24 @@ function buildSyncShadow(state) {
 function syncLeafEqual(a, b) {
   if (a === b) return true;
   if (a === undefined || b === undefined || a === null || b === null) return false;
-  if (typeof a !== 'object' && typeof b !== 'object') return false;
-  try { return stableStringify(a) === stableStringify(b); } catch (e) { return false; }
+  if (typeof a !== 'object' || typeof b !== 'object') return false;
+  const aArr = Array.isArray(a), bArr = Array.isArray(b);
+  if (aArr !== bArr) return false;
+  if (aArr) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!syncLeafEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ak = Object.keys(a), bk = Object.keys(b);
+  if (ak.length !== bk.length) return false;
+  for (let i = 0; i < ak.length; i++) {
+    const k = ak[i];
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (!syncLeafEqual(a[k], b[k])) return false;
+  }
+  return true;
 }
 
 // Confronta lo stato con la fotografia precedente e aggiorna la fotografia
@@ -782,6 +799,25 @@ function diffAndRefreshSyncValue(oldVal, newVal, path, key, ops) {
         changed = true;
         return cloneShadowEntity(entity);
       }
+      const entityKeys = Object.keys(entity);
+      let identical = true;
+      let includedCount = 0;
+      for (let i = 0; i < entityKeys.length; i++) {
+        const k = entityKeys[i];
+        if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) continue;
+        const nv = entity[k];
+        if (nv === undefined) continue;
+        includedCount++;
+        const hasOld = Object.prototype.hasOwnProperty.call(oldEntity, k);
+        const ov = hasOld ? oldEntity[k] : undefined;
+        if (ov === nv) continue;
+        if (!hasOld || !syncLeafEqual(ov, nv)) {
+          identical = false;
+          break;
+        }
+      }
+      const oldKeyCount = Object.keys(oldEntity).length - (Object.prototype.hasOwnProperty.call(oldEntity, 'id') ? 1 : 0);
+      if (identical && includedCount === oldKeyCount) return oldEntity;
       const outEntity = {};
       let entityChanged = false;
       Object.keys(entity).forEach(k => {
@@ -867,6 +903,7 @@ function captureLocalChanges() {
     compactSyncMeta(appState);
     observeMetaClocks(meta);
     syncShadow = buildSyncShadow(appState);
+    syncShadowDirty = false;
     return 0;
   }
 
@@ -907,6 +944,7 @@ function captureLocalChanges() {
     localChangeVersion++;
     localCloudDirty = true;
   }
+  syncShadowDirty = false;
   return count;
 }
 
@@ -924,6 +962,7 @@ function prepareLocalStateAfterLoad() {
   compactSyncMeta(appState);
   observeMetaClocks(meta);
   syncShadow = buildSyncShadow(appState);
+  syncShadowDirty = false;
 }
 
 function diagramForExport(state) {
@@ -1197,6 +1236,7 @@ function adoptLocalState(merged, options) {
   }
 
   syncShadow = buildSyncShadow(appState);
+  syncShadowDirty = false;
   // I nomi file vengono normalizzati dopo la fotografia del merge: le
   // eventuali correzioni locali (blocco e unicità) restano da sincronizzare.
   ensurePartFileNames();
@@ -1377,7 +1417,7 @@ async function cloudSyncOnce(force) {
   if (!supabaseClient || !supabaseConfig) return false;
   const generation = cloudGeneration;
   const versionAtStart = localChangeVersion;
-  captureLocalChanges();
+  if (syncShadowDirty || !syncShadow) captureLocalChanges();
 
   // Percorso rapido: si invia solo lo stato locale con una UPDATE condizionata
   // sull'ultimo updated_at conosciuto. Niente download, cloni o merge completi
@@ -1535,7 +1575,7 @@ function receiveRemoteState(state, updatedAt, silent) {
   if (!supabaseClient) return false;
   if (lastRemoteUpdatedAt && sameRemoteTimestamp(updatedAt, lastRemoteUpdatedAt)) return false;
   const versionAtStart = localChangeVersion;
-  captureLocalChanges();
+  if (syncShadowDirty || !syncShadow) captureLocalChanges();
   const result = mergeDiagrams(appState, lastLocalChangeAt, state, updatedAt);
   const changed = adoptLocalState(result.state, {
     updatedAt: updatedAt,
@@ -1850,7 +1890,7 @@ function renameParamEverywhere(index, rawName, opts) {
     }
   }
   if (!options.quiet) {
-    saveAppState();
+    saveAppState({skipPrepare:true});
     if (options.render !== false) renderDiagram();
   }
   return changed;
@@ -1939,8 +1979,9 @@ function editHistoryCaller(){
   }catch(e){}
   return '';
 }
+let editHistoryActionOverride=null;
 function editHistoryAction(){
-  const fn=editHistoryCaller();
+  const fn=editHistoryActionOverride || editHistoryCaller();
   if(!fn || HISTORY_SKIP.has(fn)) return null;
   return { title: HISTORY_TITLES[fn] || 'Modifica diagramma', coalesce: HISTORY_COALESCE.has(fn) };
 }
@@ -2068,24 +2109,44 @@ function closeHistoryModal(){
 }
 
 let suppressAutoSave=false;
-const saveAppState = () => {
+let preparedPageRef=null;
+// Una sola preparazione per pagina: cascata stati, parti automatiche, nomi e
+// priorità vengono calcolati una volta sola e riusati dal render successivo.
+function preparePageForPersist(pg){
+  if(!pg || !Array.isArray(pg.phases)) return;
+  migrateLegacyPriorities(pg);
+  enforceStatusConstraints(pg);
+  ensureAutomaticCombinations();
+  enforceStatusConstraints(pg);
+  recalculatePriorities(pg, {skipMigrate:true, skipEnforce:true});
+  preparedPageRef=pg;
+}
+const saveAppState = (opts) => {
   if(suppressAutoSave) return;
   try { persistParamNamesToStorage(appState && appState.tableParamNames); } catch (e) {}
   ensureAccessUsers();
+  const options=opts||{};
   const currentPage = (appState && Array.isArray(appState.pages) && appState.pages[appState.activePageIndex]) || null;
-  if (currentPage) {
-    migrateLegacyPriorities(currentPage);
-    // Assegna un nome alle parti appena create prima che la cascata degli
-    // stati possa bloccarle definitivamente.
-    ensurePartFileNames();
-    enforceStatusConstraints(currentPage);
-    recalculatePriorities(currentPage);
+  if (currentPage && !options.skipPrepare) {
+    preparePageForPersist(currentPage);
   }
   appState.priorityScoreDivisor=getPriorityScoreDivisor();
   lastLocalChangeAt = Date.now();
-  const changed = captureLocalChanges();
-  if (changed > 0) localDocWasBlank = false;
+  syncShadowDirty=true;
+  scheduleLocalPersist();
+  recordEditHistory();
+  scheduleCloudSave();
+};
+let localPersistDirty=false, localPersistTimer=null;
+function flushLocalPersist(force){
+  if(localPersistTimer){ clearTimeout(localPersistTimer); localPersistTimer=null; }
+  if(!localPersistDirty && !force) return;
+  localPersistDirty=false;
   try{
+    if(syncShadowDirty || force){
+      const changed=captureLocalChanges();
+      if(changed>0) localDocWasBlank=false;
+    }
     localStorage.setItem('cascade_local_updated_at', new Date(lastLocalChangeAt).toISOString());
     localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
   }catch(e){
@@ -2097,9 +2158,12 @@ const saveAppState = () => {
       }
     }catch(err){}
   }
-  recordEditHistory();
-  scheduleCloudSave();
-};
+}
+function scheduleLocalPersist(){
+  localPersistDirty=true;
+  if(localPersistTimer) clearTimeout(localPersistTimer);
+  localPersistTimer=setTimeout(()=>{ localPersistTimer=null; flushLocalPersist(); },300);
+}
 let toastTimer=null, toastHideTimer=null;
 const showToast = (msg,type='info',duration=2500) => {
   const t=document.getElementById('toast');
@@ -2171,7 +2235,7 @@ function renderTabs(){
 }
 function switchPage(i){ if(i>=0&&i<appState.pages.length){ appState.activePageIndex=i; saveAppState(); renderTabs(); renderDiagram(); } }
 function addNewPage(){ const n=appState.pages.length; const dn='Diagramma '+(n+1); const pn=prompt('Nome nuova pagina:',dn); const fn=(pn&&pn.trim())?pn.trim():dn; appState.pages.push(createDefaultPage(fn)); appState.activePageIndex=n; saveAppState(); renderTabs(); renderDiagram(); }
-function renameCurrentPage(){ const pg=getCurrentPage(); const nn=prompt('Nuovo nome:',pg.name); if(nn&&nn.trim()){ pg.name=nn.trim(); saveAppState(); renderTabs(); } }
+function renameCurrentPage(){ const pg=getCurrentPage(); const nn=prompt('Nuovo nome:',pg.name); if(nn&&nn.trim()){ pg.name=nn.trim(); saveAppState({skipPrepare:true}); renderTabs(); } }
 function deleteCurrentPage(){ if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Eliminare "'+getCurrentPage().name+'"?')){ appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); } }
 
 // ===== AUTO CONNECTIONS =====
@@ -2242,26 +2306,45 @@ function isValidLevelStep(pg, index, c){
 function syncPartsWithPreviousLevel(pg){
   let changed=false;
   reindexAllBoxParts(pg);
-  const flow=buildFlowIndex(pg);
+  let flow=buildFlowIndex(pg);
   // 1) via le strade senza un'uscita valida a sinistra o verso modifica inesistenti
   const n0=pg.connections.length;
-  pg.connections=pg.connections.filter(c=>{
-    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
+  let w=0;
+  for(let i=0;i<pg.connections.length;i++){
+    const c=pg.connections[i];
+    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) continue;
     const outlets=flow.outlets.get(c.srcBoxId)||[];
-    return outlets.includes(c.srcSpaceIndex||0);
-  });
-  if(pg.connections.length!==n0) changed=true;
+    if(!outlets.includes(c.srcSpaceIndex||0)) continue;
+    pg.connections[w++]=c;
+  }
+  if(w!==n0){ pg.connections.length=w; changed=true; }
 
-  // 2) una strada per ogni uscita valida di ogni modifica del livello precedente
+  // 2) una strada per ogni uscita valida di ogni modifica del livello precedente.
+  // Se il numero di parti in ingresso e' gia' quello atteso non serve
+  // ricostruire indici e flusso per ogni zona: si controlla solo il conteggio.
+  let incomingCounts=new Map();
+  const countIncoming=()=>{
+    incomingCounts=new Map();
+    pg.connections.forEach(c=>incomingCounts.set(c.targetBoxId,(incomingCounts.get(c.targetBoxId)||0)+1));
+  };
+  countIncoming();
   pg.phases.forEach((ph,pi)=>{
     if(pi===0) return;
     ph.levels.forEach((lv,li)=>{
       const prev = li>0 ? ph.levels[li-1]
         : (pg.phases[pi-1] && pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]) || null;
-      if(!prev || !prev.boxes.length) return;
+      if(!prev || !prev.boxes.length || !lv.boxes.length) return;
+      let expected=0;
+      prev.boxes.forEach(b=>{ expected+=(flow.outlets.get(b.id)||[]).length; });
+      const complete=lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
+      if(complete) return;
       const n1=pg.connections.length;
       connectLevelToLevel(pg, prev, lv, true);
-      if(pg.connections.length!==n1) changed=true;
+      if(pg.connections.length!==n1){
+        changed=true;
+        flow=buildFlowIndex(pg);
+        countIncoming();
+      }
     });
   });
   return changed;
@@ -2280,9 +2363,14 @@ function ensureAutomaticCombinations(){
     let iterChanged=false;
 
     const nC=pg.connections.length;
-    pg.connections=pg.connections.filter(c=>index.has(c.srcBoxId) && index.has(c.targetBoxId));
-    pg.connections=pg.connections.filter(c=>isValidLevelStep(pg,index,c));
-    if(pg.connections.length!==nC) iterChanged=true;
+    let w=0;
+    for(let i=0;i<pg.connections.length;i++){
+      const c=pg.connections[i];
+      if(!index.has(c.srcBoxId) || !index.has(c.targetBoxId)) continue;
+      if(!isValidLevelStep(pg,index,c)) continue;
+      pg.connections[w++]=c;
+    }
+    if(w!==nC){ pg.connections.length=w; iterChanged=true; }
 
     if(syncPartsWithPreviousLevel(pg)) iterChanged=true;
     if(pruneOrphanBoxes(pg)) iterChanged=true;
@@ -2291,11 +2379,7 @@ function ensureAutomaticCombinations(){
     if(!iterChanged) break;
     changed=true;
   }
-  // Normalizza l'indice e il nome delle parti prima del salvataggio, così
-  // un'eventuale cascata di stato non blocca un nome ancora provvisorio.
-  reindexAllBoxParts(pg);
-  ensurePartFileNames();
-  if(changed) saveAppState();
+  return changed;
 }
 function findBoxTitle(id){ for(const ph of getCurrentPage().phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===id); if(b) return b.title; } return 'Sconosciuto'; }
 
@@ -2400,7 +2484,7 @@ function buildFlowIndex(pg){
   });
   // Una parte non visibile (fantasma o nascosta) non genera parti a valle:
   // resta come se non esistesse finché la parte a monte non si attiva.
-  const inactive=inactivePartIds(pg);
+  const inactive=inactivePartIds(pg, lookup);
   const outlets=new Map();
   index.forEach((info,bid)=>{
     if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
@@ -2434,27 +2518,19 @@ function partLetter(i){
 // collegata (non dalla sua posizione) e aggiunge zona e ordine della parte
 // corrente. Se la parte precedente si vede come "Macchina_1b", la parte che
 // arriva nella zona 2 diventa "Macchina_1b.2d".
-function buildPartNameContext(pg){
+function buildPartNameContext(pg, lookup, inactiveOverride){
+  const lk=lookup||buildConnectionLookup(pg);
   const partsByBox=new Map();
-  const sourceByBox=new Map();
-  pg.connections.forEach(c=>{
-    let arr=partsByBox.get(c.targetBoxId);
-    if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); }
-    arr.push(c);
-    if(!c.disconnected){
-      let srcArr=sourceByBox.get(c.targetBoxId);
-      if(!srcArr){ srcArr=[]; sourceByBox.set(c.targetBoxId,srcArr); }
-      srcArr.push(c);
-    }
+  lk.byTarget.forEach((arr,bid)=>{
+    partsByBox.set(bid, arr.slice().sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   });
-  partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
-  sourceByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
-  const boxIndex=buildBoxIndex(pg);
+  const sourceByBox=lk.sortedByTarget;
+  const boxIndex=lk.index;
 
   // Ordine della parte all'interno della sua zona (la zona e il livello della fase).
   // Le parti fantasma/nascoste non entrano nell'ordine: non devono spostare
   // le lettere delle parti attive. Contano solo quando si attivano.
-  const inactive=inactivePartIds(pg);
+  const inactive=inactiveOverride || inactivePartIds(pg, lk);
   const ordinal=new Map();
   pg.phases.forEach(ph=>ph.levels.forEach(lv=>{
     const parts=[];
@@ -2482,7 +2558,7 @@ function buildPartNameContext(pg){
     const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
     active.forEach((b,i)=>boxSuffix.set(b.id, i===0?'':partLetter(i-1)));
   }));
-  return {partsByBox, sourceByBox, boxIndex, ordinal, levelNumber, boxSuffix};
+  return {partsByBox, sourceByBox, boxIndex, ordinal, levelNumber, boxSuffix, inactive};
 }
 function sourcePartFromPartsByBox(partsByBox, conn){
   if(!conn || !partsByBox) return null;
@@ -2603,8 +2679,9 @@ function uniquePartFileName(base, used){
 // Il nome diventa definitivo appena la parte esce da "Da fare". Da quel
 // momento non viene più rigenerato, anche se cambia la gerarchia. I nomi
 // sono unici in tutto il diagramma, non solo nella pagina corrente.
-function ensurePartFileNames(){
+function ensurePartFileNames(options){
   if(!appState || !Array.isArray(appState.pages)) return false;
+  const opts=options||{};
   let changed=false;
   const contexts=new Map();
   const inactiveByPage=new Map();
@@ -2614,10 +2691,16 @@ function ensurePartFileNames(){
     if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return;
     // _multiIndex è derivato e non arriva dal cloud: va ricostruito prima di
     // calcolare i nomi, soprattutto quando si adotta uno stato remoto.
-    reindexAllBoxParts(pg);
-    const ctx=buildPartNameContext(pg);
+    let lookup=null;
+    if(opts.skipReindexPage!==pg){
+      lookup=reindexAllBoxParts(pg);
+    }else if(opts.lookup && opts.lookupPage===pg){
+      lookup=opts.lookup;
+    }
+    const inactiveOverride=(opts.inactivePage===pg && opts.inactive) ? opts.inactive : null;
+    const ctx=buildPartNameContext(pg, lookup, inactiveOverride);
     contexts.set(pg,ctx);
-    inactiveByPage.set(pg,inactivePartIds(pg));
+    inactiveByPage.set(pg,ctx.inactive);
     const inactive=inactiveByPage.get(pg);
     pg.connections.forEach(c=>{
       // Le parti fantasma (e quelle nascoste a valle) non hanno nome file:
@@ -2873,8 +2956,6 @@ function moveLevelInPhase(pid, lid, dir){
   ph.levels.forEach((l,idx)=>{
     if(/^Zona \d+$/.test(String(l.name||'').trim())) l.name='Zona '+(idx+1);
   });
-  ensureAutomaticCombinations();
-  recalculatePriorities(pg);
   saveAppState();
   renderDiagram();
   showToast('Zona spostata','success');
@@ -3128,7 +3209,7 @@ function orderedBoxParts(pg, boxId){
 }
 // Rimappa le uscite sul nuovo ordine dopo un cambio di priorità
 function reindexAllBoxParts(pg){
-  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return;
+  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return null;
   const lookup=buildConnectionLookup(pg);
   const cmp=(a,b)=>{
     const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
@@ -3151,6 +3232,7 @@ function reindexAllBoxParts(pg){
     });
     ordered.forEach((c,i)=>{ c._multiIndex=i; });
   })));
+  return buildConnectionLookup(pg);
 }
 function pruneAndRebuild(pg){
   reindexAllBoxParts(pg);
@@ -3256,9 +3338,10 @@ function priorityStrokeWidth(band){
   const b=Math.max(1,Math.min(6,Math.floor(Number(band))||6));
   return [4.2,3.4,2.8,2.3,1.9,1.5][b-1];
 }
-function priorityMaps(pg){
-  const index=buildBoxIndex(pg);
-  const ghostState=ghostPartState(pg);
+function priorityMaps(pg, lookup, ghostStateOverride){
+  const lk=lookup||buildConnectionLookup(pg);
+  const index=lk.index;
+  const ghostState=ghostStateOverride || ghostPartState(pg, lk);
   const ghostIds=ghostState.ghost, hiddenIds=ghostState.hidden;
   const maxByLevel=new Map();
   (pg.connections||[]).forEach(c=>{
@@ -3276,7 +3359,7 @@ function priorityMaps(pg){
     const max=info?(maxByLevel.get(info.level.id)||0):0;
     bandByPart.set(c.id,(ghostIds.has(c.id)||hiddenIds.has(c.id))?0:priorityBandValue(c.priority,max));
   });
-  return {maxByLevel,bandByPart,index,ghostIds,hiddenIds};
+  return {maxByLevel,bandByPart,index,ghostIds,hiddenIds,lookup:lk};
 }
 function migrateLegacyPriorities(pg){
   if(!pg||!Array.isArray(pg.phases)) return false;
@@ -3308,11 +3391,13 @@ function migrateLegacyPriorities(pg){
   return changed;
 }
 // Riallinea ranghi delle modifiche e priorità derivate delle parti.
-function recalculatePriorities(pg){
+let lastRecalcCache=null;
+function recalculatePriorities(pg, opts){
   if(!pg||!Array.isArray(pg.phases)) return false;
-  let changed=migrateLegacyPriorities(pg);
+  const options=opts||{};
+  let changed=options.skipMigrate?false:migrateLegacyPriorities(pg);
   if(syncZoneLabels(pg)) changed=true;
-  if(enforceStatusConstraints(pg)) changed=true;
+  if(!options.skipEnforce && enforceStatusConstraints(pg)) changed=true;
 
   // Le modifiche attive stanno in alto nell'ordine della zona; le fallite in fondo.
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
@@ -3344,7 +3429,8 @@ function recalculatePriorities(pg){
     });
   }));
 
-  const inactiveIds=inactivePartIds(pg);
+  const ghostState=ghostPartState(pg, lookup);
+  const inactiveIds=new Set([...ghostState.ghost,...ghostState.hidden]);
   // Le parti fallite non hanno punteggio; le altre lo mantengono tra 0 e 100.
   (pg.connections||[]).forEach(c=>{
     if(normalizeStatus(c.status)==='failed'){
@@ -3355,8 +3441,7 @@ function recalculatePriorities(pg){
     }
   });
 
-  reindexAllBoxParts(pg);
-  lookup=buildConnectionLookup(pg);
+  lookup=reindexAllBoxParts(pg)||buildConnectionLookup(pg);
   const index=lookup.index;
   // La priorità teorica di una parte deriva dalla priorità effettiva della
   // parte collegata a monte: quando quella cambia, anche le parti successive
@@ -3388,8 +3473,9 @@ function recalculatePriorities(pg){
   }));
   // Le priorità appena calcolate possono cambiare l'ordine delle parti:
   // riallineiamo indici e nomi prima del render, così le schede si riordinano subito.
-  reindexAllBoxParts(pg);
-  ensurePartFileNames();
+  const finalLookup=reindexAllBoxParts(pg);
+  ensurePartFileNames({skipReindexPage:pg, lookupPage:pg, lookup:finalLookup, inactivePage:pg, inactive:inactiveIds});
+  lastRecalcCache={pg, lookup:finalLookup, ghostState, inactiveIds};
   return changed;
 }
 // ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
@@ -3411,9 +3497,14 @@ function parentHierarchyDone(phase, level, box){
     isDoneStatus(level&&level.status) ||
     isDoneStatus(box&&box.status);
 }
+const STATUS_OPTIONS_CACHE={};
 function statusSelectMarkup(status, kind, id, titlePrefix){
   const s=normalizeStatus(status);
-  const options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
+  let options=STATUS_OPTIONS_CACHE[s];
+  if(!options){
+    options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
+    STATUS_OPTIONS_CACHE[s]=options;
+  }
   return `<select class="status-select status-${s}" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
 }
 // Segnare "Fatto" completa una volta i discendenti ancora aperti; dopo,
@@ -3483,16 +3574,16 @@ function sourcePartOf(pg, part, lookup){
 // fantasma non crea collegamenti ne' parti a destra: tutte le parti che
 // derivano da essa sono nascoste e ricompaiono quando la parte fantasma
 // si attiva (cioe' quando la parte a monte passa a "In corso" o "Fatto").
-function ghostPartState(pg){
+function ghostPartState(pg, lookup){
   const ghost=new Set(), hidden=new Set();
   if(!pg || !Array.isArray(pg.connections)) return {ghost,hidden};
-  const lookup=buildConnectionLookup(pg);
+  const lk=lookup||buildConnectionLookup(pg);
   const memo=new Map();
   const stateOf=c=>{
     if(!c) return 'normal';
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
-    const src=sourcePartFromLookup(lookup,c);
+    const src=sourcePartFromLookup(lk,c);
     let st='normal';
     if(src && src.id!==c.id){
       const srcState=stateOf(src);
@@ -3510,16 +3601,16 @@ function ghostPartState(pg){
   });
   return {ghost,hidden};
 }
-function ghostPartIds(pg){ return ghostPartState(pg).ghost; }
-function inactivePartIds(pg){ const s=ghostPartState(pg); return new Set([...s.ghost,...s.hidden]); }
+function ghostPartIds(pg, lookup){ return ghostPartState(pg, lookup).ghost; }
+function inactivePartIds(pg, lookup){ const s=ghostPartState(pg, lookup); return new Set([...s.ghost,...s.hidden]); }
 // Una parte fallita non si collega piu alle parti delle zone successive
 function applySpaceFailureCascade(pg, part){
   pruneAndRebuild(pg);
 }
 function deleteLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 immutabile'); return } if(phaseIdx < pg.phases.length-1){ alert('Puoi eliminare zone solo dall\'ultima fase'); return } const lv=p.levels.find(x=>x.id===lid); if(lv){ lv.boxes.forEach(b=>pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id)); } p.levels=p.levels.filter(x=>x.id!==lid); p.levels.forEach((l,i)=>l.name='Zona '+(i+1)); saveAppState(); renderDiagram(); }
 function deletePhase(pid){ const pg=getCurrentPage(); const i=pg.phases.findIndex(x=>x.id===pid); if(i===0){ alert('Fase 0 non eliminabile'); return } if(pg.phases.length<=1){ alert('Almeno una fase'); return } const ph=pg.phases.find(x=>x.id===pid); if(ph){ ph.levels.forEach(l=>l.boxes.forEach(b=>pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id))); } pg.phases=pg.phases.filter(x=>x.id!==pid); saveAppState(); renderDiagram(); }
-function updatePhaseName(pid,val){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.name=val; saveAppState(); } }
-function updatePhaseColor(pid,col){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.color=col; saveAppState(); renderDiagram(); } }
+function updatePhaseName(pid,val){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.name=val; saveAppState({skipPrepare:true}); } }
+function updatePhaseColor(pid,col){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.color=col; saveAppState({skipPrepare:true}); renderDiagram(); } }
 function togglePhaseStatus(pid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); if(!ph) return; const wasDone=normalizeStatus(ph.status)==='done'; ph.status=nextStatus(ph.status); if(ph.status==='done' && !wasDone) completeDescendants(pg,'phase',ph.id); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
 function cycleLevelStatus(pid,lid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const lv=ph&&ph.levels.find(l=>l.id===lid); if(!lv) return; const wasDone=normalizeStatus(lv.status)==='done'; lv.status=nextStatus(lv.status); if(lv.status==='done' && !wasDone) completeDescendants(pg,'level',lv.id); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
 function cycleBoxStatus(bid){
@@ -3794,7 +3885,27 @@ function updateTableField(cid,i,field,val){
   }
   c.tableValues[i][field]=val;
 }
-function updateTableFieldDirect(cid,i,field,val){ const c=getCurrentPage().connections.find(x=>x.id===cid); if(c&&c.tableValues[i]){ c.tableValues[i][field]=val; saveAppState(); } }
+let tableFieldSaveTimer=null;
+function saveTableFieldNow(){
+  try{ editHistoryActionOverride='updateTableFieldDirect'; saveAppState({skipPrepare:true}); }
+  finally{ editHistoryActionOverride=null; }
+}
+function flushTableFieldSave(){
+  if(tableFieldSaveTimer){ clearTimeout(tableFieldSaveTimer); tableFieldSaveTimer=null; }
+  saveTableFieldNow();
+  flushLocalPersist();
+}
+function updateTableFieldDirect(cid,i,field,val){
+  const c=getCurrentPage().connections.find(x=>x.id===cid);
+  if(!c||!c.tableValues[i]) return;
+  c.tableValues[i][field]=val;
+  if(tableFieldSaveTimer) clearTimeout(tableFieldSaveTimer);
+  tableFieldSaveTimer=setTimeout(()=>{
+    tableFieldSaveTimer=null;
+    saveTableFieldNow();
+    flushLocalPersist();
+  },300);
+}
 function saveSpaceForm(e){
   e.preventDefault();
   const cid=document.getElementById('spaceConnId').value;
@@ -4056,7 +4167,7 @@ function toggleConnectionFromManager(sid,tid){
       }
     }
   }
-  ensureAutomaticCombinations(); saveAppState(); renderDiagram(); openManageConnModal(tid);
+  saveAppState(); renderDiagram(); openManageConnModal(tid);
 }
 
 // ===== SETTINGS MODAL =====
@@ -4254,7 +4365,11 @@ function updateGlobalParamNameLive(i,v){
   if(paramNameLiveTimer) clearTimeout(paramNameLiveTimer);
   paramNameLiveTimer=setTimeout(()=>{
     paramNameLiveTimer=null;
-    try{ persistParamNamesToStorage(appState.tableParamNames); saveAppState(); }catch(e){}
+    try{
+      persistParamNamesToStorage(appState.tableParamNames);
+      editHistoryActionOverride='updateGlobalParamNameLive';
+      try{ saveAppState({skipPrepare:true}); } finally{ editHistoryActionOverride=null; }
+    }catch(e){}
   },350);
 }
 function saveSettings(e){
@@ -4612,7 +4727,7 @@ function persistFocusHistory() {
 }
 
 // Risolve il focus nello stato corrente; se l'elemento non esiste piu', null.
-function resolveFocus(pg) {
+function resolveFocus(pg, lookup) {
   if (!focusState || !pg || !Array.isArray(pg.phases)) return null;
   const id = focusState.id;
   if (focusState.kind === 'phase') {
@@ -4622,7 +4737,7 @@ function resolveFocus(pg) {
   if (focusState.kind === 'conn') {
     const c = (pg.connections || []).find(x => x.id === id);
     if (!c) return null;
-    const info = buildBoxIndex(pg).get(c.targetBoxId);
+    const info = (lookup ? lookup.index : buildBoxIndex(pg)).get(c.targetBoxId);
     return info ? { kind: 'conn', phase: info.phase, level: info.level, box: info.box, conn: c } : null;
   }
   for (const ph of pg.phases) {
@@ -4734,11 +4849,11 @@ function focusHistoryMarkup() {
 // a sinistra (le parti che la precedono) e a destra (le parti che derivano
 // da essa). Gli altri rami, anche se condividono un antenato, restano
 // attenuati.
-function focusChain(pg, f) {
+function focusChain(pg, f, sharedLookup) {
   const boxes = new Set();
   const conns = new Set();
   if (!pg || !f) return { boxes, conns };
-  const lookup = buildConnectionLookup(pg);
+  const lookup = sharedLookup || buildConnectionLookup(pg);
   const allConns = (pg.connections || []).filter(c => !c.disconnected);
   const childrenBySource = new Map();
   allConns.forEach(next => {
@@ -5728,9 +5843,6 @@ function confirmPreviewAttach(){
     targetPhase=moved[0]||null;
   }
   pendingPreviewAttach=null;
-  ensureAutomaticCombinations();
-  ensurePartFileNames();
-  recalculatePriorities(pg);
   saveAppState();
   renderTabs();
   renderDiagram();
@@ -5892,15 +6004,19 @@ function drawPreviewConnections(svg,vr,pg){
 }
 
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
+let renderCache=null;
 function renderDiagram(){
   const pg=getCurrentPage();
-  migrateLegacyPriorities(pg);
-  enforceStatusConstraints(pg);
-  ensureAutomaticCombinations();
-  enforceStatusConstraints(pg);
-  recalculatePriorities(pg);
-  const focus=resolveFocus(pg); if(focusState&&!focus){ focusState=null; persistFocus(); }
-  const focusSet=focus?focusChain(pg,focus):{boxes:new Set(),conns:new Set()};
+  if(preparedPageRef!==pg) preparePageForPersist(pg);
+  // Indici precalcolati: evita una ricerca su tutte le modifiche per ogni parte
+  const baseCache=(lastRecalcCache && lastRecalcCache.pg===pg && preparedPageRef===pg) ? lastRecalcCache : null;
+  const priorityData=priorityMaps(pg, baseCache&&baseCache.lookup, baseCache&&baseCache.ghostState);
+  const boxIndex=priorityData.index;
+  const titleOf=id=>{ const e=boxIndex.get(id); return e?e.box.title:'Sconosciuto'; };
+  const ghostParts=priorityData.ghostIds;
+  const hiddenParts=priorityData.hiddenIds||new Set();
+  const focus=resolveFocus(pg, priorityData.lookup); if(focusState&&!focus){ focusState=null; persistFocus(); }
+  const focusSet=focus?focusChain(pg,focus,priorityData.lookup):{boxes:new Set(),conns:new Set()};
   const cont=document.getElementById('diagramContainer'); cont.innerHTML='';
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
@@ -5908,17 +6024,12 @@ function renderDiagram(){
   window._levelOrder=[];
   let gIdx=0; pg.phases.forEach((ph,pi)=>{ ph.levels.forEach((lv,li)=>{ window._levelOrder.push({phase:ph,phaseIdx:pi,level:lv,levelIdx:li,globalIdx:gIdx++}); }); });
 
-  // Indici precalcolati: evita una ricerca su tutte le modifiche per ogni parte
-  const boxIndex=buildBoxIndex(pg);
-  const titleOf=id=>{ const e=boxIndex.get(id); return e?e.box.title:'Sconosciuto'; };
-  const priorityData=priorityMaps(pg);
-  const ghostState=priorityData.ghostIds?{ghost:priorityData.ghostIds,hidden:priorityData.hiddenIds||new Set()}:ghostPartState(pg);
-  const ghostParts=ghostState.ghost;
-  const hiddenParts=ghostState.hidden;
   const partsByBox=new Map();
   pg.connections.forEach(c=>{ if(c.disconnected || hiddenParts.has(c.id)) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
+  const inactiveParts=baseCache ? baseCache.inactiveIds : new Set([...ghostParts,...hiddenParts]);
+  renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null};
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container'+(focus?' focus-active':'')+(focus&&focus.kind==='conn'?' focus-on-conn':'');
   pg.phases.forEach((ph,pi)=>{
@@ -5997,7 +6108,7 @@ function renderDiagram(){
             if(cn.tableValues&&cn.tableValues.length){
               const visible=cn.tableValues.slice(0,2);
               const hidden=cn.tableValues.slice(2);
-              const rowHTML=(tv,idx)=>`<div class="space-table-row"><span class="space-table-name" title="${escapeHtml(tv.name)}">${escapeHtml(tv.name)}:</span><input type="text" class="space-table-value-input" value="${escapeHtml(tv.value)}" title="${escapeHtml(tv.value)}" oninput="updateTableFieldDirect('${cn.id}',${idx},'value',this.value)" onclick="event.stopPropagation()"></div>`;
+              const rowHTML=(tv,idx)=>`<div class="space-table-row"><span class="space-table-name" title="${escapeHtml(tv.name)}">${escapeHtml(tv.name)}:</span><input type="text" class="space-table-value-input" value="${escapeHtml(tv.value)}" title="${escapeHtml(tv.value)}" oninput="updateTableFieldDirect('${cn.id}',${idx},'value',this.value)" onchange="flushTableFieldSave()" onclick="event.stopPropagation()"></div>`;
               tpv='<div class="space-table">'+visible.map(rowHTML).join('');
               if(hidden.length>0){
                 const hid=uid('hid');
@@ -6031,26 +6142,31 @@ function renderDiagram(){
     phasesDiv.appendChild(phBlock);
   });
   renderPreviewSection(phasesDiv, pg);
+  // I menu personalizzati vengono creati sull'albero ancora staccato: evita
+  // di modificare il DOM vivo per ogni select quando il diagramma e' grande.
+  if(typeof enhanceAllCustomSelects==='function') enhanceAllCustomSelects(phasesDiv);
+  phasesDiv.dataset.selectsReady='1';
+  cont.innerHTML='';
   cont.appendChild(phasesDiv);
 
   // stats
   document.getElementById('statPhases').textContent=pg.phases.length;
   document.getElementById('statLevels').textContent=totalLevels;
   document.getElementById('statBoxes').textContent=totalBoxes;
-  updateProgressBar(pg); updateStatusCounts(pg); renderFocusBar(pg);
+  updateProgressBar(pg, inactiveParts); updateStatusCounts(pg, inactiveParts); renderFocusBar(pg);
   if(roadmapOpen) renderRoadmap();
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[];   const ghostParts=pg?inactivePartIds(pg):new Set();
+function updateProgressBar(pg, inactiveSet){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set());
   const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
-function updateStatusCounts(pg){
+function updateStatusCounts(pg, inactiveSet){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
   const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
   bump(pg.phases||[]);
   (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
-  const ghostParts=inactivePartIds(pg);
+  const ghostParts=inactiveSet || inactivePartIds(pg);
   bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id)));
   document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
 }
@@ -6067,21 +6183,7 @@ function drawSVGConnections(){
   svg.innerHTML='';
 
   // Frecce direzionali: una per ciascuna delle 6 fasce di priorità della zona.
-  const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
-  PRIORITY_PALETTE.slice(0,6).forEach((entry,i)=>{
-    const color=entry.color;
-    const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
-    marker.setAttribute('id','arrow-band-'+(i+1));
-    marker.setAttribute('viewBox','0 0 7 7');
-    marker.setAttribute('refX','6'); marker.setAttribute('refY','3.5');
-    marker.setAttribute('markerWidth','7'); marker.setAttribute('markerHeight','7');
-    marker.setAttribute('markerUnits','userSpaceOnUse');
-    marker.setAttribute('orient','auto');
-    const tip=document.createElementNS('http://www.w3.org/2000/svg','path');
-    tip.setAttribute('d','M0,0 L7,3.5 L0,7 Z'); tip.setAttribute('fill',color);
-    marker.appendChild(tip); defs.appendChild(marker);
-  });
-  svg.appendChild(defs);
+  const defsHTML='<defs>'+PRIORITY_PALETTE.slice(0,6).map((entry,i)=>`<marker id="arrow-band-${i+1}" viewBox="0 0 7 7" refX="6" refY="3.5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${entry.color}"/></marker>`).join('')+'</defs>';
 
   const pg=getCurrentPage();
   if(!pg || !Array.isArray(pg.phases) || !Array.isArray(pg.connections)){
@@ -6089,23 +6191,27 @@ function drawSVGConnections(){
     if(stat) stat.textContent='0';
     return;
   }
-  const index=buildBoxIndex(pg);
-  const priorityData=priorityMaps(pg);
-  const ghostState=priorityData.ghostIds?{ghost:priorityData.ghostIds,hidden:priorityData.hiddenIds||new Set()}:ghostPartState(pg);
-  const ghostParts=ghostState.ghost;
-  const hiddenParts=ghostState.hidden;
-  const focusInfo=resolveFocus(pg);
-  const focusSet=focusInfo?focusChain(pg,focusInfo):null;
+  const cache=renderCache && renderCache.pg===pg ? renderCache : null;
+  const priorityData=cache ? cache.priorityData : priorityMaps(pg);
+  const index=priorityData.index;
+  const ghostParts=cache ? cache.ghostParts : priorityData.ghostIds;
+  const hiddenParts=cache ? cache.hiddenParts : (priorityData.hiddenIds||new Set());
+  const focusInfo=cache ? cache.focus : resolveFocus(pg, priorityData.lookup);
+  const focusSet=cache ? cache.focusSet : (focusInfo?focusChain(pg,focusInfo,priorityData.lookup):null);
 
   // Parti ordinate per modifica di destinazione (una sola scansione)
-  const partsByBox=new Map();
-  pg.connections.forEach(c=>{
-    if(c.disconnected) return;
-    let arr=partsByBox.get(c.targetBoxId);
-    if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); }
-    arr.push(c);
-  });
-  partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
+  let partsByBox=cache ? cache.svgPartsByBox : null;
+  if(!partsByBox){
+    partsByBox=new Map();
+    pg.connections.forEach(c=>{
+      if(c.disconnected) return;
+      let arr=partsByBox.get(c.targetBoxId);
+      if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); }
+      arr.push(c);
+    });
+    partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
+    if(cache) cache.svgPartsByBox=partsByBox;
+  }
 
   // Letture di layout raggruppate: un solo reflow invece di uno per strada
   const rectCache=new Map();
@@ -6168,48 +6274,60 @@ function drawSVGConnections(){
   });
 
   const activeSet=(activeHoverPath&&activeHoverPath.length)?new Set(activeHoverPath):null;
-  const frag=document.createDocumentFragment();
-  segs.forEach(s=>{
+  const pathsHTML=segs.map(s=>{
     const dx=Math.max(Math.abs(s.x2-s.x1)*.4,40);
-    const p=document.createElementNS('http://www.w3.org/2000/svg','path');
-    p.setAttribute('d',`M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}`);
     const pcolor=priorityBandColor(s.band);
     const pwidth=priorityStrokeWidth(s.band);
-    p.setAttribute('class','connection-line'+(activeSet?(activeSet.has(s.id)?' highlighted':' dimmed'):''));
-    // Stile inline: il CSS .connection-line ha uno stroke di fallback che
-    // altrimenti sovrascriverebbe l'attributo e renderebbe tutte le strade verdi.
-    p.style.stroke = pcolor;
-    p.style.strokeWidth = pwidth + 'px';
     const focusDimmed=!!(focusSet && !focusSet.conns.has(s.id));
-    p.style.opacity = focusDimmed ? '.06' : '.8';
-    if(focusDimmed) p.classList.add('focus-conn-dim');
-    p.setAttribute('marker-end','url(#arrow-band-'+s.band+')');
-    p.setAttribute('data-conn-id',s.id);
-    p.setAttribute('data-priority',s.priority==null?'':String(s.priority));
-    p.setAttribute('data-band',String(s.band));
-    frag.appendChild(p);
-  });
-  svg.appendChild(frag);
+    const cls='connection-line'+(activeSet&&activeSet.has(s.id)?' highlighted':'')+(focusDimmed?' focus-conn-dim':'');
+    return `<path d="M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}" class="${cls}" style="stroke:${pcolor};stroke-width:${pwidth}px;opacity:${focusDimmed?'.06':'.8'}" marker-end="url(#arrow-band-${s.band})" data-conn-id="${s.id}" data-priority="${s.priority==null?'':String(s.priority)}" data-band="${s.band}"/>`;
+  }).join('');
+  svg.innerHTML=defsHTML+pathsHTML;
+  highlightedPathIds=new Set(activeHoverPath||[]);
   drawPreviewConnections(svg, vr, pg);
 
   document.getElementById('statPaths').textContent=segs.length;
   updateSpaceHighlight();
 }
 // Illumina strade e schede coinvolte: nessun ridisegno completo a ogni passaggio
+let highlightedSpaceIds=new Set();
+let highlightedPathIds=new Set();
 function updateSpaceHighlight(){
   const set=new Set(activeHoverPath||[]);
-  document.querySelectorAll('.space-card[data-conn-id]').forEach(el=>{
-    const on=set.has(el.dataset.connId);
-    if(el.classList.contains('space-active')!==on) el.classList.toggle('space-active',on);
+  highlightedSpaceIds.forEach(id=>{
+    if(!set.has(id)){
+      const el=document.getElementById('space-'+id);
+      if(el) el.classList.remove('space-active');
+    }
   });
+  set.forEach(id=>{
+    if(!highlightedSpaceIds.has(id)){
+      const el=document.getElementById('space-'+id);
+      if(el) el.classList.add('space-active');
+    }
+  });
+  highlightedSpaceIds=set;
 }
 function applyHoverHighlight(){
+  const svg=document.getElementById('svg-canvas');
   const set=(activeHoverPath&&activeHoverPath.length)?new Set(activeHoverPath):null;
-  document.querySelectorAll('#svg-canvas path.connection-line').forEach(p=>{
-    const on=!!set && set.has(p.getAttribute('data-conn-id'));
-    p.classList.toggle('highlighted', on);
-    p.classList.toggle('dimmed', !!set && !on);
-  });
+  if(svg){
+    svg.classList.toggle('hover-active', !!set);
+    const next=set||new Set();
+    highlightedPathIds.forEach(id=>{
+      if(!next.has(id)){
+        const p=svg.querySelector(`path[data-conn-id="${id}"]`);
+        if(p) p.classList.remove('highlighted');
+      }
+    });
+    next.forEach(id=>{
+      if(!highlightedPathIds.has(id)){
+        const p=svg.querySelector(`path[data-conn-id="${id}"]`);
+        if(p) p.classList.add('highlighted');
+      }
+    });
+    highlightedPathIds=next;
+  }
   updateSpaceHighlight();
 }
 let hoverFrame=0;
@@ -6218,23 +6336,40 @@ function scheduleHoverHighlight(){
   hoverFrame=requestAnimationFrame(()=>{ hoverFrame=0; applyHoverHighlight(); });
 }
 // Parte successiva: tutte le parti che derivano direttamente da quella indicata.
-function traceNextParts(cid,pg){
-  const cur=(pg.connections||[]).find(c=>c.id===cid);
+function traceNextParts(cid,pg,lookup,connById){
+  const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
   if(!cur) return [];
-  return (pg.connections||[]).filter(c=>!c.disconnected && c.srcBoxId===cur.targetBoxId && sourcePartOf(pg,c)===cur).map(c=>c.id);
+  const lk=lookup||buildConnectionLookup(pg);
+  return (lk.byTarget.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && sourcePartFromLookup(lk,c)===cur).map(c=>c.id);
 }
-function hoverConn(cid){ const pg=getCurrentPage(); activeHoverPath=tracePathToRoot(cid,pg).concat(traceNextParts(cid,pg)); scheduleHoverHighlight(); }
+function hoverConn(cid){
+  const pg=getCurrentPage();
+  const cache=renderCache && renderCache.pg===pg ? renderCache : null;
+  let lookup=null, connById=null;
+  if(cache){
+    lookup=cache.priorityData.lookup;
+    if(!cache.connById){
+      const m=new Map();
+      (pg.connections||[]).forEach(c=>m.set(c.id,c));
+      cache.connById=m;
+    }
+    connById=cache.connById;
+  }
+  activeHoverPath=tracePathToRoot(cid,pg,lookup,connById).concat(traceNextParts(cid,pg,lookup,connById));
+  scheduleHoverHighlight();
+}
 function leaveConn(){ activeHoverPath=[]; scheduleHoverHighlight(); }
 
-function tracePathToRoot(start,pg){
+function tracePathToRoot(start,pg,lookup,connById){
   const path=[start];
-  let cur=pg.connections.find(c=>c.id===start);
+  const lk=lookup||buildConnectionLookup(pg);
+  let cur=connById?connById.get(start):(pg.connections||[]).find(c=>c.id===start);
   while(cur){
     // risale dallo parte di uscita giusto, non sempre dal primo della modifica
-    const srcSpaces=boxSpaces(pg,cur.srcBoxId);
+    const srcSpaces=lk.sortedByTarget.get(cur.srcBoxId)||[];
     if(!srcSpaces.length) break;
     const inc=srcSpaces[(cur.srcSpaceIndex||0)%srcSpaces.length];
-    if(!inc) break;
+    if(!inc || path.includes(inc.id)) break;
     path.push(inc.id);
     cur=inc;
   }
@@ -6593,13 +6728,14 @@ document.addEventListener('DOMContentLoaded', ()=>{
   // Parte solo dopo aver scelto un utente autorizzato.
   setInterval(() => {
     if (!getCurrentAccessUser()) return;
-    try { saveAppState(); } catch (e) {}
+    try { flushLocalPersist(); } catch (e) {}
   }, 30000);
 });
 
 // I timer in background vengono rallentati dal browser: quando la scheda
 // torna attiva (o torna la rete) riallinea subito lo stato condiviso.
 document.addEventListener('visibilitychange', ()=>{
+  if (document.visibilityState === 'hidden') { try { flushLocalPersist(); } catch (e) {} }
   if (document.visibilityState === 'visible' && supabaseClient) requestCloudSync(false);
 });
 window.addEventListener('online', ()=>{
@@ -6627,7 +6763,7 @@ document.addEventListener('keydown', (e)=>{
 
 // Salva in locale e rimuove la presenza alla chiusura della pagina.
 window.addEventListener('pagehide', ()=>{
-  try { captureLocalChanges(); localStorage.setItem('cascade_diagram_app', JSON.stringify(appState)); } catch (e) {}
+  try { flushLocalPersist(true); } catch (e) {}
   leavePresence();
 });
 
@@ -6885,7 +7021,9 @@ enhanceAllCustomSelects(document);
 const customSelectObserver=new MutationObserver(mutations=>{
   mutations.forEach(mutation=>{
     mutation.addedNodes.forEach(node=>{
-      if(node.nodeType===1) enhanceAllCustomSelects(node);
+      if(node.nodeType!==1) return;
+      if(node.dataset && node.dataset.selectsReady==='1') return;
+      enhanceAllCustomSelects(node);
     });
   });
   if(selectMenuActive && !selectMenuActive.isConnected) closeSelectMenu();

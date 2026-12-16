@@ -1231,6 +1231,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   filter: none;
 }
 .connection-line.dimmed { opacity: .08 !important; }
+#svg-canvas.hover-active .connection-line:not(.highlighted) { opacity: .08 !important; }
 
 /* ---------------------------------------------------------------- COLOR MENU */
 .color-menu {
