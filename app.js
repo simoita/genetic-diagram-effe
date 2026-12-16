@@ -1799,12 +1799,18 @@ function goToHistoryEntry(idx){
 }
 function openHistoryModal(){
   const modal=document.getElementById('historyModal');
-  if(modal) modal.classList.remove('hidden');
+  if(modal){
+    modal.classList.remove('hidden');
+    modal.classList.add('open');
+  }
   updateHistoryUI();
 }
 function closeHistoryModal(){
   const modal=document.getElementById('historyModal');
-  if(modal) modal.classList.add('hidden');
+  if(modal){
+    modal.classList.remove('open');
+    modal.classList.add('hidden');
+  }
 }
 
 let suppressAutoSave=false;
