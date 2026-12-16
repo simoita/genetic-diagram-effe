@@ -1913,12 +1913,15 @@ function buildPartNameContext(pg){
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const boxIndex=buildBoxIndex(pg);
 
-  // Ordine della parte all'interno della sua zona (la zona e il livello della fase)
+  // Ordine della parte all'interno della sua zona (la zona e il livello della fase).
+  // Le parti fantasma/nascoste non entrano nell'ordine: non devono spostare
+  // le lettere delle parti attive. Contano solo quando si attivano.
+  const inactive=inactivePartIds(pg);
   const ordinal=new Map();
   pg.phases.forEach(ph=>ph.levels.forEach(lv=>{
     const parts=[];
     lv.boxes.forEach(b=>{
-      (partsByBox.get(b.id)||[]).forEach(c=>{ if(!c.disconnected) parts.push(c); });
+      (partsByBox.get(b.id)||[]).forEach(c=>{ if(!c.disconnected && !inactive.has(c.id)) parts.push(c); });
     });
     parts.forEach((c,i)=>ordinal.set(c.id,i));
   }));
