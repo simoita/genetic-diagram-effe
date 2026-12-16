@@ -4793,7 +4793,7 @@ body {
 /* ===== PARTE FANTASMA ===== */
 /* Una parte a valle di una parte "Da fare" resta quasi trasparente, senza
    priorità né stato, finché la parte precedente non passa a In corso o Fatto.
-   È volutamente bassa: mostra solo il nome file e la scritta Fantasma. */
+   È volutamente bassa: mostra solo la scritta Fantasma, senza nome file. */
 .space-card.ghost-part {
   opacity: .24;
   border-style: dashed;
@@ -4816,7 +4816,7 @@ body {
 .ghost-part-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: .5rem;
   min-width: 0;
   width: 100%;

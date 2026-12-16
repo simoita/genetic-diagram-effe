@@ -1899,7 +1899,6 @@ function partLetter(i){
   n-=26;
   return String.fromCharCode(97+(n%26))+APOS+APOS;
 }
-}
 // Nome file della parte: parte dal nome file VISIBILE della parte precedente
 // collegata (non dalla sua posizione) e aggiunge zona e ordine della parte
 // corrente. Se la parte precedente si vede come "Macchina_1b", la parte che
@@ -2060,6 +2059,7 @@ function ensurePartFileNames(){
   if(!appState || !Array.isArray(appState.pages)) return false;
   let changed=false;
   const contexts=new Map();
+  const inactiveByPage=new Map();
 
   // Prima fase: il nome delle parti già avviate diventa definitivo.
   appState.pages.forEach(pg=>{
@@ -2069,7 +2069,12 @@ function ensurePartFileNames(){
     reindexAllBoxParts(pg);
     const ctx=buildPartNameContext(pg);
     contexts.set(pg,ctx);
+    inactiveByPage.set(pg,inactivePartIds(pg));
+    const inactive=inactiveByPage.get(pg);
     pg.connections.forEach(c=>{
+      // Le parti fantasma (e quelle nascoste a valle) non hanno nome file:
+      // lo ricevono quando la parte a monte si attiva.
+      if(inactive.has(c.id)) return;
       // Un nome scelto a mano vince sempre e non viene mai bloccato.
       if(c.fileManual===true) return;
       // La prima modifica di una zona singola segue sempre la parte a monte.
@@ -2097,7 +2102,9 @@ function ensurePartFileNames(){
   appState.pages.forEach(pg=>{
     const ctx=contexts.get(pg);
     if(!ctx) return;
+    const inactive=inactiveByPage.get(pg)||new Set();
     pg.connections.forEach(c=>{
+      if(inactive.has(c.id)) return;
       if(c.fileManual!==true) return;
       const base=cleanPartFileName(c.manualFile)||cleanPartFileName(c.file);
       const next=uniquePartFileName(base, used);
@@ -2111,7 +2118,9 @@ function ensurePartFileNames(){
   appState.pages.forEach(pg=>{
     const ctx=contexts.get(pg);
     if(!ctx) return;
+    const inactive=inactiveByPage.get(pg)||new Set();
     pg.connections.forEach(c=>{
+      if(inactive.has(c.id)) return;
       if(c.fileManual===true || c.fileLocked!==true) return;
       const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null), used);
       if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
@@ -2125,8 +2134,17 @@ function ensurePartFileNames(){
   appState.pages.forEach(pg=>{
     const ctx=contexts.get(pg);
     if(!ctx) return;
+    const inactive=inactiveByPage.get(pg)||new Set();
     pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
       (ctx.partsByBox.get(box.id)||[]).forEach(c=>{
+        if(inactive.has(c.id)){
+          if(c.fileManual!==true){
+            if(c.file){ c.file=''; changed=true; }
+            if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+            if(c.fileLocked){ c.fileLocked=false; changed=true; }
+          }
+          return;
+        }
         if(c.fileManual===true || c.fileLocked===true) return;
         if(isPassThroughPart(pg,c,ctx)){
           // Zona singola, prima modifica: nome identico alla parte a monte.
@@ -5336,7 +5354,7 @@ function renderDiagram(){
             const failedPart=cst==='failed';
             const ghostPart=!failedPart && ghostParts.has(cn.id);
             if(ghostPart){
-              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><div class="ghost-part-row"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Fantasma</span></div></div>`;
+              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Fantasma</span></div></div>`;
               return;
             }
             const partValue=Number(cn.priority);
