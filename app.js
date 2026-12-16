@@ -2002,6 +2002,20 @@ function samePartNameAllowed(pg,a,b){
   const sourceId=x=>{ const s=sourcePartOf(pg,x); return s?s.id:null; };
   return (isPassThroughPart(pg,a) && sourceId(a)===b.id) || (isPassThroughPart(pg,b) && sourceId(b)===a.id);
 }
+// Nome base di una parte che arriva da una zona singola: risale oltre le
+// lettere aggiunte dalle modifiche successive alla prima, così due zone
+// singole di fila non accumulano "a", "aa", "aaa"... nella stessa catena.
+function singleZoneBaseSourceName(pg, srcPart, nameOf, ctx){
+  let p=srcPart, guard=0;
+  while(p && guard++<50){
+    const info=ctx.boxIndex.get(p.targetBoxId);
+    if(!info || !isSingleModificationLevel(info.level)) break;
+    const prev=sourcePartOf(pg,p);
+    if(!prev || prev.id===p.id) break;
+    p=prev;
+  }
+  return (p && nameOf) ? cleanPartFileName(nameOf(p)) : '';
+}
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
@@ -2011,6 +2025,10 @@ function autoPartFileName(pg, conn, ctx, nameOf){
   if(isSingleModificationLevel(tInfo.level)){
     // La zona singola non apre un nuovo livello: solo una lettera.
     const suffix=ctx.boxSuffix.get(conn.targetBoxId)||'';
+    if(suffix && srcPart){
+      const baseName=singleZoneBaseSourceName(pg, srcPart, nameOf, ctx);
+      if(baseName) return baseName+suffix;
+    }
     if(sourceName) return sourceName+suffix;
     const base=(sInfo?sInfo.box.title:'Macchina');
     return suffix ? base+'_'+suffix : base;
@@ -4091,35 +4109,56 @@ function focusHistoryMarkup() {
 }
 
 // ===== CATENA DEL FOCUS =====
-// Tutto cio' che precede e segue la parte concentrata, risalendo e seguendo
-// i collegamenti: il resto viene attenuato al 10%.
+// Solo le modifiche e le parti che fanno parte della strada concentrata,
+// a sinistra (le parti che la precedono) e a destra (le parti che derivano
+// da essa). Gli altri rami, anche se condividono un antenato, restano
+// attenuati.
 function focusChain(pg, f) {
   const boxes = new Set();
   const conns = new Set();
   if (!pg || !f) return { boxes, conns };
   const allConns = (pg.connections || []).filter(c => !c.disconnected);
-  const addConn = c => {
-    if (!c || c.disconnected || conns.has(c.id)) return;
+  const addPart = c => {
+    if (!c || c.disconnected) return;
     conns.add(c.id);
     boxes.add(c.targetBoxId);
     boxes.add(c.srcBoxId);
+  };
+  // Strada a sinistra: solo la parte precedente della catena, senza i rami
+  // sorelle degli antenati.
+  const addBack = c => {
+    if (!c || c.disconnected || conns.has(c.id)) return;
+    addPart(c);
     const source = sourcePartOf(pg, c);
-    if (source) addConn(source);
+    if (source && source.id !== c.id) addBack(source);
+  };
+  // Strada a destra: tutte le parti che derivano direttamente dalla parte
+  // indicata e, a catena, le successive.
+  const expandForward = c => {
     allConns.forEach(next => {
-      if (next.id !== c.id && sourcePartOf(pg, next) === c) addConn(next);
+      if (next.id === c.id || conns.has(next.id)) return;
+      if (sourcePartOf(pg, next) !== c) return;
+      addPart(next);
+      expandForward(next);
     });
   };
+  const addRoad = c => {
+    if (!c || c.disconnected) return;
+    addBack(c);
+    expandForward(c);
+  };
   if (f.kind === 'conn') {
-    addConn(f.conn);
+    addRoad(f.conn);
   } else if (f.kind === 'box') {
     boxes.add(f.box.id);
-    allConns.filter(c => c.srcBoxId === f.box.id || c.targetBoxId === f.box.id).forEach(addConn);
+    // Le parti dentro la modifica e quelle che partono da essa.
+    allConns.filter(c => c.targetBoxId === f.box.id || c.srcBoxId === f.box.id).forEach(addRoad);
   } else {
     const seedBoxes = [];
     if (f.kind === 'phase') (f.phase.levels || []).forEach(lv => (lv.boxes || []).forEach(b => seedBoxes.push(b)));
     else (f.level.boxes || []).forEach(b => seedBoxes.push(b));
     seedBoxes.forEach(b => boxes.add(b.id));
-    allConns.filter(c => boxes.has(c.srcBoxId) || boxes.has(c.targetBoxId)).forEach(addConn);
+    allConns.filter(c => boxes.has(c.srcBoxId) || boxes.has(c.targetBoxId)).forEach(addRoad);
   }
   return { boxes, conns };
 }
