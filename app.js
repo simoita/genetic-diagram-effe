@@ -5541,7 +5541,17 @@ function renderDiagram(){
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
-      [...lv.boxes].sort((a,b)=>(normalizeStatus(a.status)==='failed'?1:0)-(normalizeStatus(b.status)==='failed'?1:0)).forEach(bx=>{
+      const orderedBoxes=[...lv.boxes].sort((a,b)=>(normalizeStatus(a.status)==='failed'?1:0)-(normalizeStatus(b.status)==='failed'?1:0));
+      // Le parti fantasma si numerano in modo progressivo in tutta la zona,
+      // non ripartendo da 1 dentro ogni singola modifica.
+      const ghostZoneNumber=new Map();
+      let ghostZoneCount=0;
+      orderedBoxes.forEach(bx=>{
+        spacesOf(bx.id).forEach(cn=>{
+          if(ghostParts.has(cn.id)) ghostZoneNumber.set(cn.id, ++ghostZoneCount);
+        });
+      });
+      orderedBoxes.forEach(bx=>{
         totalBoxes++;
         const inc=spacesOf(bx.id);
         const act=inc.filter(()=>true);
@@ -5564,7 +5574,7 @@ function renderDiagram(){
             const failedPart=cst==='failed';
             const ghostPart=!failedPart && ghostParts.has(cn.id);
             if(ghostPart){
-              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${si+1}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
+              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
               return;
             }
             const partValue=Number(cn.priority);
