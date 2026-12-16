@@ -49,6 +49,8 @@ let syncShadow = null;              // ultima fotografia confrontata con appStat
 let cloudSyncRunning = false;
 let cloudSyncQueued = false;
 let realtimeWasSubscribed = false;
+let realtimeReady = false;
+let cloudLastState = 'local';
 let realtimeReconcileTimer = null;
 let localDocWasBlank = false;      // true finche' l'utente non modifica il documento locale
 
@@ -218,6 +220,7 @@ function setSyncStatus(state, text) {
   const cloudText = document.getElementById('cloudStateText');
   const labels = { local: 'Locale', syncing: 'Sincronizzazione', online: 'Cloud', error: 'Errore' };
   const current = state || 'local';
+  cloudLastState = current;
   const syncLabel = text || labels[current] || 'Locale';
   if (badge) {
     badge.classList.remove('hidden', 'local', 'syncing', 'online', 'error');
@@ -230,6 +233,44 @@ function setSyncStatus(state, text) {
   if (mobileSyncText) mobileSyncText.textContent = syncLabel;
   const mobileSyncDot = document.getElementById('mobileSyncDot');
   if (mobileSyncDot) mobileSyncDot.className = 'mobile-sync-dot ' + current;
+  updateCloudSaveNotice();
+}
+
+// Il segnalatore deve dire subito se le modifiche finiscono davvero nel cloud:
+// solo con realtime attivo e sincronizzazione online il salvataggio e' sicuro.
+function updateCloudSaveNotice() {
+  const badge = document.getElementById('syncStatusIndicator');
+  const notice = document.getElementById('syncSaveNotice');
+  const collabNotice = document.getElementById('collabSaveNotice');
+  const mobileNotice = document.getElementById('mobileSaveNotice');
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+  let safe = false;
+  let message = '';
+  if (!online) {
+    message = 'Offline: le modifiche non verranno salvate nel cloud';
+  } else if (cloudLastState === 'online' && realtimeReady) {
+    safe = true;
+    message = 'Realtime attivo: tutte le modifiche vengono salvate nel cloud';
+  } else if (cloudLastState === 'syncing') {
+    message = 'Connessione al cloud: modifiche non ancora salvate';
+  } else if (cloudLastState === 'local') {
+    message = 'Cloud non collegato: le modifiche non verranno salvate nel cloud';
+  } else {
+    message = 'Realtime non attivo: le modifiche non verranno salvate nel cloud';
+  }
+  if (notice) notice.textContent = message;
+  if (collabNotice) {
+    collabNotice.textContent = message;
+    collabNotice.className = 'collab-save-notice ' + (safe ? 'is-safe' : 'is-unsafe');
+  }
+  if (mobileNotice) mobileNotice.textContent = safe ? ' · Realtime attivo' : ' · salvataggio cloud non attivo';
+  if (badge) {
+    badge.classList.toggle('cloud-safe', safe);
+    badge.classList.toggle('cloud-unsafe', !safe);
+    badge.title = 'Supabase: ' + message;
+  }
+  const mobileSyncDot = document.getElementById('mobileSyncDot');
+  if (mobileSyncDot && cloudLastState === 'online' && !safe) mobileSyncDot.className = 'mobile-sync-dot error';
 }
 
 function prefillSupabaseBar() {
@@ -301,6 +342,16 @@ function updateMobileMenuContent(){
       focusEl.textContent=bits.join(' › ');
       focusEl.classList.add('has-focus');
     }
+  }
+  const focusHistoryEl=document.getElementById('mobileFocusHistory');
+  if(focusHistoryEl){
+    focusHistoryEl.innerHTML=focusHistory.length
+      ? focusHistory.slice(0,6).map((e,i)=>{
+          const bits=String(e.label||'Elemento').split(' › ');
+          const last=bits[bits.length-1];
+          return `<button type="button" class="mobile-menu-chip focus-history-chip" onclick="closeMobileMenu();focusFromHistory(${i})" title="${escapeHtml(e.label||'')}">◎ ${escapeHtml(last)}</button>`;
+        }).join('')
+      : '';
   }
   const ctx=currentMobileContext();
   const titleEl=document.getElementById('mobileContextTitle');
@@ -479,9 +530,11 @@ function teardownCloud() {
   try { if (presenceChannel && supabaseClient) supabaseClient.removeChannel(presenceChannel); } catch (e) {}
   cloudChannel = null;
   presenceChannel = null;
+  realtimeReady = false;
   realtimeWasSubscribed = false;
   activeUsers = [];
   updatePresenceUI();
+  updateCloudSaveNotice();
 }
 
 // ===== OROLOGIO LOGICO E PERCORSI =====
@@ -1209,6 +1262,10 @@ function requestCloudSync(force) {
         if (!cloudSyncQueued) break;
       }
       return ok;
+    } catch (syncError) {
+      console.error('Salvataggio Cloud fallito:', syncError);
+      if (supabaseClient) setSyncStatus('error', 'Salvataggio non riuscito');
+      return false;
     } finally {
       cloudSyncRunning = false;
       cloudSyncPromise = null;
@@ -1279,6 +1336,7 @@ function setupRealtime() {
       })
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
+        realtimeReady = true;
         setSyncStatus('online', 'Realtime attivo');
         if (realtimeWasSubscribed && supabaseClient) {
           if (realtimeReconcileTimer) clearTimeout(realtimeReconcileTimer);
@@ -1289,6 +1347,7 @@ function setupRealtime() {
         }
         realtimeWasSubscribed = true;
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        realtimeReady = false;
         setSyncStatus('error', 'Realtime non disponibile');
       }
     });
@@ -3800,21 +3859,29 @@ const MOBILE_PAGER_MQ = window.matchMedia('(max-width: 760px)');
 function isMobilePager(){ return MOBILE_PAGER_MQ.matches; }
 if(MOBILE_PAGER_MQ.addEventListener) MOBILE_PAGER_MQ.addEventListener('change', ()=>{ updateMobileChrome(); updateProgressBar(getCurrentPage()); });
 const FOCUS_KINDS = ['phase','level','box','conn'];
+const FOCUS_HISTORY_KEY = 'cascade_focus_history';
+const FOCUS_HISTORY_MAX = 20;
 let focusState = null;
-let focusIsolation = false;
+let focusHistory = [];
+let focusHistoryOpen = false;
 let roadmapOpen = false;
 try {
   const savedFocus = JSON.parse(localStorage.getItem('cascade_focus') || 'null');
   if (savedFocus && FOCUS_KINDS.includes(savedFocus.kind) && savedFocus.id) focusState = { kind: savedFocus.kind, id: savedFocus.id };
 } catch (e) { focusState = null; }
-try { focusIsolation = localStorage.getItem('cascade_focus_isolation_v2') === '1'; } catch (e) {}
+try {
+  const savedHistory = JSON.parse(localStorage.getItem(FOCUS_HISTORY_KEY) || '[]');
+  if (Array.isArray(savedHistory)) focusHistory = savedHistory.filter(e => e && FOCUS_KINDS.includes(e.kind) && e.id).slice(0, FOCUS_HISTORY_MAX);
+} catch (e) { focusHistory = []; }
 
 function persistFocus() {
   try {
     if (focusState) localStorage.setItem('cascade_focus', JSON.stringify(focusState));
     else localStorage.removeItem('cascade_focus');
-    localStorage.setItem('cascade_focus_isolation_v2', focusIsolation ? '1' : '0');
   } catch (e) {}
+}
+function persistFocusHistory() {
+  try { localStorage.setItem(FOCUS_HISTORY_KEY, JSON.stringify(focusHistory)); } catch (e) {}
 }
 
 // Risolve il focus nello stato corrente; se l'elemento non esiste piu', null.
@@ -3856,6 +3923,7 @@ function focusOn(kind, id, opts) {
   if (!FOCUS_KINDS.includes(kind) || !id) return;
   focusState = { kind, id };
   persistFocus();
+  recordFocusHistory();
   if (opts && opts.closePanel && window.innerWidth < 900) closeRoadmap();
   renderDiagram();
   setTimeout(() => goToFocus(true, true), 60);
@@ -3863,14 +3931,109 @@ function focusOn(kind, id, opts) {
 
 function clearFocus() {
   focusState = null;
+  focusHistoryOpen = false;
   persistFocus();
   renderDiagram();
 }
 
-function toggleFocusIsolation() {
-  focusIsolation = !focusIsolation;
+// ===== CRONOLOGIA DELLE CONCENTRAZIONI =====
+function focusPathLabel(f) {
+  if (!f) return '';
+  return [f.phase && f.phase.name, f.level && f.level.name, f.box && f.box.title, f.conn && (f.conn.file || 'Parte')]
+    .filter(Boolean).join(' › ');
+}
+
+function recordFocusHistory() {
+  const pg = getCurrentPage();
+  const f = resolveFocus(pg);
+  if (!pg || !f || !focusState) return;
+  const entry = {
+    kind: focusState.kind,
+    id: focusState.id,
+    label: focusPathLabel(f),
+    pageId: pg.id || '',
+    at: Date.now()
+  };
+  focusHistory = focusHistory.filter(e => !(e.kind === entry.kind && e.id === entry.id));
+  focusHistory.unshift(entry);
+  if (focusHistory.length > FOCUS_HISTORY_MAX) focusHistory.length = FOCUS_HISTORY_MAX;
+  persistFocusHistory();
+}
+
+function focusFromHistory(index) {
+  const entry = focusHistory[Number(index)];
+  if (!entry) return;
+  if (entry.pageId && Array.isArray(appState.pages)) {
+    const pi = appState.pages.findIndex(p => p.id === entry.pageId);
+    if (pi >= 0 && pi !== appState.activePageIndex) {
+      appState.activePageIndex = pi;
+      renderTabs();
+    }
+  }
+  const pg = getCurrentPage();
+  focusState = { kind: entry.kind, id: entry.id };
+  const f = resolveFocus(pg);
+  focusHistoryOpen = false;
+  if (!f) {
+    focusState = null;
+    persistFocus();
+    renderDiagram();
+    showToast('La parte non esiste più nel diagramma', 'error');
+    return;
+  }
   persistFocus();
+  recordFocusHistory();
   renderDiagram();
+  setTimeout(() => goToFocus(true, true), 60);
+}
+
+function toggleFocusHistory() {
+  focusHistoryOpen = !focusHistoryOpen;
+  renderFocusBar();
+}
+
+function focusHistoryMarkup() {
+  if (!focusHistory.length) return '';
+  return focusHistory.map((e, i) => {
+    const bits = String(e.label || 'Elemento').split(' › ');
+    const last = bits[bits.length - 1];
+    const parent = bits.slice(0, -1).join(' › ');
+    return `<button type="button" class="focus-history-item" onclick="focusFromHistory(${i})" title="${escapeHtml(e.label || '')}"><span class="focus-history-name">${escapeHtml(last)}</span>${parent ? `<span class="focus-history-path">${escapeHtml(parent)}</span>` : ''}</button>`;
+  }).join('');
+}
+
+// ===== CATENA DEL FOCUS =====
+// Tutto cio' che precede e segue la parte concentrata, risalendo e seguendo
+// i collegamenti: il resto viene attenuato al 10%.
+function focusChain(pg, f) {
+  const boxes = new Set();
+  const conns = new Set();
+  if (!pg || !f) return { boxes, conns };
+  const allConns = (pg.connections || []).filter(c => !c.disconnected);
+  const addConn = c => {
+    if (!c || c.disconnected || conns.has(c.id)) return;
+    conns.add(c.id);
+    boxes.add(c.targetBoxId);
+    boxes.add(c.srcBoxId);
+    const source = sourcePartOf(pg, c);
+    if (source) addConn(source);
+    allConns.forEach(next => {
+      if (next.id !== c.id && sourcePartOf(pg, next) === c) addConn(next);
+    });
+  };
+  if (f.kind === 'conn') {
+    addConn(f.conn);
+  } else if (f.kind === 'box') {
+    boxes.add(f.box.id);
+    allConns.filter(c => c.srcBoxId === f.box.id || c.targetBoxId === f.box.id).forEach(addConn);
+  } else {
+    const seedBoxes = [];
+    if (f.kind === 'phase') (f.phase.levels || []).forEach(lv => (lv.boxes || []).forEach(b => seedBoxes.push(b)));
+    else (f.level.boxes || []).forEach(b => seedBoxes.push(b));
+    seedBoxes.forEach(b => boxes.add(b.id));
+    allConns.filter(c => boxes.has(c.srcBoxId) || boxes.has(c.targetBoxId)).forEach(addConn);
+  }
+  return { boxes, conns };
 }
 
 function focusButtonMarkup(kind, id) {
@@ -3879,38 +4042,32 @@ function focusButtonMarkup(kind, id) {
   return `<button type="button" class="focus-btn${active ? ' active' : ''}" onclick="event.stopPropagation();setFocus('${kind}','${id}')" title="${label}" aria-label="${label}" aria-pressed="${active}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
 }
 
-function focusPhaseClass(f, ph) {
+function focusPhaseClass(f, ph, chain) {
   if (!f) return '';
-  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
-  return f.kind === 'phase' ? ' focus-target' : ' focus-ancestor';
+  if (f.kind === 'phase' && f.phase.id === ph.id) return ' focus-target';
+  if (f.phase.id === ph.id) return ' focus-ancestor';
+  const hasChain = (ph.levels || []).some(lv => (lv.boxes || []).some(b => chain.boxes.has(b.id)));
+  return hasChain ? ' focus-ancestor' : ' focus-dim';
 }
-function focusLevelClass(f, ph, lv) {
+function focusLevelClass(f, ph, lv, chain) {
   if (!f) return '';
-  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
-  if (f.kind === 'phase') return ' focus-ancestor';
-  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
-  return f.kind === 'level' ? ' focus-target' : ' focus-ancestor';
+  if (f.kind === 'level' && f.level.id === lv.id) return ' focus-target';
+  if (f.kind === 'phase' && f.phase.id === ph.id) return ' focus-ancestor';
+  if ((lv.boxes || []).some(b => chain.boxes.has(b.id))) return ' focus-ancestor';
+  if (f.level && f.level.id === lv.id) return ' focus-ancestor';
+  return ' focus-dim';
 }
-function focusBoxClass(f, ph, lv, bx) {
+function focusBoxClass(f, ph, lv, bx, chain) {
   if (!f) return '';
-  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
-  if (f.kind === 'phase') return ' focus-ancestor';
-  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
-  if (f.kind === 'level') return ' focus-ancestor';
-  if (f.box.id !== bx.id) return focusIsolation ? ' focus-dim' : '';
-  return f.kind === 'box' ? ' focus-target' : ' focus-ancestor';
+  if (f.kind === 'box' && f.box.id === bx.id) return ' focus-target';
+  if (chain.boxes.has(bx.id)) return ' focus-ancestor';
+  return ' focus-dim';
 }
-function focusConnClass(f, ph, lv, bx, cn) {
+function focusConnClass(f, ph, lv, bx, cn, chain) {
   if (!f) return '';
-  if (f.kind === 'conn') {
-    if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
-    return f.conn.id === cn.id ? ' focus-target' : (focusIsolation ? ' focus-dim' : '');
-  }
-  if (f.phase.id !== ph.id) return focusIsolation ? ' focus-dim' : '';
-  if (f.kind === 'phase') return ' focus-ancestor';
-  if (f.level.id !== lv.id) return focusIsolation ? ' focus-dim' : '';
-  if (f.box.id !== bx.id) return focusIsolation ? ' focus-dim' : '';
-  return ' focus-ancestor';
+  if (f.kind === 'conn' && f.conn.id === cn.id) return ' focus-target';
+  if (chain.conns.has(cn.id)) return ' focus-ancestor';
+  return ' focus-dim';
 }
 
 function focusCrumb(kind, id, label, status) {
@@ -3922,10 +4079,24 @@ function renderFocusBar(pg) {
   const bar = document.getElementById('focusBar');
   if (!bar) return;
   const f = resolveFocus(pg || getCurrentPage());
+  const hasHistory = focusHistory.length > 0;
+  const historyBtn = hasHistory
+    ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleFocusHistory()" aria-expanded="${focusHistoryOpen}" title="Cronologia delle concentrazioni">Cronologia${focusHistoryOpen ? ' ▾' : ' ▸'}</button>`
+    : '';
+  const historyPanel = (hasHistory && focusHistoryOpen)
+    ? `<div class="focus-history-menu" role="menu" aria-label="Cronologia delle concentrazioni">${focusHistoryMarkup()}</div>`
+    : '';
   if (!f) {
-    bar.classList.add('hidden');
+    if (!hasHistory) {
+      bar.classList.add('hidden');
+      bar.classList.remove('has-focus');
+      bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
+      updateMobileMenuContent();
+      return;
+    }
+    bar.classList.remove('hidden');
     bar.classList.remove('has-focus');
-    bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
+    bar.innerHTML = `<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus attivo: scegli una concentrazione dalla cronologia o clicca il mirino.</span><div class="focus-actions">${historyBtn}</div>${historyPanel}`;
     updateMobileMenuContent();
     return;
   }
@@ -3937,7 +4108,7 @@ function renderFocusBar(pg) {
   if (f.conn) crumbs.push(focusCrumb('conn', f.conn.id, f.conn.file || 'Parte', f.conn.status));
   const current = f.conn || f.box || f.level || f.phase;
   updateMobileMenuContent();
-  bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Focus</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="openRoadmap()" title="Apri la tabella di marcia">Percorso</button><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button><button type="button" class="btn btn-sm ${focusIsolation ? 'btn-primary' : 'btn-secondary'}" onclick="toggleFocusIsolation()" title="Attenua tutto cio' che non e' nel percorso del focus" aria-pressed="${focusIsolation}">Isola ${focusIsolation ? 'on' : 'off'}</button><button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>`;
+  bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Concentrato</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="openRoadmap()" title="Apri la tabella di marcia">Percorso</button><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button>${historyBtn}<button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>${historyPanel}`;
 }
 
 function focusTargetElement(f) {
@@ -4254,6 +4425,7 @@ function roadmapSelectModification(id){
   if(!id) return;
   focusState={kind:'box',id};
   persistFocus();
+  recordFocusHistory();
   renderDiagram();
   renderRoadmap();
 }
@@ -4962,6 +5134,7 @@ function renderDiagram(){
   enforceStatusConstraints(pg);
   recalculatePriorities(pg);
   const focus=resolveFocus(pg); if(focusState&&!focus){ focusState=null; persistFocus(); }
+  const focusSet=focus?focusChain(pg,focus):{boxes:new Set(),conns:new Set()};
   const cont=document.getElementById('diagramContainer'); cont.innerHTML='';
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
@@ -4981,7 +5154,7 @@ function renderDiagram(){
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
     const phaseDone=isDoneStatus(ph.status);
-    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
+    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph,focusSet); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
     const sb=statusSelectMarkup(ph.status,'phase',ph.id,'Stato fase');
 
     // phase header
@@ -4999,7 +5172,7 @@ function renderDiagram(){
         ? `<button type="button" class="level-single-toggle active" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',false)" title="Zona a modifica singola (sotto-zona ${escapeHtml(String(zoneCode))}): clicca per disattivare con conferma"><span class="level-single-dot"></span>SINGOLA · ${escapeHtml(String(zoneCode))}</button>`
         : `<button type="button" class="level-single-toggle" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',true)" title="Zona a modifica singola: clicca per attivare con conferma">singola</button>`;
       const levelDone=isDoneStatus(lv.status);
-      const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
+      const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
       lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
@@ -5046,7 +5219,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -5055,7 +5228,7 @@ function renderDiagram(){
         const fr=(failedBox&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
         const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">${act.length} ${act.length===1?'parte':'parti'}</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.setProperty('--prio-fade',String(boxFade)); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id,undefined,boxParentLocked)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx,focusSet); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.setProperty('--prio-fade',String(boxFade)); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id,undefined,boxParentLocked)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
         boxesDiv.appendChild(boxDiv);
       });
       if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessuna modifica in questa zona</div>';
@@ -5130,6 +5303,8 @@ function drawSVGConnections(){
   }
   const index=buildBoxIndex(pg);
   const priorityData=priorityMaps(pg);
+  const focusInfo=resolveFocus(pg);
+  const focusSet=focusInfo?focusChain(pg,focusInfo):null;
 
   // Parti ordinate per modifica di destinazione (una sola scansione)
   const partsByBox=new Map();
@@ -5214,7 +5389,9 @@ function drawSVGConnections(){
     // altrimenti sovrascriverebbe l'attributo e renderebbe tutte le strade verdi.
     p.style.stroke = pcolor;
     p.style.strokeWidth = pwidth + 'px';
-    p.style.opacity = '.8';
+    const focusDimmed=!!(focusSet && !focusSet.conns.has(s.id));
+    p.style.opacity = focusDimmed ? '.1' : '.8';
+    if(focusDimmed) p.classList.add('focus-conn-dim');
     p.setAttribute('marker-end','url(#arrow-band-'+s.band+')');
     p.setAttribute('data-conn-id',s.id);
     p.setAttribute('data-priority',s.priority==null?'':String(s.priority));
@@ -5635,7 +5812,11 @@ document.addEventListener('visibilitychange', ()=>{
   if (document.visibilityState === 'visible' && supabaseClient) requestCloudSync(false);
 });
 window.addEventListener('online', ()=>{
+  updateCloudSaveNotice();
   if (supabaseClient) requestCloudSync(false);
+});
+window.addEventListener('offline', ()=>{
+  setSyncStatus('error', 'Offline');
 });
 
 // Salva in locale e rimuove la presenza alla chiusura della pagina.

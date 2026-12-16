@@ -40,7 +40,10 @@
 <div class="toolbar-right">
 <button type="button" id="syncStatusIndicator" class="sync-badge local" onclick="openCollaborationModal()" title="Collaborazione: sincronizzazione e collaboratori" aria-label="Collaborazione e sincronizzazione">
 <span id="syncStatusDot" class="sync-dot"></span>
+<span class="sync-copy">
 <span id="syncStatusText">Locale</span>
+<span id="syncSaveNotice" class="sync-save-notice">Cloud non collegato: le modifiche non verranno salvate nel cloud</span>
+</span>
 </button>
 <div id="presenceIndicator" class="presence-indicator hidden" title="Collaboratori attivi">
 <span class="presence-dot"></span>
@@ -111,9 +114,9 @@
 <p class="mobile-menu-note" id="mobileFocusState">Nessun focus attivo</p>
 <div class="mobile-menu-links">
 <button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();goToFocus()">Vai al focus</button>
-<button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();toggleFocusIsolation()">Isola focus</button>
 <button type="button" class="mobile-menu-chip" onclick="closeMobileMenu();clearFocus()">Rimuovi</button>
 </div>
+<div class="mobile-menu-links" id="mobileFocusHistory"></div>
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">Riepilogo</div>
@@ -126,7 +129,7 @@
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">App</div>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobilePresenceText"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobileSaveNotice"></em><em id="mobilePresenceText"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></button>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openSettingsModal()"><span>Impostazioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openFusionModal()"><span>Fusion 360</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
 <button type="button" class="mobile-menu-row danger" onclick="closeMobileMenu();clearAll()"><span>Reset diagramma</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/></svg></button>
@@ -386,6 +389,7 @@
     <button type="button" class="btn btn-secondary btn-sm" onclick="syncNow()" title="Sincronizza ora">Sincronizza ora</button>
   </div>
   <p class="collab-status">Stato salvataggio: <b id="cloudStateText">locale</b></p>
+  <p class="collab-save-notice is-unsafe" id="collabSaveNotice">Cloud non collegato: le modifiche non verranno salvate nel cloud</p>
 </div>
 <div class="modal-actions modal-actions-end"><button type="button" class="btn btn-primary" onclick="closeCollaborationModal()">Chiudi</button></div>
 </div>

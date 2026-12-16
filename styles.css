@@ -2110,6 +2110,34 @@ html { color-scheme: dark; }
 .focus-sep { color: #4b5f80; font-size: .7rem; line-height: 1; }
 .focus-now { flex: none; padding: .16rem .55rem; border-radius: 999px; border: 1px solid; font-size: .57rem; font-weight: 800; white-space: nowrap; }
 .focus-actions { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; margin-left: auto; }
+.focus-history-menu {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: .3rem;
+  max-height: 190px;
+  overflow: auto;
+  padding-top: .3rem;
+  border-top: 1px solid #16233a;
+}
+.focus-history-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .1rem;
+  padding: .35rem .55rem;
+  border-radius: .45rem;
+  border: 1px solid #26334d;
+  background: #0e1829;
+  color: #dbe7f8;
+  text-align: left;
+  min-width: 0;
+  transition: color .15s, background .15s, border-color .15s;
+}
+.focus-history-item:hover { background: #132139; border-color: #38bdf8; color: #fff; }
+.focus-history-name { font-size: .68rem; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-history-path { font-size: .58rem; color: #7f92b0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.focus-history-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Isolamento: resta luminoso solo il percorso del focus */
 .focus-target { outline: 2px solid var(--focus); outline-offset: 3px; }
@@ -2122,7 +2150,7 @@ html { color-scheme: dark; }
 .badge.status-toggle.badge-todo { color: #251b00; background: linear-gradient(180deg, #fde047, #eab308); border-color: #ca8a04; }
 .badge.status-toggle.badge-in { color: #fff; background: linear-gradient(180deg, #60a5fa, #3b82f6); border-color: #1d4ed8; }
 .badge.status-toggle.badge-done { color: #04170c; background: linear-gradient(180deg, #4ade80, #22c55e); border-color: #15803d; }
-.focus-dim { opacity: .42; filter: saturate(.5); }
+.focus-dim { opacity: .1; filter: saturate(.5); }
 .focus-dim .focus-dim { opacity: 1; filter: none; }
 .phase-block, .level-block, .box-card, .space-card { transition: opacity .2s, filter .2s, outline-color .2s, box-shadow .2s; }
 .focus-pulse { animation: focusPulse .9s ease-out; }
@@ -4724,4 +4752,20 @@ body {
   }
   .preview-section .boxes-container { padding: 10px; }
   .preview-level-empty { width: 100%; }
+}
+
+/* Segnalatore cloud: stato realtime e sicurezza del salvataggio */
+.sync-badge { height: auto; min-height: 30px; padding: 4px 10px; }
+.sync-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.15; min-width: 0; }
+.sync-save-notice { font-size: 9.5px; font-weight: 600; color: #f87171; white-space: nowrap; }
+.sync-badge.cloud-safe .sync-save-notice { color: #4ade80; }
+.sync-badge.cloud-unsafe { border-color: rgba(239, 68, 68, .5); }
+.sync-badge.cloud-unsafe .sync-dot { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .3); }
+.collab-save-notice { margin: .45rem 0 0; padding: .45rem .6rem; border-radius: .5rem; font-size: .72rem; font-weight: 600; line-height: 1.35; }
+.collab-save-notice.is-safe { color: #86efac; background: rgba(34, 197, 94, .12); border: 1px solid rgba(34, 197, 94, .35); }
+.collab-save-notice.is-unsafe { color: #fecaca; background: rgba(239, 68, 68, .12); border: 1px solid rgba(239, 68, 68, .4); }
+.mobile-menu-row em#mobileSaveNotice { font-style: normal; font-weight: 600; color: #f87171; }
+.connection-line.focus-conn-dim { opacity: .1 !important; }
+@media (max-width: 760px) {
+  .sync-badge .sync-copy { display: none; }
 }
