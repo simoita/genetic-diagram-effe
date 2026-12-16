@@ -2007,20 +2007,6 @@ function samePartNameAllowed(pg,a,b){
   const sourceId=x=>{ const s=sourcePartOf(pg,x); return s?s.id:null; };
   return (isPassThroughPart(pg,a) && sourceId(a)===b.id) || (isPassThroughPart(pg,b) && sourceId(b)===a.id);
 }
-// Nome base di una parte che arriva da una zona singola: risale oltre le
-// lettere aggiunte dalle modifiche successive alla prima, così due zone
-// singole di fila non accumulano "a", "aa", "aaa"... nella stessa catena.
-function singleZoneBaseSourceName(pg, srcPart, nameOf, ctx){
-  let p=srcPart, guard=0;
-  while(p && guard++<50){
-    const info=ctx.boxIndex.get(p.targetBoxId);
-    if(!info || !isSingleModificationLevel(info.level)) break;
-    const prev=sourcePartOf(pg,p);
-    if(!prev || prev.id===p.id) break;
-    p=prev;
-  }
-  return (p && nameOf) ? cleanPartFileName(nameOf(p)) : '';
-}
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
@@ -2028,12 +2014,10 @@ function autoPartFileName(pg, conn, ctx, nameOf){
   const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
   const sInfo=ctx.boxIndex.get(conn.srcBoxId);
   if(isSingleModificationLevel(tInfo.level)){
-    // La zona singola non apre un nuovo livello: solo una lettera.
+    // La zona singola non apre un nuovo livello: aggiunge solo una lettera
+    // al nome che arriva dalla parte collegata a monte (anche da un'altra
+    // zona singola: ...1aa -> ...1aaa).
     const suffix=ctx.boxSuffix.get(conn.targetBoxId)||'';
-    if(suffix && srcPart){
-      const baseName=singleZoneBaseSourceName(pg, srcPart, nameOf, ctx);
-      if(baseName) return baseName+suffix;
-    }
     if(sourceName) return sourceName+suffix;
     const base=(sInfo?sInfo.box.title:'Macchina');
     return suffix ? base+'_'+suffix : base;
@@ -2155,7 +2139,17 @@ function ensurePartFileNames(){
           }
         }
         const auto=autoPartFileName(pg,c,ctx,part=>resolved.get(part.id)||cleanPartFileName(part.file));
-        const next=uniquePartFileName(auto, used);
+        const targetInfo=ctx.boxIndex.get(c.targetBoxId);
+        const singleTarget=!!(targetInfo && isSingleModificationLevel(targetInfo.level));
+        let next;
+        if(singleTarget){
+          // Nelle zone singole il nome cresce per lettere (...1aa, ...1aaa):
+          // non si aggiunge il suffisso di unicità _2.
+          next=cleanPartFileName(auto)||'parte';
+          used.add(next.toLowerCase());
+        } else {
+          next=uniquePartFileName(auto, used);
+        }
         if(c.file!==next){ c.file=next; changed=true; }
         if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
         // Una parte già avviata senza nome (o appena riportata all'automatico)
