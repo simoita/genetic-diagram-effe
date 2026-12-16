@@ -1030,6 +1030,7 @@ function adoptLocalState(merged, options) {
   if (opts.status) setSyncStatus('online', opts.status);
   if (opts.toast && changed) showToast('Diagramma aggiornato da un collaboratore', 'info');
   syncAccessIdentity();
+  pushEditHistoryEntry('Aggiornamento dal cloud', false);
   return changed;
 }
 
@@ -1602,6 +1603,210 @@ function renameParamEverywhere(index, rawName, opts) {
 }
 const getCurrentPage = () => appState.pages[appState.activePageIndex] || appState.pages[0];
 const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.phases)) return map; pg.phases.forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach(b=>map.set(b.id,{box:b,phase:ph,phaseIdx:pi,level:lv,levelIdx:li})))); return map; };
+// ===== CRONOLOGIA MODIFICHE =====
+// Ogni modifica salvata crea una voce con titolo. Si può tornare indietro,
+// avanti o saltare a una voce. Le scorciatoie sono Ctrl+Z e Ctrl+Y (o
+// Ctrl+Shift+Z). Le istantanee restano in memoria per la sessione.
+const EDIT_HISTORY_LIMIT = 40;
+const editHistory = { entries: [], index: -1, applying: false };
+const HISTORY_TITLES = {
+  renameParamEverywhere: 'Rinomina parametro',
+  addNewPage: 'Nuova pagina',
+  renameCurrentPage: 'Rinomina pagina',
+  deleteCurrentPage: 'Elimina pagina',
+  addNewPhase: 'Nuova fase',
+  addLevelToPhase: 'Nuova zona',
+  addBoxToLevel: 'Nuova modifica',
+  deleteBox: 'Elimina modifica',
+  moveLevelInPhase: 'Riordina zone',
+  confirmSingleZoneToggle: 'Cambia zona singola',
+  saveLevelDetails: 'Modifica zona',
+  deleteLevel: 'Elimina zona',
+  deletePhase: 'Elimina fase',
+  updatePhaseName: 'Rinomina fase',
+  updatePhaseColor: 'Colore fase',
+  togglePhaseStatus: 'Stato fase',
+  cycleLevelStatus: 'Stato zona',
+  cycleBoxStatus: 'Stato modifica',
+  cyclePartStatus: 'Stato parte',
+  saveFailReason: 'Motivo fallimento',
+  saveBoxTitle: 'Modifica dettagli modifica',
+  resetPartFileNameToAuto: 'Nome file automatico',
+  editPartScore: 'Punteggio parte',
+  updateTableFieldDirect: 'Valori parametri parte',
+  saveSpaceForm: 'Modifica parte',
+  toggleConnectionState: 'Collega/scollega parte',
+  cycleBoxPriority: 'Priorità modifica',
+  toggleConnFailed: 'Stato fallito parte',
+  setBoxPriority: 'Priorità modifica',
+  setPartPriority: 'Priorità parte',
+  toggleConnectionFromManager: 'Gestisci collegamenti',
+  addAccessUser: 'Aggiungi utente',
+  renameAccessUser: 'Rinomina utente',
+  moveAccessUser: 'Riordina utenti',
+  removeAccessUser: 'Elimina utente',
+  applyParamLayout: 'Layout parametri',
+  updateGlobalParamNameLive: 'Rinomina parametro',
+  saveSettings: 'Salva impostazioni',
+  resetSettingsToDefault: 'Ripristina impostazioni',
+  exportFusionBridge: 'Allinea parametri Fusion',
+  tryLoad: 'Carica diagramma',
+  clearAll: 'Reset diagramma',
+  applyReorder: 'Riordina modifiche',
+  setWorkStatus: 'Stato lavoro',
+  addPreviewPhase: 'Anteprima: nuova fase',
+  addPreviewLevel: 'Anteprima: nuova zona',
+  addPreviewBox: 'Anteprima: nuova modifica',
+  renamePreviewPhase: 'Anteprima: rinomina fase',
+  savePreviewLevel: 'Anteprima: modifica zona',
+  deletePreviewPhase: 'Anteprima: elimina fase',
+  deletePreviewLevel: 'Anteprima: elimina zona',
+  deletePreviewBox: 'Anteprima: elimina modifica',
+  savePreviewBox: 'Anteprima: modifica bozza',
+  confirmPreviewAttach: 'Attiva anteprima'
+};
+const HISTORY_SKIP = new Set(['initAppState','switchPage','ensureAutomaticCombinations','saveFile','syncStickyOffsets']);
+const HISTORY_COALESCE = new Set(['updateTableFieldDirect','updateGlobalParamNameLive']);
+function editHistorySnapshot(){
+  try{
+    const copy=JSON.parse(JSON.stringify(appState, (k,v)=> k==='__sync' ? undefined : v));
+    return JSON.stringify(copy);
+  }catch(e){ return ''; }
+}
+function editHistoryCaller(){
+  try{
+    const stack=String((new Error()).stack||'').split('\n');
+    const skip=new Set(['editHistoryCaller','editHistoryAction','recordEditHistory','pushEditHistoryEntry','saveAppState']);
+    for(let i=1;i<stack.length;i++){
+      const m=stack[i].match(/at\s+(?:async\s+)?([A-Za-z0-9_$]+)\s+\(/) || stack[i].match(/^([A-Za-z0-9_$]+)@/);
+      if(!m) continue;
+      const fn=m[1];
+      if(skip.has(fn)) continue;
+      return fn;
+    }
+  }catch(e){}
+  return '';
+}
+function editHistoryAction(){
+  const fn=editHistoryCaller();
+  if(!fn || HISTORY_SKIP.has(fn)) return null;
+  return { title: HISTORY_TITLES[fn] || 'Modifica diagramma', coalesce: HISTORY_COALESCE.has(fn) };
+}
+function updateHistoryUI(){
+  const undoBtn=document.getElementById('historyUndoBtn');
+  const redoBtn=document.getElementById('historyRedoBtn');
+  const list=document.getElementById('historyList');
+  const hasEntries=editHistory.entries.length>0;
+  if(undoBtn) undoBtn.disabled=!hasEntries || editHistory.index<=0;
+  if(redoBtn) redoBtn.disabled=!hasEntries || editHistory.index<0 || editHistory.index>=editHistory.entries.length-1;
+  if(!list) return;
+  if(!hasEntries){
+    list.innerHTML='<div class="history-empty">Nessuna modifica registrata.</div>';
+    return;
+  }
+  list.innerHTML=editHistory.entries.map((entry,idx)=>{
+    const time=new Date(entry.at||Date.now()).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const cls='history-item'+(idx===editHistory.index?' is-current':'')+(idx>editHistory.index?' is-future':'');
+    const currentLabel=idx===editHistory.index?' · stato attuale':(idx>editHistory.index?' · avanti':' · indietro');
+    return `<button type="button" class="${cls}" onclick="goToHistoryEntry(${idx})" title="${escapeHtml(entry.title||'Modifica')}"><span class="history-item-dot" aria-hidden="true"></span><span class="history-item-copy"><b>${escapeHtml(entry.title||'Modifica diagramma')}</b><small>${escapeHtml(time+currentLabel)}</small></span></button>`;
+  }).reverse().join('');
+}
+function resetEditHistory(title){
+  try{
+    const snapshot=editHistorySnapshot();
+    editHistory.entries=snapshot?[{ title:title||'Stato iniziale', state:snapshot, at:Date.now() }]:[];
+    editHistory.index=editHistory.entries.length-1;
+  }catch(e){ editHistory.entries=[]; editHistory.index=-1; }
+  updateHistoryUI();
+}
+function pushEditHistoryEntry(title, coalesce){
+  if(editHistory.applying) return false;
+  const snapshot=editHistorySnapshot();
+  if(!snapshot) return false;
+  const current=editHistory.entries[editHistory.index];
+  if(current && current.state===snapshot) return false;
+  if(!editHistory.entries.length){
+    editHistory.entries=[{ title:'Stato iniziale', state:snapshot, at:Date.now() }];
+    editHistory.index=0;
+    updateHistoryUI();
+    return false;
+  }
+  const now=Date.now();
+  if(coalesce && editHistory.index===editHistory.entries.length-1 && current && current.title===title && (now-current.at)<1200){
+    editHistory.entries[editHistory.index]={ title:current.title, state:snapshot, at:now };
+    updateHistoryUI();
+    return true;
+  }
+  if(editHistory.index<editHistory.entries.length-1){
+    editHistory.entries=editHistory.entries.slice(0, editHistory.index+1);
+  }
+  editHistory.entries.push({ title:title||'Modifica diagramma', state:snapshot, at:now });
+  if(editHistory.entries.length>EDIT_HISTORY_LIMIT){
+    editHistory.entries.splice(0, editHistory.entries.length-EDIT_HISTORY_LIMIT);
+  }
+  editHistory.index=editHistory.entries.length-1;
+  updateHistoryUI();
+  return true;
+}
+function recordEditHistory(){
+  if(editHistory.applying) return;
+  const action=editHistoryAction();
+  if(!action) return;
+  pushEditHistoryEntry(action.title, action.coalesce);
+}
+function applyEditHistoryIndex(idx, message){
+  if(idx<0 || idx>=editHistory.entries.length) return false;
+  if(idx===editHistory.index) return false;
+  const target=editHistory.entries[idx];
+  let restored=null;
+  try{ restored=JSON.parse(target.state); }catch(e){ return false; }
+  if(!restored || !Array.isArray(restored.pages) || !restored.pages.length) return false;
+  if(appState && appState.__sync) restored.__sync=appState.__sync;
+  if(!Number.isInteger(restored.activePageIndex) || restored.activePageIndex<0 || restored.activePageIndex>=restored.pages.length) restored.activePageIndex=0;
+  editHistory.index=idx;
+  editHistory.applying=true;
+  try{
+    appState=restored;
+    ensureAccessUsers();
+    persistParamNamesToStorage(appState.tableParamNames);
+    alignParamNamesAcrossParts(appState);
+    appState.priorityScoreDivisor=getPriorityScoreDivisor();
+    saveAppState();
+    renderTabs();
+    renderDiagram();
+  } finally {
+    editHistory.applying=false;
+  }
+  updateHistoryUI();
+  if(message) showToast(message,'info');
+  return true;
+}
+function undoEditHistory(){
+  if(editHistory.index<=0){ showToast('Nessuna modifica da annullare','info'); return; }
+  const undone=editHistory.entries[editHistory.index];
+  applyEditHistoryIndex(editHistory.index-1, 'Annullato: '+(undone && undone.title ? undone.title : 'modifica'));
+}
+function redoEditHistory(){
+  if(editHistory.index<0 || editHistory.index>=editHistory.entries.length-1){ showToast('Nessuna modifica da ripetere','info'); return; }
+  const target=editHistory.entries[editHistory.index+1];
+  applyEditHistoryIndex(editHistory.index+1, 'Ripetuto: '+(target && target.title ? target.title : 'modifica'));
+}
+function goToHistoryEntry(idx){
+  const target=editHistory.entries[idx];
+  if(!target) return;
+  if(idx===editHistory.index) return;
+  applyEditHistoryIndex(idx, 'Stato ripristinato: '+(target.title||'modifica'));
+}
+function openHistoryModal(){
+  updateHistoryUI();
+  const modal=document.getElementById('historyModal');
+  if(modal) modal.classList.remove('hidden');
+}
+function closeHistoryModal(){
+  const modal=document.getElementById('historyModal');
+  if(modal) modal.classList.add('hidden');
+}
+
 let suppressAutoSave=false;
 const saveAppState = () => {
   if(suppressAutoSave) return;
@@ -1622,6 +1827,7 @@ const saveAppState = () => {
   if (changed > 0) localDocWasBlank = false;
   localStorage.setItem('cascade_local_updated_at', new Date(lastLocalChangeAt).toISOString());
   localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
+  recordEditHistory();
   scheduleCloudSave();
 };
 let toastTimer=null, toastHideTimer=null;
@@ -1645,7 +1851,7 @@ const showToast = (msg,type='info',duration=2500) => {
 function initAppState(){
   const saved = localStorage.getItem('cascade_diagram_app');
   if(saved){
-    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; ensureAccessUsers(); restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); return; }
+    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; ensureAccessUsers(); restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); resetEditHistory('Stato iniziale'); return; }
     catch(e){ console.error(e); }
   }
   localDocWasBlank = true;
@@ -1660,6 +1866,7 @@ function initAppState(){
     saveAppState();
   }
   renderTabs(); renderDiagram();
+  resetEditHistory('Stato iniziale');
 }
 function createDefaultPage(name){
   const p0=uid('box'), p1a=uid('box'), p1b=uid('box'), c1=uid('conn'), c2=uid('conn');
@@ -5983,6 +6190,21 @@ window.addEventListener('online', ()=>{
 });
 window.addEventListener('offline', ()=>{
   setSyncStatus('error', 'Offline');
+});
+
+// Scorciatoie cronologia: Ctrl+Z indietro, Ctrl+Y / Ctrl+Shift+Z avanti.
+// Dentro i campi di testo resta l'annullamento normale del browser.
+document.addEventListener('keydown', (e)=>{
+  const mod=e.ctrlKey || e.metaKey;
+  if(!mod || e.altKey) return;
+  const key=String(e.key||'').toLowerCase();
+  if(key!=='z' && key!=='y') return;
+  const target=e.target;
+  const tag=target && target.tagName ? String(target.tagName).toUpperCase() : '';
+  const editable=tag==='INPUT' || tag==='TEXTAREA' || tag==='SELECT' || (target && target.isContentEditable);
+  if(editable) return;
+  e.preventDefault();
+  if(key==='y' || e.shiftKey) redoEditHistory(); else undoEditHistory();
 });
 
 // Salva in locale e rimuove la presenza alla chiusura della pagina.

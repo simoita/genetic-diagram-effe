@@ -4790,6 +4790,49 @@ body {
 .phases-container.focus-on-conn .level-block.focus-ancestor > .level-desc,
 .phases-container.focus-on-conn .phase-block.focus-ancestor > .phase-header { opacity: .45; }
 
+/* ===== CRONOLOGIA MODIFICHE ===== */
+.history-modal { width: min(34rem, 94vw); }
+.history-controls { display: flex; align-items: center; gap: .45rem; margin: .6rem 0 .7rem; }
+.history-controls .btn { flex: 1; justify-content: center; }
+.history-controls .btn[disabled] { opacity: .4; cursor: not-allowed; }
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  max-height: min(24rem, 55vh);
+  overflow-y: auto;
+  padding-right: .15rem;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  width: 100%;
+  padding: .45rem .55rem;
+  border: 1px solid #26334d;
+  border-radius: .5rem;
+  background: #0e1829;
+  color: #dbe7f8;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.history-item:hover { background: #132139; border-color: #38bdf8; color: #fff; }
+.history-item.is-current { background: #122a44; border-color: #38bdf8; }
+.history-item.is-future { opacity: .55; }
+.history-item-dot {
+  flex: none;
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: #475569;
+}
+.history-item.is-current .history-item-dot { background: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.18); }
+.history-item-copy { display: flex; flex-direction: column; gap: .08rem; min-width: 0; }
+.history-item-copy b { font-size: .7rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-item-copy small { font-size: .58rem; color: #879ab8; }
+.history-empty { padding: .8rem; border: 1px dashed #26334d; border-radius: .5rem; color: #879ab8; font-size: .68rem; text-align: center; }
+
 /* ===== PARTE FANTASMA ===== */
 /* Una parte a valle di una parte "Da fare" resta quasi trasparente, senza
    priorità né stato, finché la parte precedente non passa a In corso o Fatto.
