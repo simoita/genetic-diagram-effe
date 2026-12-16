@@ -46,6 +46,9 @@ let lastLocalChangeAt = Date.parse(localStorage.getItem('cascade_local_updated_a
 
 // Metadati di sincronizzazione: non fanno parte del documento visibile.
 let syncShadow = null;              // ultima fotografia confrontata con appState
+let lastRemoteUpdatedAt = null;     // ultimo updated_at del cloud allineato
+let localCloudDirty = false;        // modifiche locali non ancora scrittu su Supabase
+let localChangeVersion = 0;         // versione locale per non perdere salvataggi concorrenti
 let cloudSyncRunning = false;
 let cloudSyncQueued = false;
 let realtimeWasSubscribed = false;
@@ -198,6 +201,7 @@ function stableStringify(value) {
 
 function safeClone(value) {
   if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object') return value;
   try { return JSON.parse(JSON.stringify(value)); } catch (e) { return value; }
 }
 
@@ -530,6 +534,7 @@ function teardownCloud() {
   try { if (presenceChannel && supabaseClient) supabaseClient.removeChannel(presenceChannel); } catch (e) {}
   cloudChannel = null;
   presenceChannel = null;
+  lastRemoteUpdatedAt = null;
   realtimeReady = false;
   realtimeWasSubscribed = false;
   activeUsers = [];
@@ -589,41 +594,45 @@ function isEntityArrayKey(key, value) {
   return value.every(isEntityRecord);
 }
 
+function isEntityArrayValue(key, value) {
+  return Array.isArray(value) && CLOUD_ENTITY_KEYS.has(key) && value.every(isEntityRecord);
+}
+
 function pathKey(path) {
   const i = path.lastIndexOf('/');
   return i === -1 ? path : path.slice(i + 1);
 }
 
-// Visita tutti i path sincronizzabili: entita' e foglie.
-function walkSyncValue(value, path, key, visitor) {
-  if (Array.isArray(value)) {
-    if (isEntityArrayKey(key, value)) {
-      value.forEach(entity => {
-        if (!isEntityRecord(entity)) return;
-        const entityPath = path + '/' + entity.id;
-        visitor(entityPath, entity);
-        Object.keys(entity).forEach(k => {
-          if (k === 'id' || CLOUD_DERIVED_KEYS.has(k)) return;
-          walkSyncValue(entity[k], entityPath + '/' + k, k, visitor);
-        });
+// Materializza solo gli orologi delle entita' (una per pagina/fase/zona/
+// modifica/parte) e dei valori globali. I campi ereditano l'orologio
+// dell'entita' a cui appartengono: molto meno JSON e molta meno RAM.
+function materializeClocksInEntity(entity, entityPath, defaultStamp, clocks) {
+  if (!clocks[entityPath]) clocks[entityPath] = defaultStamp;
+  Object.keys(entity).forEach(k => {
+    if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const value = entity[k];
+    if (isEntityArrayValue(k, value)) {
+      value.forEach(child => {
+        if (isEntityRecord(child)) materializeClocksInEntity(child, entityPath + '/' + k + '/' + child.id, defaultStamp, clocks);
       });
-      return;
     }
-    visitor(path, value);
-    return;
-  }
-  if (isPlainObject(value)) {
-    const keys = Object.keys(value);
-    if (!keys.length) { visitor(path, value); return; }
-    keys.forEach(k => {
-      if (k === '__sync') return;
-      if (path === '' && k === 'activePageIndex') return;
-      if (CLOUD_DERIVED_KEYS.has(k)) return;
-      walkSyncValue(value[k], path ? path + '/' + k : k, k, visitor);
-    });
-    return;
-  }
-  visitor(path, value);
+  });
+}
+
+function materializeMissingClocksInMeta(state, meta, defaultStamp) {
+  const clocks = meta.clocks;
+  if (!isPlainObject(state)) return;
+  Object.keys(state).forEach(k => {
+    if (k === '__sync' || k === 'activePageIndex' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const value = state[k];
+    if (isEntityArrayValue(k, value)) {
+      value.forEach(entity => {
+        if (isEntityRecord(entity)) materializeClocksInEntity(entity, k + '/' + entity.id, defaultStamp, clocks);
+      });
+    } else if (value !== undefined && !clocks[k]) {
+      clocks[k] = defaultStamp;
+    }
+  });
 }
 
 function materializeMissingClocks(state, defaultStamp) {
@@ -633,9 +642,7 @@ function materializeMissingClocks(state, defaultStamp) {
   const meta = state.__sync;
   if (!meta.clocks) meta.clocks = {};
   if (!meta.tombs) meta.tombs = {};
-  walkSyncValue(state, '', '', (path) => {
-    if (path && !meta.clocks[path]) meta.clocks[path] = defaultStamp;
-  });
+  materializeMissingClocksInMeta(state, meta, defaultStamp);
   return meta;
 }
 
@@ -646,9 +653,7 @@ function stampValue(value, path, key, stamp, clocks) {
         if (!isEntityRecord(entity)) return;
         stampEntitySubtree(entity, path + '/' + entity.id, stamp, clocks);
       });
-      return;
     }
-    clocks[path] = stamp;
     return;
   }
   if (isPlainObject(value)) {
@@ -656,21 +661,105 @@ function stampValue(value, path, key, stamp, clocks) {
       if (k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
       stampValue(value[k], path + '/' + k, k, stamp, clocks);
     });
-    return;
   }
-  clocks[path] = stamp;
 }
 
 function stampEntitySubtree(entity, entityPath, stamp, clocks) {
   clocks[entityPath] = stamp;
   Object.keys(entity).forEach(k => {
-    if (k === 'id' || CLOUD_DERIVED_KEYS.has(k)) return;
+    if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
     stampValue(entity[k], entityPath + '/' + k, k, stamp, clocks);
   });
 }
 
-// Diff tra due versioni dello stato: entita' aggiunte/rimosse e foglie cambiate.
-function diffSyncValue(oldVal, newVal, path, key, ops) {
+function isEntityClockPath(path) {
+  const i = path.lastIndexOf('/');
+  if (i <= 0) return false;
+  const prev = path.lastIndexOf('/', i - 1);
+  const key = prev < 0 ? path.slice(0, i) : path.slice(prev + 1, i);
+  return CLOUD_ENTITY_KEYS.has(key);
+}
+
+// Elimina gli orologi dei campi identici all'orologio dell'entita': il campo
+// eredita gia' quel valore, quindi la copia e' solo peso inutile.
+function compactSyncMetaMaps(clocks) {
+  if (!isPlainObject(clocks)) return 0;
+  let removed = 0;
+  Object.keys(clocks).forEach(path => {
+    if (isEntityClockPath(path)) return;
+    const stamp = clocks[path];
+    let p = path;
+    let i = p.lastIndexOf('/');
+    while (i > 0) {
+      p = p.slice(0, i);
+      const ancestor = clocks[p];
+      if (ancestor && compareStamps(ancestor, stamp) === 0) {
+        delete clocks[path];
+        removed++;
+        break;
+      }
+      i = p.lastIndexOf('/');
+    }
+  });
+  return removed;
+}
+
+function compactSyncMeta(state) {
+  if (!state || !state.__sync || !isPlainObject(state.__sync.clocks)) return 0;
+  return compactSyncMetaMaps(state.__sync.clocks);
+}
+
+// Copia leggera per il confronto locale: esclude i derivati e riusa i
+// sottoalberi invariati tra un salvataggio e l'altro.
+function cloneShadowValue(value, key) {
+  if (value === undefined || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    if (isEntityArrayValue(key, value)) return value.map(e => isEntityRecord(e) ? cloneShadowEntity(e) : cloneShadowValue(e));
+    return value.map(v => cloneShadowValue(v));
+  }
+  const out = {};
+  Object.keys(value).forEach(k => {
+    if (k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const v = value[k];
+    if (v !== undefined) out[k] = cloneShadowValue(v, k);
+  });
+  return out;
+}
+
+function cloneShadowEntity(entity) {
+  const out = {};
+  Object.keys(entity).forEach(k => {
+    if (k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const v = entity[k];
+    if (v !== undefined) out[k] = cloneShadowValue(v, k);
+  });
+  return out;
+}
+
+function buildSyncShadow(state) {
+  const out = {};
+  if (!state || typeof state !== 'object') return out;
+  Object.keys(state).forEach(k => {
+    if (k === '__sync' || k === 'activePageIndex' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const value = state[k];
+    if (value === undefined) return;
+    if (isEntityArrayValue(k, value)) out[k] = value.map(e => isEntityRecord(e) ? cloneShadowEntity(e) : cloneShadowValue(e));
+    else out[k] = cloneShadowValue(value, k);
+  });
+  return out;
+}
+
+function syncLeafEqual(a, b) {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a === null || b === null) return false;
+  if (typeof a !== 'object' && typeof b !== 'object') return false;
+  try { return stableStringify(a) === stableStringify(b); } catch (e) { return false; }
+}
+
+// Confronta lo stato con la fotografia precedente e aggiorna la fotografia
+// riusando i sottoalberi invariati: nessuna copia completa a ogni salvataggio.
+function diffAndRefreshSyncValue(oldVal, newVal, path, key, ops) {
+  if (oldVal === undefined && newVal === undefined) return undefined;
   const oldIsArray = Array.isArray(oldVal);
   const newIsArray = Array.isArray(newVal);
   const entityArray = (oldIsArray || newIsArray) &&
@@ -681,41 +770,86 @@ function diffSyncValue(oldVal, newVal, path, key, ops) {
     const newList = newIsArray ? newVal.filter(isEntityRecord) : [];
     const oldMap = new Map(oldList.map(e => [e.id, e]));
     const newMap = new Map(newList.map(e => [e.id, e]));
-
     oldMap.forEach((entity, id) => {
       if (!newMap.has(id)) ops.removals.push(path + '/' + id);
     });
-    newMap.forEach((entity, id) => {
-      const entityPath = path + '/' + id;
-      if (!oldMap.has(id)) {
-        ops.adds.push({ path: entityPath, value: safeClone(entity) });
-        return;
+    let changed = false;
+    const outList = newList.map(entity => {
+      const entityPath = path + '/' + entity.id;
+      const oldEntity = oldMap.get(entity.id);
+      if (!oldEntity) {
+        ops.adds.push({ path: entityPath, value: entity });
+        changed = true;
+        return cloneShadowEntity(entity);
       }
-      const oldEntity = oldMap.get(id);
-      const keys = new Set([...Object.keys(oldEntity), ...Object.keys(entity)]);
-      keys.forEach(k => {
-        if (k === 'id' || CLOUD_DERIVED_KEYS.has(k)) return;
-        diffSyncValue(oldEntity[k], entity[k], entityPath + '/' + k, k, ops);
+      const outEntity = {};
+      let entityChanged = false;
+      Object.keys(entity).forEach(k => {
+        if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+        const fieldPath = entityPath + '/' + k;
+        const oldChild = oldEntity[k];
+        if (entity[k] === undefined) return;
+        const exists = Object.prototype.hasOwnProperty.call(oldEntity, k);
+        const next = diffAndRefreshSyncValue(oldChild, entity[k], fieldPath, k, ops);
+        if (!exists || next !== oldChild) entityChanged = true;
+        if (next !== undefined) outEntity[k] = next;
       });
+      Object.keys(oldEntity).forEach(k => {
+        if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+        if ((!Object.prototype.hasOwnProperty.call(entity, k) || entity[k] === undefined) && oldEntity[k] !== undefined) {
+          ops.removals.push(entityPath + '/' + k);
+          entityChanged = true;
+        }
+      });
+      if (!entityChanged) return oldEntity;
+      changed = true;
+      const refreshed = { id: oldEntity.id };
+      Object.keys(entity).forEach(k => {
+        if (k === 'id' || k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+        if (Object.prototype.hasOwnProperty.call(outEntity, k)) refreshed[k] = outEntity[k];
+        else if (entity[k] !== undefined) refreshed[k] = cloneShadowValue(entity[k], k);
+      });
+      return refreshed;
     });
-    return;
+    if (!changed && oldIsArray && oldVal.length === outList.length) {
+      let same = true;
+      for (let i = 0; i < outList.length; i++) {
+        if (outList[i] !== oldVal[i]) { same = false; break; }
+      }
+      if (same) return oldVal;
+    }
+    return outList;
   }
 
-  if (oldVal === undefined && newVal === undefined) return;
   if (isPlainObject(oldVal) && isPlainObject(newVal)) {
     const keys = new Set([...Object.keys(oldVal), ...Object.keys(newVal)]);
+    const out = {};
+    let changed = false;
     keys.forEach(k => {
-      if (CLOUD_DERIVED_KEYS.has(k)) return;
-      diffSyncValue(oldVal[k], newVal[k], path + '/' + k, k, ops);
+      if (k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
+      const hasNew = Object.prototype.hasOwnProperty.call(newVal, k) && newVal[k] !== undefined;
+      const oldChild = oldVal[k];
+      const childPath = path ? path + '/' + k : k;
+      if (!hasNew) {
+        if (oldChild !== undefined) {
+          ops.removals.push(childPath);
+          changed = true;
+        }
+        return;
+      }
+      const next = diffAndRefreshSyncValue(oldChild, newVal[k], childPath, k, ops);
+      if (next !== oldChild || !Object.prototype.hasOwnProperty.call(oldVal, k)) changed = true;
+      if (next !== undefined) out[k] = next;
     });
-    return;
+    return changed ? out : oldVal;
   }
-  if (stableStringify(oldVal) === stableStringify(newVal)) return;
   if (newVal === undefined) {
-    ops.removals.push(path);
-    return;
+    if (oldVal !== undefined) ops.removals.push(path);
+    return undefined;
   }
-  ops.changes.push({ path, value: safeClone(newVal) });
+  if (syncLeafEqual(oldVal, newVal)) return oldVal;
+  ops.changes.push({ path });
+  return cloneShadowValue(newVal, key);
 }
 
 function captureLocalChanges() {
@@ -730,18 +864,27 @@ function captureLocalChanges() {
   if (!syncShadow) {
     const stamp = [lastLocalChangeAt || Date.now(), 0, CLOUD_USER_ID];
     materializeMissingClocks(appState, stamp);
+    compactSyncMeta(appState);
     observeMetaClocks(meta);
-    syncShadow = safeClone(appState);
+    syncShadow = buildSyncShadow(appState);
     return 0;
   }
 
   const ops = { adds: [], removals: [], changes: [] };
+  const refreshed = {};
   const keys = new Set([...Object.keys(syncShadow), ...Object.keys(appState)]);
   keys.forEach(k => {
-    if (k === '__sync' || k === 'activePageIndex') return;
-    if (CLOUD_DERIVED_KEYS.has(k)) return;
-    diffSyncValue(syncShadow[k], appState[k], k, k, ops);
+    if (k === '__sync' || k === 'activePageIndex' || CLOUD_DERIVED_KEYS.has(k)) return;
+    const oldVal = syncShadow[k];
+    const newVal = appState[k];
+    if (newVal === undefined) {
+      if (oldVal !== undefined) ops.removals.push(k);
+      return;
+    }
+    const next = diffAndRefreshSyncValue(oldVal, newVal, k, k, ops);
+    if (next !== undefined) refreshed[k] = next;
   });
+  syncShadow = refreshed;
 
   let count = 0;
   ops.adds.forEach(({ path, value }) => {
@@ -760,8 +903,10 @@ function captureLocalChanges() {
     count++;
   });
 
-  observeMetaClocks(meta);
-  syncShadow = safeClone(appState);
+  if (count > 0) {
+    localChangeVersion++;
+    localCloudDirty = true;
+  }
   return count;
 }
 
@@ -776,8 +921,9 @@ function prepareLocalStateAfterLoad() {
     ? [0, 0, CLOUD_USER_ID]
     : [lastLocalChangeAt || Date.now(), 0, CLOUD_USER_ID];
   materializeMissingClocks(appState, defaultStamp);
+  compactSyncMeta(appState);
   observeMetaClocks(meta);
-  syncShadow = safeClone(appState);
+  syncShadow = buildSyncShadow(appState);
 }
 
 function diagramForExport(state) {
@@ -788,18 +934,31 @@ function diagramForExport(state) {
 
 // ===== MERGE PER CAMPO =====
 
-function prepareSyncStateForMerge(state, fallbackStamp, prefix) {
-  const hadMeta = !!state.__sync;
-  if (!state.__sync || typeof state.__sync !== 'object') {
-    state.__sync = { v: CLOUD_SYNC_VERSION, clocks: {}, tombs: {} };
+function cloneSyncMeta(meta) {
+  const out = { v: CLOUD_SYNC_VERSION, clocks: {}, tombs: {} };
+  if (meta && typeof meta === 'object') {
+    if (meta.v) out.v = meta.v;
+    if (isPlainObject(meta.clocks)) Object.keys(meta.clocks).forEach(k => { out.clocks[k] = meta.clocks[k]; });
+    if (isPlainObject(meta.tombs)) Object.keys(meta.tombs).forEach(k => { out.tombs[k] = meta.tombs[k]; });
   }
-  const meta = state.__sync;
-  if (!meta.clocks) meta.clocks = {};
-  if (!meta.tombs) meta.tombs = {};
+  return out;
+}
+
+function prepareSyncMetaForState(state, fallbackStamp, prefix) {
+  const hadMeta = !!(state && state.__sync);
+  const meta = cloneSyncMeta(state && state.__sync);
   const hasClocks = Object.keys(meta.clocks).length > 0;
   const defaultStamp = (hadMeta && hasClocks) ? [0, 0, prefix] : fallbackStamp;
-  materializeMissingClocks(state, defaultStamp);
+  materializeMissingClocksInMeta(state, meta, defaultStamp);
+  compactSyncMetaMaps(meta.clocks);
+  observeMetaClocks(meta);
   return { meta, defaultStamp };
+}
+
+function prepareSyncStateForMerge(state, fallbackStamp, prefix) {
+  const prepared = prepareSyncMetaForState(state, fallbackStamp, prefix);
+  state.__sync = prepared.meta;
+  return prepared;
 }
 
 function mergeClockMaps(a, b) {
@@ -809,28 +968,48 @@ function mergeClockMaps(a, b) {
   return out;
 }
 
-function entityClockFromMeta(meta, entityPath, defaultStamp) {
-  let stamp = meta.clocks[entityPath] || defaultStamp;
-  const prefix = entityPath + '/';
-  Object.keys(meta.clocks).forEach(k => {
-    if (k.startsWith(prefix)) stamp = maxStamp(stamp, meta.clocks[k]);
+function clockFromMeta(clocks, path, fallback) {
+  let p = path;
+  while (p) {
+    const stamp = clocks[p];
+    if (stamp) return stamp;
+    const i = p.lastIndexOf('/');
+    if (i < 0) break;
+    p = p.slice(0, i);
+  }
+  return fallback;
+}
+
+// Massimo orologio per ogni entita' (include i discendenti): O(K) una volta
+// per merge invece di scansionare tutti gli orologi per ogni entita'.
+function buildEntityMaxClockMap(meta) {
+  const map = new Map();
+  const clocks = meta && meta.clocks ? meta.clocks : {};
+  Object.keys(clocks).forEach(path => {
+    const stamp = clocks[path];
+    if (!stamp) return;
+    let p = path;
+    while (p) {
+      const current = map.get(p);
+      if (!current || compareStamps(stamp, current) > 0) map.set(p, stamp);
+      const i = p.lastIndexOf('/');
+      if (i < 0) break;
+      p = p.slice(0, i);
+    }
   });
-  return stamp;
+  return map;
 }
 
 function mergeDiagrams(localState, localUpdatedAt, remoteState, remoteUpdatedAt) {
-  const localRaw = safeClone(localState);
-  const remoteRaw = safeClone(remoteState);
-  const local = safeClone(localState);
-  const remote = safeClone(remoteState);
-
   const localFallback = [Date.parse(localUpdatedAt || '') || lastLocalChangeAt || Date.now(), 0, CLOUD_USER_ID];
   const remoteFallback = [Date.parse(remoteUpdatedAt || '') || 0, 0, 'remote'];
-  const localPrepared = prepareSyncStateForMerge(local, localFallback, CLOUD_USER_ID);
-  const remotePrepared = prepareSyncStateForMerge(remote, remoteFallback, 'remote');
+  const localPrepared = prepareSyncMetaForState(localState, localFallback, CLOUD_USER_ID);
+  const remotePrepared = prepareSyncMetaForState(remoteState, remoteFallback, 'remote');
 
   const localMeta = localPrepared.meta;
   const remoteMeta = remotePrepared.meta;
+  const localMaxClocks = buildEntityMaxClockMap(localMeta);
+  const remoteMaxClocks = buildEntityMaxClockMap(remoteMeta);
   const ctx = {
     localClocks: localMeta.clocks,
     remoteClocks: remoteMeta.clocks,
@@ -838,23 +1017,27 @@ function mergeDiagrams(localState, localUpdatedAt, remoteState, remoteUpdatedAt)
     remoteTombs: remoteMeta.tombs,
     localDefault: localPrepared.defaultStamp,
     remoteDefault: remotePrepared.defaultStamp,
-    localClock(path) { return this.localClocks[path] || this.localDefault; },
-    remoteClock(path) { return this.remoteClocks[path] || this.remoteDefault; },
-    localEntityClock(path) { return entityClockFromMeta(localMeta, path, this.localDefault); },
-    remoteEntityClock(path) { return entityClockFromMeta(remoteMeta, path, this.remoteDefault); }
+    localClock(path) { return clockFromMeta(this.localClocks, path, this.localDefault); },
+    remoteClock(path) { return clockFromMeta(this.remoteClocks, path, this.remoteDefault); },
+    localEntityClock(path) { return this.localMaxClocks.get(path) || this.localClocks[path] || this.localDefault; },
+    remoteEntityClock(path) { return this.remoteMaxClocks.get(path) || this.remoteClocks[path] || this.remoteDefault; }
   };
+  ctx.localMaxClocks = localMaxClocks;
+  ctx.remoteMaxClocks = remoteMaxClocks;
 
-  const merged = mergeValue(local, remote, '', ctx);
+  // Nessuna copia completa degli stati: il merge costruisce solo il risultato.
+  const merged = mergeValue(localState, remoteState, '', ctx);
   merged.__sync = {
     v: CLOUD_SYNC_VERSION,
     clocks: mergeClockMaps(localMeta.clocks, remoteMeta.clocks),
     tombs: mergeClockMaps(localMeta.tombs, remoteMeta.tombs)
   };
+  compactSyncMetaMaps(merged.__sync.clocks);
 
   return {
     state: merged,
-    localChanged: syncComparable(merged) !== syncComparable(localRaw),
-    remoteChanged: syncStorageComparable(merged) !== syncStorageComparable(remoteRaw)
+    localChanged: !syncStateEqual(merged, localState, { ignoreSync: true, ignoreActive: true, ignoreDerived: true }),
+    remoteChanged: !syncStateEqual(merged, remoteState, { ignoreActive: true, ignoreDerived: true })
   };
 }
 
@@ -884,6 +1067,7 @@ function mergeValue(localVal, remoteVal, path, ctx) {
     return safeClone(localVal);
   }
 
+  if (localVal === remoteVal) return localVal;
   if (isPlainObject(localVal) && isPlainObject(remoteVal)) {
     return mergeObject(localVal, remoteVal, path, ctx);
   }
@@ -952,23 +1136,41 @@ function mergeEntityArray(localArr, remoteArr, path, ctx) {
   return out;
 }
 
-function stripDerivedForCompare(value) {
-  if (Array.isArray(value)) return value.map(stripDerivedForCompare);
-  if (isPlainObject(value)) {
-    const out = {};
-    Object.keys(value).sort().forEach(k => {
-      if (k === '__sync' || CLOUD_DERIVED_KEYS.has(k)) return;
-      out[k] = stripDerivedForCompare(value[k]);
-    });
-    return out;
+// Confronto profondo senza creare stringhe o copie giganti dello stato.
+function syncStateEqual(a, b, opts) {
+  const options = opts || {};
+  const skipSync = !!options.ignoreSync;
+  const skipActive = !!options.ignoreActive;
+  const skipDerived = !!options.ignoreDerived;
+  function equal(x, y, path) {
+    if (x === y) return true;
+    if (x === undefined || y === undefined || x === null || y === null) return false;
+    const xIsArray = Array.isArray(x);
+    const yIsArray = Array.isArray(y);
+    if (xIsArray || yIsArray) {
+      if (!xIsArray || !yIsArray || x.length !== y.length) return false;
+      for (let i = 0; i < x.length; i++) {
+        if (!equal(x[i], y[i], path + '/' + i)) return false;
+      }
+      return true;
+    }
+    if (isPlainObject(x) && isPlainObject(y)) {
+      const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+      for (const k of keys) {
+        if (skipDerived && CLOUD_DERIVED_KEYS.has(k)) continue;
+        if (skipSync && k === '__sync') continue;
+        if (skipActive && path === '' && k === 'activePageIndex') continue;
+        const xv = x[k];
+        const yv = y[k];
+        if (xv === undefined && yv === undefined) continue;
+        if (xv === undefined || yv === undefined) return false;
+        if (!equal(xv, yv, path ? path + '/' + k : k)) return false;
+      }
+      return true;
+    }
+    return false;
   }
-  return value;
-}
-
-function syncComparable(state) {
-  const copy = stripDerivedForCompare(state);
-  if (isPlainObject(copy)) delete copy.activePageIndex;
-  return stableStringify(copy);
+  return equal(a, b, '');
 }
 
 // Esposto per i test automatici del merge.
@@ -977,28 +1179,10 @@ window.__cascadeSyncMeta = () => appState && appState.__sync ? appState.__sync :
 
 // ===== APPLICAZIONE DELLO STATO MERGIATO =====
 
-function syncStorageComparable(state) {
-  const copy = safeClone(state) || {};
-  delete copy.activePageIndex;
-  const clean = value => {
-    if (Array.isArray(value)) return value.map(clean);
-    if (isPlainObject(value)) {
-      const out = {};
-      Object.keys(value).sort().forEach(k => {
-        if (CLOUD_DERIVED_KEYS.has(k)) return;
-        out[k] = clean(value[k]);
-      });
-      return out;
-    }
-    return value;
-  };
-  return stableStringify(clean(copy));
-}
-
 function adoptLocalState(merged, options) {
   if (!merged || !Array.isArray(merged.pages) || merged.pages.length === 0) return false;
   const opts = options || {};
-  const previousComparable = syncComparable(appState);
+  const previousState = appState;
   appState = merged;
   alignParamNamesAcrossParts(appState);
   ensureAccessUsers();
@@ -1012,7 +1196,7 @@ function adoptLocalState(merged, options) {
     appState.tableParamNames = DEFAULT_TABLE_PARAM_NAMES.slice();
   }
 
-  syncShadow = safeClone(appState);
+  syncShadow = buildSyncShadow(appState);
   // I nomi file vengono normalizzati dopo la fotografia del merge: le
   // eventuali correzioni locali (blocco e unicità) restano da sincronizzare.
   ensurePartFileNames();
@@ -1022,7 +1206,7 @@ function adoptLocalState(merged, options) {
     localStorage.setItem('cascade_local_updated_at', opts.updatedAt || new Date().toISOString());
   } catch (e) {}
 
-  const changed = syncComparable(appState) !== previousComparable;
+  const changed = !syncStateEqual(appState, previousState, { ignoreSync: true, ignoreActive: true, ignoreDerived: true });
   if (changed) {
     renderTabs();
     renderDiagram();
@@ -1147,11 +1331,19 @@ async function connectCloud(force, options) {
   }
 }
 
+function sameRemoteTimestamp(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  return Number.isFinite(ta) && Number.isFinite(tb) && ta === tb;
+}
+
 async function insertCloudState(state) {
   const nowIso = new Date().toISOString();
   const { error } = await supabaseClient.from('diagrams').insert({
     id: CLOUD_DIAGRAM_ID,
-    name: (getCurrentPage() && getCurrentPage().name) || CLOUD_DIAGRAM_NAME,
+    name: (state.pages && state.pages[0] && state.pages[0].name) || CLOUD_DIAGRAM_NAME,
     state: state,
     updated_at: nowIso
   });
@@ -1159,6 +1351,7 @@ async function insertCloudState(state) {
     if (error.code === '23505') { cloudSyncQueued = true; return false; }
     throw error;
   }
+  lastRemoteUpdatedAt = nowIso;
   return true;
 }
 
@@ -1175,13 +1368,54 @@ async function writeCloudStateCas(state, expectedUpdatedAt) {
   if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt);
   const { data, error } = await query.select('id,updated_at');
   if (error) throw error;
-  return !!(data && data.length > 0);
+  if (!data || !data.length) return false;
+  lastRemoteUpdatedAt = (data[0] && data[0].updated_at) || nowIso;
+  return true;
 }
 
 async function cloudSyncOnce(force) {
   if (!supabaseClient || !supabaseConfig) return false;
   const generation = cloudGeneration;
+  const versionAtStart = localChangeVersion;
   captureLocalChanges();
+
+  // Percorso rapido: si invia solo lo stato locale con una UPDATE condizionata
+  // sull'ultimo updated_at conosciuto. Niente download, cloni o merge completi
+  // finche' nessun altro collaboratore ha scritto nel frattempo.
+  if (!force && lastRemoteUpdatedAt && !localDocWasBlank) {
+    if (localCloudDirty) {
+      const ok = await writeCloudStateCas(appState, lastRemoteUpdatedAt);
+      if (generation !== cloudGeneration) return false;
+      if (ok) {
+        if (localChangeVersion === versionAtStart) localCloudDirty = false;
+        setSyncStatus('online', 'Salvato');
+        return true;
+      }
+    } else {
+      const { data: metaRow, error: metaError } = await supabaseClient
+        .from('diagrams')
+        .select('updated_at')
+        .eq('id', CLOUD_DIAGRAM_ID)
+        .maybeSingle();
+      if (generation !== cloudGeneration) return false;
+      if (metaError) throw metaError;
+      if (!metaRow) {
+        const ok = await insertCloudState(appState);
+        if (generation !== cloudGeneration) return false;
+        if (!ok) return false;
+        if (localChangeVersion === versionAtStart) localCloudDirty = false;
+        localDocWasBlank = false;
+        setSyncStatus('online', 'Salvato');
+        return true;
+      }
+      if (sameRemoteTimestamp(metaRow.updated_at, lastRemoteUpdatedAt)) {
+        if (localChangeVersion === versionAtStart) localCloudDirty = false;
+        setSyncStatus('online', 'Salvato');
+        return true;
+      }
+      // Il cloud e' cambiato: si passa al confronto completo qui sotto.
+    }
+  }
 
   const { data, error } = await supabaseClient
     .from('diagrams')
@@ -1195,6 +1429,7 @@ async function cloudSyncOnce(force) {
     const ok = await insertCloudState(appState);
     if (generation !== cloudGeneration) return false;
     if (!ok) return false;
+    if (localChangeVersion === versionAtStart) localCloudDirty = false;
     localDocWasBlank = false;
     setSyncStatus('online', 'Salvato');
     return true;
@@ -1202,11 +1437,13 @@ async function cloudSyncOnce(force) {
 
   const remoteState = data.state;
   const remoteUpdatedAt = data.updated_at;
+  lastRemoteUpdatedAt = remoteUpdatedAt;
 
   if (!isValidDiagramState(remoteState)) {
     const ok = await writeCloudStateCas(appState, remoteUpdatedAt);
     if (generation !== cloudGeneration) return false;
     if (!ok) { cloudSyncQueued = true; return false; }
+    if (localChangeVersion === versionAtStart) localCloudDirty = false;
     localDocWasBlank = false;
     setSyncStatus('online', 'Salvato');
     return true;
@@ -1218,11 +1455,12 @@ async function cloudSyncOnce(force) {
     prepareSyncStateForMerge(remoteCopy, [Date.parse(remoteUpdatedAt || '') || 0, 0, 'remote'], 'remote');
     adoptLocalState(remoteCopy, { updatedAt: remoteUpdatedAt, status: 'Aggiornato' });
     localDocWasBlank = false;
-    if (syncStorageComparable(remoteCopy) !== syncStorageComparable(remoteState)) {
+    if (!syncStateEqual(remoteCopy, remoteState, { ignoreActive: true, ignoreDerived: true })) {
       const ok = await writeCloudStateCas(remoteCopy, remoteUpdatedAt);
       if (generation !== cloudGeneration) return false;
       if (!ok) { cloudSyncQueued = true; return false; }
     }
+    if (localChangeVersion === versionAtStart) localCloudDirty = false;
     setSyncStatus('online', 'Cloud connesso');
     return true;
   }
@@ -1231,16 +1469,17 @@ async function cloudSyncOnce(force) {
   if (generation !== cloudGeneration) return false;
 
   const changed = adoptLocalState(result.state, { updatedAt: remoteUpdatedAt });
-  const remoteNeedsWrite = syncStorageComparable(result.state) !== syncStorageComparable(remoteState);
 
-  if (remoteNeedsWrite) {
+  if (result.remoteChanged) {
     const ok = await writeCloudStateCas(result.state, remoteUpdatedAt);
     if (generation !== cloudGeneration) return false;
     if (!ok) { cloudSyncQueued = true; return false; }
+    if (localChangeVersion === versionAtStart) localCloudDirty = false;
     setSyncStatus('online', 'Salvato');
     return true;
   }
 
+  if (localChangeVersion === versionAtStart) localCloudDirty = false;
   setSyncStatus('online', changed ? 'Aggiornato' : (force ? 'Cloud connesso' : 'Salvato'));
   return true;
 }
@@ -1294,6 +1533,8 @@ function scheduleCloudSave() {
 function receiveRemoteState(state, updatedAt, silent) {
   if (!isValidDiagramState(state)) return false;
   if (!supabaseClient) return false;
+  if (lastRemoteUpdatedAt && sameRemoteTimestamp(updatedAt, lastRemoteUpdatedAt)) return false;
+  const versionAtStart = localChangeVersion;
   captureLocalChanges();
   const result = mergeDiagrams(appState, lastLocalChangeAt, state, updatedAt);
   const changed = adoptLocalState(result.state, {
@@ -1301,22 +1542,32 @@ function receiveRemoteState(state, updatedAt, silent) {
     status: result.localChanged ? 'Aggiornato' : null,
     toast: !silent
   });
+  lastRemoteUpdatedAt = updatedAt;
   if (result.localChanged) setSyncStatus('online', 'Aggiornato');
-  if (result.remoteChanged && !cloudSyncRunning && !cloudSaveTimer) {
-    scheduleCloudSave();
+  if (result.remoteChanged) {
+    localCloudDirty = true;
+    if (!cloudSaveTimer) {
+      if (cloudSyncRunning) cloudSyncQueued = true;
+      else scheduleCloudSave();
+    }
+  } else if (localChangeVersion === versionAtStart) {
+    localCloudDirty = false;
   }
   return changed;
 }
 
 function queueRemoteState(state, updatedAt) {
   if (!isValidDiagramState(state)) return;
+  if (lastRemoteUpdatedAt && sameRemoteTimestamp(updatedAt, lastRemoteUpdatedAt)) return;
   pendingRemoteState = { state, updatedAt };
   if (remoteApplyTimer) clearTimeout(remoteApplyTimer);
   remoteApplyTimer = setTimeout(() => {
     remoteApplyTimer = null;
     const pending = pendingRemoteState;
     pendingRemoteState = null;
-    if (pending) receiveRemoteState(pending.state, pending.updatedAt, false);
+    if (!pending) return;
+    if (lastRemoteUpdatedAt && sameRemoteTimestamp(pending.updatedAt, lastRemoteUpdatedAt)) return;
+    receiveRemoteState(pending.state, pending.updatedAt, false);
   }, 120);
 }
 
@@ -1333,7 +1584,10 @@ function setupRealtime() {
       { event: '*', schema: 'public', table: 'diagrams', filter: 'id=eq.' + CLOUD_DIAGRAM_ID },
       (payload) => {
         const row = payload && payload.new;
-        if (row && row.id === CLOUD_DIAGRAM_ID && row.state) queueRemoteState(row.state, row.updated_at);
+        if (!row || row.id !== CLOUD_DIAGRAM_ID || !row.state) return;
+        // Ignora subito l'eco del proprio salvataggio (evita merge e RAM inutili).
+        if (lastRemoteUpdatedAt && sameRemoteTimestamp(row.updated_at, lastRemoteUpdatedAt)) return;
+        queueRemoteState(row.state, row.updated_at);
       })
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') {
