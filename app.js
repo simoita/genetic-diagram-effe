@@ -2216,6 +2216,46 @@ function createConnectionsFromPreviousPhases(pg, targetBoxId){
   connectLevelToBox(pg, prevPhase.levels[prevPhase.levels.length-1], tgtBox);
 }
 function deleteBox(bid){ const pg=getCurrentPage(); for(let pi=1;pi<pg.phases.length;pi++){ const ph=pg.phases[pi]; for(const lv of ph.levels){ const i=lv.boxes.findIndex(b=>b.id===bid); if(i!==-1){ lv.boxes.splice(i,1); pg.connections=pg.connections.filter(c=>c.srcBoxId!==bid&&c.targetBoxId!==bid); pruneAndRebuild(pg); saveAppState(); renderDiagram(); return } } } }
+// Riordino zone nella fase: si puo' scambiare una zona "Da fare" con la
+// zona adiacente solo se anche questa e' "Da fare". Cosi' un blocco di zone
+// ancora da fare (2, 3 o 4 di fila) si puo' riordinare finche' non incontra
+// una zona In corso, Fatto o Fallita.
+function moveLevelInPhase(pid, lid, dir){
+  const pg=getCurrentPage();
+  if(!pg || !Array.isArray(pg.phases)) return;
+  const phaseIdx=pg.phases.findIndex(p=>p.id===pid);
+  if(phaseIdx<=0) return;
+  const ph=pg.phases[phaseIdx];
+  const levels=ph.levels||[];
+  const i=levels.findIndex(l=>l.id===lid);
+  const j=i+dir;
+  if(i<0 || j<0 || j>=levels.length) return;
+  const moving=levels[i], other=levels[j];
+  if(normalizeStatus(moving.status)!=='todo' || normalizeStatus(other.status)!=='todo'){
+    showToast('Puoi spostare una zona solo accanto a un\'altra zona ancora Da fare','error');
+    return;
+  }
+  const prevLevel=i>0 ? levels[i-1] : (pg.phases[phaseIdx-1] && pg.phases[phaseIdx-1].levels.length ? pg.phases[phaseIdx-1].levels[pg.phases[phaseIdx-1].levels.length-1] : null);
+  // Dopo lo scambio la zona che sale in posizione i deve poter ricevere le
+  // parti dalla zona precedente; e quella che scende deve avere box a monte.
+  if(other.boxes.length && (!prevLevel || !prevLevel.boxes.length)){
+    showToast('Impossibile spostare: la zona precedente non ha modifiche','error');
+    return;
+  }
+  if(moving.boxes.length && !other.boxes.length){
+    showToast('Impossibile spostare: la zona adiacente non ha modifiche','error');
+    return;
+  }
+  levels[i]=other; levels[j]=moving;
+  ph.levels.forEach((l,idx)=>{
+    if(/^Zona \d+$/.test(String(l.name||'').trim())) l.name='Zona '+(idx+1);
+  });
+  ensureAutomaticCombinations();
+  recalculatePriorities(pg);
+  saveAppState();
+  renderDiagram();
+  showToast('Zona spostata','success');
+}
 function openLevelModal(pid,lid){
   const pg=getCurrentPage();
   const ph=pg.phases.find(p=>p.id===pid);
@@ -5204,7 +5244,7 @@ function renderDiagram(){
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
 
-  const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
+  const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container'+(focus?' focus-active':'')+(focus&&focus.kind==='conn'?' focus-on-conn':'');
   pg.phases.forEach((ph,pi)=>{
     const phaseDone=isDoneStatus(ph.status);
     const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph,focusSet); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
@@ -5225,8 +5265,10 @@ function renderDiagram(){
         ? `<button type="button" class="level-single-toggle active" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',false)" title="Zona a modifica singola (sotto-zona ${escapeHtml(String(zoneCode))}): clicca per disattivare con conferma"><span class="level-single-dot"></span>SINGOLA · ${escapeHtml(String(zoneCode))}</button>`
         : `<button type="button" class="level-single-toggle" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',true)" title="Zona a modifica singola: clicca per attivare con conferma">singola</button>`;
       const levelDone=isDoneStatus(lv.status);
+      const canMoveUp=pi!==0 && li>0 && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li-1].status)==='todo';
+      const canMoveDown=pi!==0 && li<ph.levels.length-1 && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li+1].status)==='todo';
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
-      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',-1)" ${canMoveUp?'':'disabled'} title="Sposta la zona su: solo tra zone ancora Da fare" aria-label="Sposta zona su">↑</button><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',1)" ${canMoveDown?'':'disabled'} title="Sposta la zona giù: solo tra zone ancora Da fare" aria-label="Sposta zona giù">↓</button><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
@@ -5253,6 +5295,10 @@ function renderDiagram(){
             const partParentLocked=boxParentLocked||bst==='done';
             const failedPart=cst==='failed';
             const ghostPart=!failedPart && ghostParts.has(cn.id);
+            if(ghostPart){
+              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><div class="ghost-part-row"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span></div><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Fantasma</span></div></div>`;
+              return;
+            }
             const partValue=Number(cn.priority);
             const partBand=failedPart||ghostPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
             const pb=failedPart?'failed-border':'';
@@ -5449,7 +5495,7 @@ function drawSVGConnections(){
     p.style.stroke = pcolor;
     p.style.strokeWidth = pwidth + 'px';
     const focusDimmed=!!(focusSet && !focusSet.conns.has(s.id));
-    p.style.opacity = focusDimmed ? '.1' : '.8';
+    p.style.opacity = focusDimmed ? '.06' : '.8';
     if(focusDimmed) p.classList.add('focus-conn-dim');
     p.setAttribute('marker-end','url(#arrow-band-'+s.band+')');
     p.setAttribute('data-conn-id',s.id);

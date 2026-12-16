@@ -4765,26 +4765,68 @@ body {
 .collab-save-notice.is-safe { color: #86efac; background: rgba(34, 197, 94, .12); border: 1px solid rgba(34, 197, 94, .35); }
 .collab-save-notice.is-unsafe { color: #fecaca; background: rgba(239, 68, 68, .12); border: 1px solid rgba(239, 68, 68, .4); }
 .mobile-menu-row em#mobileSaveNotice { font-style: normal; font-weight: 600; color: #f87171; }
-.connection-line.focus-conn-dim { opacity: .1 !important; }
+.connection-line.focus-conn-dim { opacity: .06 !important; }
 @media (max-width: 760px) {
   .sync-badge .sync-copy { display: none; }
 }
 
+/* ===== FOCUS FORTE ===== */
+/* Con il focus attivo tutto il diagramma non collegato diventa quasi
+   invisibile; restano evidenti solo le parti collegate al focus. */
+.phases-container.focus-active .focus-dim { opacity: .07; filter: grayscale(.7) saturate(.3); }
+.phases-container.focus-active .focus-dim .focus-dim { opacity: 1; filter: none; }
+.phases-container.focus-active .space-card.focus-ancestor:not(.ghost-part) {
+  border-color: rgba(56, 189, 248, .55);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, .28), 0 0 18px -8px rgba(56, 189, 248, .55);
+}
+.phases-container.focus-on-conn .box-card.focus-ancestor {
+  background: rgba(12, 21, 36, .45);
+  border-color: rgba(28, 41, 66, .45);
+  box-shadow: none;
+}
+.phases-container.focus-on-conn .box-card.focus-ancestor > .box-header { opacity: .5; }
+.phases-container.focus-on-conn .level-block.focus-ancestor > .level-header,
+.phases-container.focus-on-conn .level-block.focus-ancestor > .level-meta,
+.phases-container.focus-on-conn .level-block.focus-ancestor > .level-desc,
+.phases-container.focus-on-conn .phase-block.focus-ancestor > .phase-header { opacity: .45; }
+
 /* ===== PARTE FANTASMA ===== */
 /* Una parte a valle di una parte "Da fare" resta quasi trasparente, senza
-   priorità né stato, finché la parte precedente non passa a In corso o Fatto. */
+   priorità né stato, finché la parte precedente non passa a In corso o Fatto.
+   È volutamente bassa: mostra solo il nome file e la scritta Fantasma. */
 .space-card.ghost-part {
   opacity: .24;
   border-style: dashed;
   border-color: rgba(148, 163, 184, .35);
   box-shadow: none;
   filter: saturate(.35);
+  padding: .22rem .5rem;
+  min-height: 0;
+  border-radius: .45rem;
+  cursor: default;
 }
 .space-card.ghost-part:hover {
   opacity: .42;
   box-shadow: none;
+  transform: none;
+  background: linear-gradient(180deg, #132034, #0d1726);
+  border-color: rgba(148, 163, 184, .45);
 }
 .space-card.ghost-part .space-number { background: #64748b !important; }
+.ghost-part-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-width: 0;
+  width: 100%;
+}
+.space-card.ghost-part .space-file {
+  min-width: 0;
+  font-size: .68rem;
+  line-height: 1.2;
+}
+.level-move-btn { padding: .1rem .35rem; min-width: 0; font-size: .7rem; line-height: 1; }
 .ghost-part-tag {
   display: inline-block;
   font-size: .55rem;
