@@ -1176,9 +1176,8 @@ select.input option { background: #0b1424; color: var(--ink); }
   padding: 1.1rem;
   overflow: hidden;
   position: relative;
-  cursor: grab;
+  cursor: default;
 }
-.viewport:active { cursor: grabbing; }
 .viewport.panning { cursor: grabbing; }
 #svg-canvas {
   position: absolute;
@@ -1858,10 +1857,44 @@ select.input option { background: #0b1424; color: var(--ink); }
 .space-card.menu-open, .box-card.menu-open { position: relative; z-index: 60; }
 .prio-menu.drop-up, .part-prio-menu.drop-up { top: auto; bottom: calc(100% + .35rem); }
 
-/* Nessuna selezione del testo nel diagramma: le parti non sono testo
-   selezionabile. I campi di input restano modificabili. */
-#diagramContainer, #diagramContainer * { user-select: none; -webkit-user-select: none; }
-#diagramContainer input, #diagramContainer textarea, #diagramContainer select { user-select: text; -webkit-user-select: text; }
+/* Il tasto sinistro serve per selezionare/copiare i testi del diagramma e
+   modificare i campi; solo i controlli restano non selezionabili. */
+#diagramContainer,
+#diagramContainer .phase-block,
+#diagramContainer .level-block,
+#diagramContainer .box-card,
+#diagramContainer .space-card,
+#diagramContainer .box-title-row,
+#diagramContainer .box-title,
+#diagramContainer .box-desc,
+#diagramContainer .box-fail-reason,
+#diagramContainer .level-title,
+#diagramContainer .level-desc,
+#diagramContainer .space-file,
+#diagramContainer .space-file .truncate,
+#diagramContainer .space-source,
+#diagramContainer .space-notes,
+#diagramContainer .space-table-name,
+#diagramContainer .space-table-value,
+#diagramContainer .space-table-value-input,
+#diagramContainer .phase-name-input {
+  user-select: text;
+  -webkit-user-select: text;
+}
+#diagramContainer button,
+#diagramContainer select,
+#diagramContainer .status-select,
+#diagramContainer .select-shell,
+#diagramContainer .select-hit,
+#diagramContainer .space-number,
+#diagramContainer .connector-dot,
+#diagramContainer .prio-btn,
+#diagramContainer .prio-btn-small,
+#diagramContainer .space-score-edit,
+#diagramContainer .ghost-part-tag {
+  user-select: none;
+  -webkit-user-select: none;
+}
 
 /* Linee guida interfaccia (skill web-design-guidelines) */
 html { color-scheme: dark; }

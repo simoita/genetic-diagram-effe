@@ -6604,8 +6604,10 @@ function resetZoom(){
 
 function startPan(e){
   if(isMobilePager()) return;
-  if(e.button !== 0) return;
-  if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('.modal-overlay') || e.target.closest('button') || e.target.closest('input') || e.target.closest('.box-title-row') || e.target.closest('.level-title')) return;
+  // Solo il tasto centrale sposta il diagramma: il sinistro resta libero
+  // per selezionare/copiare testi, modificare campi e usare i controlli.
+  if(e.button !== 1) return;
+  if(e.target.closest && e.target.closest('.modal-overlay')) return;
   isPanning = true;
   closeAllPriorityMenus();
   startX = e.clientX;
@@ -6671,12 +6673,47 @@ document.getElementById('viewport').addEventListener('wheel', function(e){
 // Pan con Pointer Events + cattura: il movimento resta agganciato al cursore
 const viewportEl = document.getElementById('viewport');
 viewportEl.addEventListener('pointerdown', function(e){
+  if(e.button === 1) e.preventDefault();
   startPan(e);
   if(isPanning){ try{ viewportEl.setPointerCapture(e.pointerId); }catch(err){} }
 });
 viewportEl.addEventListener('pointermove', doPan);
-viewportEl.addEventListener('pointerup', endPan);
+viewportEl.addEventListener('pointerup', function(e){
+  if(isPanning && e.button !== 1) return;
+  endPan();
+});
 viewportEl.addEventListener('pointercancel', endPan);
+// Impedisce lo scorrimento automatico/paste del tasto centrale del browser.
+viewportEl.addEventListener('mousedown', function(e){ if(e.button === 1) e.preventDefault(); });
+viewportEl.addEventListener('auxclick', function(e){ if(e.button === 1) e.preventDefault(); });
+// Se un trascinamento col tasto sinistro seleziona testo, il click finale
+// non deve aprire la scheda/modifica o il menu della parte.
+let leftSelectStart = null;
+let suppressClickAfterSelection = false;
+viewportEl.addEventListener('pointerdown', function(e){
+  if(e.pointerType === 'mouse' && e.button === 0){
+    leftSelectStart = { x: e.clientX, y: e.clientY };
+    suppressClickAfterSelection = false;
+  }
+}, true);
+viewportEl.addEventListener('pointerup', function(e){
+  if(e.pointerType !== 'mouse' || e.button !== 0 || !leftSelectStart) return;
+  const moved = Math.hypot(e.clientX - leftSelectStart.x, e.clientY - leftSelectStart.y) > 5;
+  leftSelectStart = null;
+  if(!moved) return;
+  try{
+    const sel = window.getSelection && window.getSelection();
+    suppressClickAfterSelection = !!(sel && !sel.isCollapsed && String(sel).trim());
+  }catch(err){ suppressClickAfterSelection = false; }
+}, true);
+viewportEl.addEventListener('click', function(e){
+  if(!suppressClickAfterSelection) return;
+  suppressClickAfterSelection = false;
+  const target = e.target;
+  if(target && target.closest && target.closest('input, textarea, select, [contenteditable="true"]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 // Sul telefono il gesto viene bloccato su un solo asse: orizzontale per
 // cambiare zona/pagina, verticale per scorrere la pagina. Mai in diagonale.
 viewportEl.addEventListener('touchstart', onMobileTouchStart, {passive:true});
@@ -6690,7 +6727,7 @@ document.getElementById('viewport').addEventListener('scroll', function(){
 }, { passive: true });
 document.getElementById('viewport').addEventListener('dblclick', function(e){
   if(isMobilePager()) return;
-  if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('button') || e.target.closest('input') || e.target.closest('.modal-overlay')) return;
+  if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('.level-block') || e.target.closest('.phase-block') || e.target.closest('.preview-section') || e.target.closest('button') || e.target.closest('input') || e.target.closest('textarea') || e.target.closest('select') || e.target.closest('.modal-overlay')) return;
   resetZoom();
 });
 
