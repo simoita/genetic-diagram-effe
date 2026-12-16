@@ -1030,7 +1030,7 @@ function adoptLocalState(merged, options) {
   if (opts.status) setSyncStatus('online', opts.status);
   if (opts.toast && changed) showToast('Diagramma aggiornato da un collaboratore', 'info');
   syncAccessIdentity();
-  pushEditHistoryEntry('Aggiornamento dal cloud', false);
+  if (changed) pushEditHistoryEntry('Aggiornamento dal cloud', false);
   return changed;
 }
 
@@ -1668,10 +1668,8 @@ const HISTORY_TITLES = {
 const HISTORY_SKIP = new Set(['initAppState','switchPage','ensureAutomaticCombinations','saveFile','syncStickyOffsets']);
 const HISTORY_COALESCE = new Set(['updateTableFieldDirect','updateGlobalParamNameLive']);
 function editHistorySnapshot(){
-  try{
-    const copy=JSON.parse(JSON.stringify(appState, (k,v)=> k==='__sync' ? undefined : v));
-    return JSON.stringify(copy);
-  }catch(e){ return ''; }
+  try{ return JSON.stringify(appState, (k,v)=> k==='__sync' ? undefined : v); }
+  catch(e){ return ''; }
 }
 function editHistoryCaller(){
   try{
@@ -1693,6 +1691,8 @@ function editHistoryAction(){
   return { title: HISTORY_TITLES[fn] || 'Modifica diagramma', coalesce: HISTORY_COALESCE.has(fn) };
 }
 function updateHistoryUI(){
+  const modal=document.getElementById('historyModal');
+  if(!modal || modal.classList.contains('hidden')) return;
   const undoBtn=document.getElementById('historyUndoBtn');
   const redoBtn=document.getElementById('historyRedoBtn');
   const list=document.getElementById('historyList');
@@ -1798,9 +1798,9 @@ function goToHistoryEntry(idx){
   applyEditHistoryIndex(idx, 'Stato ripristinato: '+(target.title||'modifica'));
 }
 function openHistoryModal(){
-  updateHistoryUI();
   const modal=document.getElementById('historyModal');
   if(modal) modal.classList.remove('hidden');
+  updateHistoryUI();
 }
 function closeHistoryModal(){
   const modal=document.getElementById('historyModal');
@@ -1825,8 +1825,18 @@ const saveAppState = () => {
   lastLocalChangeAt = Date.now();
   const changed = captureLocalChanges();
   if (changed > 0) localDocWasBlank = false;
-  localStorage.setItem('cascade_local_updated_at', new Date(lastLocalChangeAt).toISOString());
-  localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
+  try{
+    localStorage.setItem('cascade_local_updated_at', new Date(lastLocalChangeAt).toISOString());
+    localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
+  }catch(e){
+    console.warn('Salvataggio locale non riuscito:', e);
+    try{
+      if(!window.__localSaveWarned){
+        window.__localSaveWarned=true;
+        showToast('Memoria locale piena: salvataggio locale non riuscito. Il cloud resta attivo.','error',4000);
+      }
+    }catch(err){}
+  }
   recordEditHistory();
   scheduleCloudSave();
 };
@@ -1914,33 +1924,32 @@ function pruneOrphanBoxes(pg){
   if(phase0 && Array.isArray(phase0.levels)){
     phase0.levels.forEach(lv => (lv.boxes||[]).forEach(b => rootBoxIds.add(b.id)));
   }
-  
-  let changed = true;
-  while(changed){
-    changed = false;
-    const incoming = {};
+  let changed = false;
+  let guard = 0;
+  while(guard++ < 200){
+    const incoming = new Map();
     pg.connections.forEach(c => {
-      if(!c.disconnected){
-        incoming[c.targetBoxId] = (incoming[c.targetBoxId] || 0) + 1;
-      }
+      if(!c.disconnected) incoming.set(c.targetBoxId, (incoming.get(c.targetBoxId)||0) + 1);
     });
+    const remove = new Set();
     for(let pi = 1; pi < pg.phases.length; pi++){
       const ph = pg.phases[pi];
       if(!Array.isArray(ph.levels)) continue;
-      for(let li = 0; li < ph.levels.length; li++){
-        const lv = ph.levels[li];
-        if(!Array.isArray(lv.boxes)) continue;
-        for(let bi = lv.boxes.length - 1; bi >= 0; bi--){
-          const b = lv.boxes[bi];
-          if(rootBoxIds.has(b.id)) continue;
-          if(!incoming[b.id]){
-            pg.connections = pg.connections.filter(c => c.srcBoxId !== b.id && c.targetBoxId !== b.id);
-            lv.boxes.splice(bi, 1);
-            changed = true;
-          }
-        }
-      }
+      ph.levels.forEach(lv=>{
+        if(!Array.isArray(lv.boxes)) return;
+        lv.boxes.forEach(b=>{
+          if(!rootBoxIds.has(b.id) && !incoming.get(b.id)) remove.add(b.id);
+        });
+      });
     }
+    if(!remove.size) break;
+    changed = true;
+    pg.connections = pg.connections.filter(c => !remove.has(c.srcBoxId) && !remove.has(c.targetBoxId));
+    pg.phases.forEach(ph=>{
+      (ph.levels||[]).forEach(lv=>{
+        if(Array.isArray(lv.boxes)) lv.boxes = lv.boxes.filter(b=>!remove.has(b.id));
+      });
+    });
   }
   return changed;
 }
@@ -1970,16 +1979,14 @@ function isValidLevelStep(pg, index, c){
 // disconnessa). Restituisce true se ha cambiato qualcosa.
 function syncPartsWithPreviousLevel(pg){
   let changed=false;
-  const boxById=new Map();
-  pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(b=>boxById.set(b.id,b))));
-
   reindexAllBoxParts(pg);
-
+  const flow=buildFlowIndex(pg);
   // 1) via le strade senza un'uscita valida a sinistra o verso modifica inesistenti
   const n0=pg.connections.length;
   pg.connections=pg.connections.filter(c=>{
-    if(!boxById.has(c.srcBoxId) || !boxById.has(c.targetBoxId)) return false;
-    return outletIndexes(pg, c.srcBoxId).includes(c.srcSpaceIndex||0);
+    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
+    const outlets=flow.outlets.get(c.srcBoxId)||[];
+    return outlets.includes(c.srcSpaceIndex||0);
   });
   if(pg.connections.length!==n0) changed=true;
 
@@ -1991,7 +1998,7 @@ function syncPartsWithPreviousLevel(pg){
         : (pg.phases[pi-1] && pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]) || null;
       if(!prev || !prev.boxes.length) return;
       const n1=pg.connections.length;
-      lv.boxes.forEach(b=>connectLevelToBox(pg, prev, b, true));
+      connectLevelToLevel(pg, prev, lv, true);
       if(pg.connections.length!==n1) changed=true;
     });
   });
@@ -2090,6 +2097,58 @@ function outletIndexes(pg, boxId){
 function boxOutletCount(pg, boxId){
   return outletIndexes(pg, boxId).length;
 }
+// Indici rapidi delle connessioni di una pagina: evitano di scandire tutte
+// le parti per ogni modifica o per ogni parte. Si costruiscono una volta e
+// restano validi finché non cambiano le connessioni.
+function buildConnectionLookup(pg){
+  const connections=(pg && Array.isArray(pg.connections))?pg.connections:[];
+  const index=buildBoxIndex(pg);
+  const bySrc=new Map(), byTarget=new Map();
+  connections.forEach(c=>{
+    let s=bySrc.get(c.srcBoxId); if(!s){ s=[]; bySrc.set(c.srcBoxId,s); } s.push(c);
+    let t=byTarget.get(c.targetBoxId); if(!t){ t=[]; byTarget.set(c.targetBoxId,t); } t.push(c);
+  });
+  const sortedByTarget=new Map();
+  byTarget.forEach((arr,bid)=>{
+    sortedByTarget.set(bid, arr.filter(c=>!c.disconnected).sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
+  });
+  return {index, bySrc, byTarget, sortedByTarget};
+}
+function sourcePartFromLookup(lookup, part){
+  if(!part || !lookup) return null;
+  const parts=lookup.sortedByTarget.get(part.srcBoxId)||[];
+  if(!parts.length) return null;
+  return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+}
+function buildFlowIndex(pg){
+  const lookup=buildConnectionLookup(pg);
+  const {index,byTarget}=lookup;
+  const rootIds=new Set();
+  const root=pg && pg.phases && pg.phases[0];
+  if(root && Array.isArray(root.levels)){
+    root.levels.forEach(lv=>(lv.boxes||[]).forEach(b=>rootIds.add(b.id)));
+  }
+  const failedBoxes=new Set();
+  index.forEach((info,bid)=>{ if(normalizeStatus(info.box.status)==='failed') failedBoxes.add(bid); });
+  const spaceCounts=new Map();
+  byTarget.forEach((arr,bid)=>{
+    let count=0;
+    arr.forEach(c=>{ if(!c.disconnected && !failedBoxes.has(c.srcBoxId)) count++; });
+    spaceCounts.set(bid,count);
+  });
+  const outlets=new Map();
+  index.forEach((info,bid)=>{
+    if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
+    const spaces=lookup.sortedByTarget.get(bid)||[];
+    if(!spaces.length){ outlets.set(bid, rootIds.has(bid)?[0]:[]); return; }
+    const idx=[];
+    spaces.forEach((c,i)=>{
+      if(normalizeStatus(c.status)!=='failed' && !failedBoxes.has(c.srcBoxId)) idx.push(i);
+    });
+    outlets.set(bid,idx);
+  });
+  return {index, bySrc:lookup.bySrc, byTarget, sortedByTarget:lookup.sortedByTarget, rootIds, failedBoxes, spaceCounts, outlets};
+}
 function autoRoadFileName(srcBox, tgtBox){
   const slug=s=>String(s||'nodo').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'nodo';
   return 'auto_'+slug(srcBox.title)+'_to_'+slug(tgtBox.title)+'.py';
@@ -2112,12 +2171,19 @@ function partLetter(i){
 // arriva nella zona 2 diventa "Macchina_1b.2d".
 function buildPartNameContext(pg){
   const partsByBox=new Map();
+  const sourceByBox=new Map();
   pg.connections.forEach(c=>{
     let arr=partsByBox.get(c.targetBoxId);
     if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); }
     arr.push(c);
+    if(!c.disconnected){
+      let srcArr=sourceByBox.get(c.targetBoxId);
+      if(!srcArr){ srcArr=[]; sourceByBox.set(c.targetBoxId,srcArr); }
+      srcArr.push(c);
+    }
   });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
+  sourceByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const boxIndex=buildBoxIndex(pg);
 
   // Ordine della parte all'interno della sua zona (la zona e il livello della fase).
@@ -2151,7 +2217,13 @@ function buildPartNameContext(pg){
     const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
     active.forEach((b,i)=>boxSuffix.set(b.id, i===0?'':partLetter(i-1)));
   }));
-  return {partsByBox, boxIndex, ordinal, levelNumber, boxSuffix};
+  return {partsByBox, sourceByBox, boxIndex, ordinal, levelNumber, boxSuffix};
+}
+function sourcePartFromPartsByBox(partsByBox, conn){
+  if(!conn || !partsByBox) return null;
+  const parts=partsByBox.get(conn.srcBoxId)||[];
+  if(!parts.length) return null;
+  return parts[(Number(conn.srcSpaceIndex)||0)%parts.length]||null;
 }
 // ===== ZONA A MODIFICA SINGOLA =====
 // In una zona segnata "modifica singola" la prima modifica prosegue le parti
@@ -2209,7 +2281,8 @@ function isPassThroughPart(pg, conn, ctx){
   if(!tInfo) return false;
   const firstBox=singleZoneFirstBox(tInfo.level);
   if(!firstBox || firstBox.id!==tInfo.box.id) return false;
-  return !!sourcePartOf(pg, conn);
+  const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn) : sourcePartOf(pg, conn);
+  return !!src;
 }
 // Due nomi uguali sono ammessi solo quando una delle due parti è la copia
 // trasparente della sua sorgente in una zona a modifica singola.
@@ -2221,7 +2294,7 @@ function samePartNameAllowed(pg,a,b){
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
-  const srcPart=sourcePartOf(pg, conn);
+  const srcPart=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn) : sourcePartOf(pg, conn);
   const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
   const sInfo=ctx.boxIndex.get(conn.srcBoxId);
   if(isSingleModificationLevel(tInfo.level)){
@@ -2358,7 +2431,7 @@ function ensurePartFileNames(){
         if(c.fileManual===true || c.fileLocked===true) return;
         if(isPassThroughPart(pg,c,ctx)){
           // Zona singola, prima modifica: nome identico alla parte a monte.
-          const src=sourcePartOf(pg,c);
+          const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,c) : sourcePartOf(pg,c);
           const srcName=src ? (resolved.get(src.id)||cleanPartFileName(src.file)) : '';
           if(srcName){
             if(c.file!==srcName){ c.file=srcName; changed=true; }
@@ -2395,20 +2468,63 @@ function ensurePartFileNames(){
   });
   return changed;
 }
+function partFlowKey(srcBoxId,srcSpaceIndex,targetBoxId){
+  return srcBoxId+'|'+(srcSpaceIndex||0)+'|'+targetBoxId;
+}
+function buildExistingPartKeys(pg){
+  const map=new Map();
+  (pg.connections||[]).forEach(c=>map.set(partFlowKey(c.srcBoxId,c.srcSpaceIndex,c.targetBoxId),c));
+  return map;
+}
+function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing){
+  const key=partFlowKey(srcBox.id,outlet,targetBox.id);
+  const existing=existingByKey.get(key);
+  if(existing){
+    if(!onlyMissing && existing.disconnected){
+      existing.disconnected=false;
+      counts.set(targetBox.id,(counts.get(targetBox.id)||0)+1);
+    }
+    return false;
+  }
+  const mi=counts.get(targetBox.id)||0;
+  const conn={
+    id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
+    file:autoRoadFileName(srcBox,targetBox), priority:null,
+    score:0, notes:'', disconnected:false, status:'todo',
+    tableValues:createDefaultTableValues(),
+    _multiIndex:mi
+  };
+  pg.connections.push(conn);
+  existingByKey.set(key,conn);
+  counts.set(targetBox.id,mi+1);
+  return true;
+}
 // Collega OGNI parte della zona precedente a una parte della modifica di destinazione
 function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
   if(!prevLevel || !targetBox) return;
+  const flow=buildFlowIndex(pg);
+  const existingByKey=buildExistingPartKeys(pg);
+  const counts=new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
     if(normalizeStatus(srcBox.status)==='failed') return;
-    outletIndexes(pg, srcBox.id).forEach(outlet=>{
-      const existing=pg.connections.find(c=>c.srcBoxId===srcBox.id && (c.srcSpaceIndex||0)===outlet && c.targetBoxId===targetBox.id);
-      if(existing){ if(!onlyMissing) existing.disconnected=false; return; }
-      pg.connections.push({
-        id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
-        file:autoRoadFileName(srcBox,targetBox), priority:null,
-        score:0, notes:'', disconnected:false, status:'todo',
-        tableValues:createDefaultTableValues(),
-        _multiIndex:boxSpaceCount(pg,targetBox.id)
+    const outlets=flow.outlets.get(srcBox.id)||[];
+    outlets.forEach(outlet=>{
+      connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
+    });
+  });
+}
+// Collega tutte le modifiche di una zona a tutte quelle della zona successiva
+function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing){
+  if(!prevLevel || !targetLevel) return;
+  const flow=buildFlowIndex(pg);
+  const existingByKey=buildExistingPartKeys(pg);
+  const counts=new Map(flow.spaceCounts);
+  prevLevel.boxes.forEach(srcBox=>{
+    if(normalizeStatus(srcBox.status)==='failed') return;
+    const outlets=flow.outlets.get(srcBox.id)||[];
+    targetLevel.boxes.forEach(targetBox=>{
+      outlets.forEach(outlet=>{
+        connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
       });
     });
   });
@@ -2416,18 +2532,13 @@ function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
 // Il modifica alimenta ogni parte delle modifiche della zona successiva
 function connectBoxToLevel(pg, srcBox, nextLevel){
   if(!srcBox || !nextLevel) return;
-  const outlets=outletIndexes(pg, srcBox.id);
+  const flow=buildFlowIndex(pg);
+  const outlets=flow.outlets.get(srcBox.id)||[];
+  const existingByKey=buildExistingPartKeys(pg);
+  const counts=new Map(flow.spaceCounts);
   nextLevel.boxes.forEach(tgtBox=>{
     outlets.forEach(outlet=>{
-      const existing=pg.connections.find(c=>c.srcBoxId===srcBox.id && (c.srcSpaceIndex||0)===outlet && c.targetBoxId===tgtBox.id);
-      if(existing){ existing.disconnected=false; return; }
-      pg.connections.push({
-        id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:tgtBox.id,
-        file:autoRoadFileName(srcBox,tgtBox), priority:null,
-        score:0, notes:'', disconnected:false, status:'todo',
-        tableValues:createDefaultTableValues(),
-        _multiIndex:boxSpaceCount(pg,tgtBox.id)
-      });
+      connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, tgtBox);
     });
   });
 }
@@ -2752,13 +2863,24 @@ function orderedBoxParts(pg, boxId){
 }
 // Rimappa le uscite sul nuovo ordine dopo un cambio di priorità
 function reindexAllBoxParts(pg){
-  pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
-    const parts=boxSpaces(pg, box.id);
+  if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return;
+  const lookup=buildConnectionLookup(pg);
+  const cmp=(a,b)=>{
+    const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
+    if(af!==bf) return af?1:-1;
+    const ap=Number(a.priority), bp=Number(b.priority);
+    const av=Number.isFinite(ap)&&ap>0?ap:Infinity;
+    const bv=Number.isFinite(bp)&&bp>0?bp:Infinity;
+    if(av!==bv) return av-bv;
+    return (a._multiIndex||0)-(b._multiIndex||0);
+  };
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(box=>{
+    const parts=lookup.sortedByTarget.get(box.id)||[];
     if(!parts.length) return;
-    const ordered=orderedBoxParts(pg, box.id);
+    const ordered=parts.slice().sort(cmp);
     const newIndex=new Map(ordered.map((c,i)=>[c.id,i]));
-    pg.connections.forEach(c=>{
-      if(c.srcBoxId!==box.id) return;
+    const outgoing=lookup.bySrc.get(box.id)||[];
+    outgoing.forEach(c=>{
       const oldPart=parts[c.srcSpaceIndex||0];
       if(oldPart && newIndex.has(oldPart.id)) c.srcSpaceIndex=newIndex.get(oldPart.id);
     });
@@ -2767,17 +2889,18 @@ function reindexAllBoxParts(pg){
 }
 function pruneAndRebuild(pg){
   reindexAllBoxParts(pg);
+  const flow=buildFlowIndex(pg);
   pg.connections=pg.connections.filter(c=>{
-    const srcBox=pg.phases.flatMap(p=>p.levels).flatMap(l=>l.boxes).find(b=>b.id===c.srcBoxId);
-    if(!srcBox) return false;
-    return outletIndexes(pg, c.srcBoxId).includes(c.srcSpaceIndex||0);
+    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
+    const outlets=flow.outlets.get(c.srcBoxId)||[];
+    return outlets.includes(c.srcSpaceIndex||0);
   });
   pg.phases.forEach((ph,pi)=>{
     if(pi===0) return;
     ph.levels.forEach((lv,li)=>{
       const prev = li>0 ? ph.levels[li-1] : (pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]||null);
       if(!prev) return;
-      lv.boxes.forEach(b=>connectLevelToBox(pg, prev, b, true));
+      connectLevelToLevel(pg, prev, lv, true);
     });
   });
   ensureAutomaticCombinations();
@@ -2941,14 +3064,15 @@ function recalculatePriorities(pg){
 
   // Zona a modifica singola: la prima modifica prosegue le parti precedenti,
   // quindi ne eredita anche lo stato (la priorità è calcolata più sotto).
+  let lookup=buildConnectionLookup(pg);
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
     if(!isSingleModificationLevel(lv)) return;
     const firstBox=singleZoneFirstBox(lv);
     if(!firstBox) return;
-    (pg.connections||[]).forEach(c=>{
-      if(c.targetBoxId!==firstBox.id || c.disconnected) return;
+    (lookup.byTarget.get(firstBox.id)||[]).forEach(c=>{
+      if(c.disconnected) return;
       if(normalizeStatus(c.status)==='failed') return;
-      const srcPart=sourcePartOf(pg,c);
+      const srcPart=sourcePartFromLookup(lookup,c);
       if(!srcPart || normalizeStatus(srcPart.status)==='failed') return;
       const st=normalizeStatus(srcPart.status);
       if(c.status!==st){ c.status=st; changed=true; }
@@ -2967,7 +3091,8 @@ function recalculatePriorities(pg){
   });
 
   reindexAllBoxParts(pg);
-  const index=buildBoxIndex(pg);
+  lookup=buildConnectionLookup(pg);
+  const index=lookup.index;
   // La priorità teorica di una parte deriva dalla priorità effettiva della
   // parte collegata a monte: quando quella cambia, anche le parti successive
   // vengono ricalcolate. Il punteggio riduce poi il valore della parte stessa.
@@ -2980,9 +3105,8 @@ function recalculatePriorities(pg){
       const targetFailed=normalizeStatus(box.status)==='failed';
       const singleZone=isSingleModificationLevel(lv);
       const targetRank=targetFailed?null:(Number(box.priority)||null);
-      (pg.connections||[]).forEach(c=>{
-        if(c.targetBoxId!==box.id) return;
-        const srcPart=sourcePartOf(pg,c);
+      (lookup.byTarget.get(box.id)||[]).forEach(c=>{
+        const srcPart=sourcePartFromLookup(lookup,c);
         const srcInfo=index.get(c.srcBoxId)||null;
         const sourceFailed=(srcInfo&&normalizeStatus(srcInfo.box.status)==='failed') || (srcPart&&normalizeStatus(srcPart.status)==='failed');
         let sourceValue=null;
@@ -3032,7 +3156,8 @@ function statusSelectMarkup(status, kind, id, titlePrefix){
 function completeDescendants(pg, kind, id){
   if(!pg) return;
   const mark=ent=>{ if(ent && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
-  const completeBoxParts=boxId=>{ (pg.connections||[]).forEach(c=>{ if(c.targetBoxId===boxId) mark(c); }); };
+  const byTarget=buildConnectionLookup(pg).byTarget;
+  const completeBoxParts=boxId=>{ (byTarget.get(boxId)||[]).forEach(mark); };
   if(kind==='phase'){
     const ph=(pg.phases||[]).find(p=>p.id===id);
     if(!ph) return;
@@ -3061,6 +3186,7 @@ function enforceStatusConstraints(pg){
   const forceFromParent=(ent,parentStatus)=>{
     if(ent && parentStatus==='failed') force(ent,'failed');
   };
+  const byTarget=buildConnectionLookup(pg).byTarget;
   pg.phases.forEach(ph=>{
     force(ph);
     (ph.levels||[]).forEach(lv=>{
@@ -3069,8 +3195,7 @@ function enforceStatusConstraints(pg){
       (lv.boxes||[]).forEach(b=>{
         force(b);
         forceFromParent(b,lv.status);
-        pg.connections.forEach(c=>{
-          if(c.targetBoxId!==b.id) return;
+        (byTarget.get(b.id)||[]).forEach(c=>{
           force(c);
           forceFromParent(c,b.status);
         });
@@ -3080,8 +3205,9 @@ function enforceStatusConstraints(pg){
   pg.connections.forEach(c=>force(c));
   return changed;
 }
-function sourcePartOf(pg, part){
+function sourcePartOf(pg, part, lookup){
   if(!part) return null;
+  if(lookup && lookup.sortedByTarget) return sourcePartFromLookup(lookup, part);
   const parts=boxSpaces(pg, part.srcBoxId);
   if(!parts.length) return null;
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
@@ -3095,12 +3221,13 @@ function sourcePartOf(pg, part){
 function ghostPartState(pg){
   const ghost=new Set(), hidden=new Set();
   if(!pg || !Array.isArray(pg.connections)) return {ghost,hidden};
+  const lookup=buildConnectionLookup(pg);
   const memo=new Map();
   const stateOf=c=>{
     if(!c) return 'normal';
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
-    const src=sourcePartOf(pg,c);
+    const src=sourcePartFromLookup(lookup,c);
     let st='normal';
     if(src && src.id!==c.id){
       const srcState=stateOf(src);
@@ -4346,7 +4473,16 @@ function focusChain(pg, f) {
   const boxes = new Set();
   const conns = new Set();
   if (!pg || !f) return { boxes, conns };
+  const lookup = buildConnectionLookup(pg);
   const allConns = (pg.connections || []).filter(c => !c.disconnected);
+  const childrenBySource = new Map();
+  allConns.forEach(next => {
+    const source = sourcePartFromLookup(lookup, next);
+    if (!source) return;
+    let arr = childrenBySource.get(source.id);
+    if (!arr) { arr = []; childrenBySource.set(source.id, arr); }
+    arr.push(next);
+  });
   const addPart = c => {
     if (!c || c.disconnected) return;
     conns.add(c.id);
@@ -4358,15 +4494,14 @@ function focusChain(pg, f) {
   const addBack = c => {
     if (!c || c.disconnected || conns.has(c.id)) return;
     addPart(c);
-    const source = sourcePartOf(pg, c);
+    const source = sourcePartFromLookup(lookup, c);
     if (source && source.id !== c.id) addBack(source);
   };
   // Strada a destra: tutte le parti che derivano direttamente dalla parte
   // indicata e, a catena, le successive.
   const expandForward = c => {
-    allConns.forEach(next => {
+    (childrenBySource.get(c.id) || []).forEach(next => {
       if (next.id === c.id || conns.has(next.id)) return;
-      if (sourcePartOf(pg, next) !== c) return;
       addPart(next);
       expandForward(next);
     });
@@ -4381,13 +4516,21 @@ function focusChain(pg, f) {
   } else if (f.kind === 'box') {
     boxes.add(f.box.id);
     // Le parti dentro la modifica e quelle che partono da essa.
-    allConns.filter(c => c.targetBoxId === f.box.id || c.srcBoxId === f.box.id).forEach(addRoad);
+    const related = new Set();
+    (lookup.byTarget.get(f.box.id) || []).forEach(c => related.add(c));
+    (lookup.bySrc.get(f.box.id) || []).forEach(c => related.add(c));
+    related.forEach(c => { if (!c.disconnected) addRoad(c); });
   } else {
     const seedBoxes = [];
     if (f.kind === 'phase') (f.phase.levels || []).forEach(lv => (lv.boxes || []).forEach(b => seedBoxes.push(b)));
     else (f.level.boxes || []).forEach(b => seedBoxes.push(b));
     seedBoxes.forEach(b => boxes.add(b.id));
-    allConns.filter(c => boxes.has(c.srcBoxId) || boxes.has(c.targetBoxId)).forEach(addRoad);
+    const related = new Set();
+    seedBoxes.forEach(b => {
+      (lookup.bySrc.get(b.id) || []).forEach(c => related.add(c));
+      (lookup.byTarget.get(b.id) || []).forEach(c => related.add(c));
+    });
+    related.forEach(c => { if (!c.disconnected) addRoad(c); });
   }
   return { boxes, conns };
 }
