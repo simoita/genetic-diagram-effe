@@ -4769,3 +4769,33 @@ body {
 @media (max-width: 760px) {
   .sync-badge .sync-copy { display: none; }
 }
+
+/* ===== PARTE FANTASMA ===== */
+/* Una parte a valle di una parte "Da fare" resta quasi trasparente, senza
+   priorità né stato, finché la parte precedente non passa a In corso o Fatto. */
+.space-card.ghost-part {
+  opacity: .24;
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, .35);
+  box-shadow: none;
+  filter: saturate(.35);
+}
+.space-card.ghost-part:hover {
+  opacity: .42;
+  box-shadow: none;
+}
+.space-card.ghost-part .space-number { background: #64748b !important; }
+.ghost-part-tag {
+  display: inline-block;
+  font-size: .55rem;
+  font-weight: 800;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: .08rem .4rem;
+  border-radius: .3rem;
+  border: 1px dashed rgba(148, 163, 184, .55);
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, .1);
+  line-height: 1.1;
+  cursor: default;
+}

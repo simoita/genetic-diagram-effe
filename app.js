@@ -2583,9 +2583,10 @@ function priorityStrokeWidth(band){
 }
 function priorityMaps(pg){
   const index=buildBoxIndex(pg);
+  const ghostIds=ghostPartIds(pg);
   const maxByLevel=new Map();
   (pg.connections||[]).forEach(c=>{
-    if(c.disconnected) return;
+    if(c.disconnected || ghostIds.has(c.id)) return;
     const info=index.get(c.targetBoxId);
     const value=Number(c.priority);
     if(!info||!Number.isFinite(value)||value<=0) return;
@@ -2597,9 +2598,9 @@ function priorityMaps(pg){
     if(c.disconnected) return;
     const info=index.get(c.targetBoxId);
     const max=info?(maxByLevel.get(info.level.id)||0):0;
-    bandByPart.set(c.id,priorityBandValue(c.priority,max));
+    bandByPart.set(c.id,ghostIds.has(c.id)?0:priorityBandValue(c.priority,max));
   });
-  return {maxByLevel,bandByPart,index};
+  return {maxByLevel,bandByPart,index,ghostIds};
 }
 function migrateLegacyPriorities(pg){
   if(!pg||!Array.isArray(pg.phases)) return false;
@@ -2666,6 +2667,7 @@ function recalculatePriorities(pg){
     });
   }));
 
+  const ghostIds=ghostPartIds(pg);
   // Le parti fallite non hanno punteggio; le altre lo mantengono tra 0 e 100.
   (pg.connections||[]).forEach(c=>{
     if(normalizeStatus(c.status)==='failed'){
@@ -2699,7 +2701,7 @@ function recalculatePriorities(pg){
         if(srcPart) sourceValue=effectiveById.has(srcPart.id)?effectiveById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
-        const canCompute=(!c.disconnected && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
+        const canCompute=(!c.disconnected && !ghostIds.has(c.id) && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
         const theoretical=canCompute ? (singleZone ? sourceValue : sourceValue*targetRank) : null;
         const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
         if(value!==null) effectiveById.set(c.id,value);
@@ -2795,6 +2797,32 @@ function sourcePartOf(pg, part){
   const parts=boxSpaces(pg, part.srcBoxId);
   if(!parts.length) return null;
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+}
+// ===== PARTI FANTASMA =====
+// Una parte e' fantasma quando la parte che la precede e' "Da fare" oppure
+// e' fantasma a sua volta. Non ha priorita' ne' punteggio, non genera
+// collegamenti attivi a destra e resta quasi trasparente. Torna normale
+// appena la parte a monte passa a "In corso" o "Fatto".
+function ghostPartIds(pg){
+  const ghost=new Set();
+  if(!pg || !Array.isArray(pg.connections)) return ghost;
+  if(pg.connections.length){
+    const memo=new Map();
+    const isGhost=c=>{
+      if(!c) return false;
+      if(memo.has(c.id)) return memo.get(c.id);
+      memo.set(c.id,false);
+      const src=sourcePartOf(pg,c);
+      let g=false;
+      if(src && src.id!==c.id){
+        g=normalizeStatus(src.status)==='todo' || isGhost(src);
+      }
+      memo.set(c.id,g);
+      return g;
+    };
+    pg.connections.forEach(c=>{ if(!c.disconnected && isGhost(c)) ghost.add(c.id); });
+  }
+  return ghost;
 }
 // Una parte fallita non si collega piu alle parti delle zone successive
 function applySpaceFailureCascade(pg, part){
@@ -2937,17 +2965,23 @@ function openSpaceModal(cid){
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
   const st=normalizeStatus(c.status);
+  const ghost=ghostPartIds(pg).has(cid);
   document.getElementById('spaceConnId').value=cid;
   document.getElementById('spaceFile').value=c.file||'';
   updateSpaceFileUi(c);
+  if(ghost){
+    const hint=document.getElementById('spaceFileHint');
+    if(hint) hint.textContent='Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto. Finché è fantasma non ha stato, priorità né punteggio.';
+  }
   const spaceScoreInput=document.getElementById('spaceScore');
-  const scoreLocked=st==='failed';
+  const scoreLocked=st==='failed'||ghost;
   spaceScoreInput.value=scoreLocked?'':normalizePartScore(c.score);
   toggleSpaceScoreField(scoreLocked);
   document.getElementById('spaceNotes').value=c.notes||'';
   document.getElementById('spaceFailReason').value=c.failReason||'';
   const spaceStatusSelect=document.getElementById('spaceStatus');
   spaceStatusSelect.value=st;
+  spaceStatusSelect.disabled=ghost;
   toggleFailReasonField('spaceFailReasonGroup',st==='failed');
   document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
@@ -3010,6 +3044,10 @@ function editPartScore(el,cid){
   if(!c||!el||el.dataset.editing==='1') return;
   if(normalizeStatus(c.status)==='failed'){
     showToast('Le parti fallite non hanno punteggio','info');
+    return;
+  }
+  if(ghostPartIds(pg).has(cid)){
+    showToast('Le parti fantasma non hanno punteggio','info');
     return;
   }
   el.dataset.editing='1';
@@ -3076,11 +3114,12 @@ function saveSpaceForm(e){
   const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const wasFailed=normalizeStatus(c.status)==='failed';
+  const ghost=ghostPartIds(pg).has(c.id);
   const spaceStatusEl=document.getElementById('spaceStatus');
-  const nextStatus=spaceStatusEl?normalizeStatus(spaceStatusEl.value):normalizeStatus(c.status);
+  const nextStatus=ghost?normalizeStatus(c.status):(spaceStatusEl?normalizeStatus(spaceStatusEl.value):normalizeStatus(c.status));
   const spaceScoreEl=document.getElementById('spaceScore');
-  let nextScore=null;
-  if(nextStatus!=='failed'){
+  let nextScore=ghost?c.score:null;
+  if(!ghost && nextStatus!=='failed'){
     const raw=spaceScoreEl?String(spaceScoreEl.value).trim():'';
     const n=Number(raw);
     if(raw!=='' && (!Number.isFinite(n)||n<0||n>PRIORITY_SCORE_MAX)){
@@ -3111,8 +3150,8 @@ function saveSpaceForm(e){
     c.fileLocked=false;
     delete c.lockedFile;
   }
-  if(spaceStatusEl) c.status=nextStatus;
-  c.score=nextScore;
+  if(spaceStatusEl && !ghost) c.status=nextStatus;
+  if(!ghost) c.score=nextScore;
   c.notes=document.getElementById('spaceNotes').value;
   enforceStatusConstraints(pg);
   if(wasFailed!==(c.status==='failed')) applySpaceFailureCascade(pg, c);
@@ -4194,8 +4233,9 @@ function roadmapItems(pg){
     });
   })));
   const index=buildBoxIndex(pg);
+  const ghostParts=ghostPartIds(pg);
   (pg.connections||[]).forEach((cn,ci)=>{
-    if(cn.disconnected) return;
+    if(cn.disconnected || ghostParts.has(cn.id)) return;
     const info=index.get(cn.targetBoxId);
     if(!info) return;
     const base=boxOrder.get(cn.targetBoxId)||[info.phaseIdx,info.levelIdx,0];
@@ -4445,6 +4485,7 @@ function roadmapNext(){
 function setWorkStatus(kind,id,status){
   const pg=getCurrentPage();
   if(!pg) return false;
+  if(kind==='conn' && ghostPartIds(pg).has(id)) return false;
   let target=null, parentBox=null;
   if(kind==='box'){ const info=buildBoxIndex(pg).get(id); target=info&&info.box; }
   else if(kind==='conn'){
@@ -5150,6 +5191,7 @@ function renderDiagram(){
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
   const priorityData=priorityMaps(pg);
+  const ghostParts=priorityData.ghostIds||ghostPartIds(pg);
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
@@ -5199,13 +5241,14 @@ function renderDiagram(){
             const cst=normalizeStatus(cn.status);
             const partParentLocked=boxParentLocked||bst==='done';
             const failedPart=cst==='failed';
+            const ghostPart=!failedPart && ghostParts.has(cn.id);
             const partValue=Number(cn.priority);
-            const partBand=failedPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
+            const partBand=failedPart||ghostPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
             const pb=failedPart?'failed-border':'';
-            const pbc=failedPart?'#ef4444':priorityBandColor(partBand);
-            const partFade=failedPart?.58:priorityAttenuation(partBand||1);
+            const pbc=failedPart?'#ef4444':(ghostPart?'#64748b':priorityBandColor(partBand));
+            const partFade=failedPart?.58:(ghostPart?.35:priorityAttenuation(partBand||1));
             const partScore=normalizePartScore(cn.score);
-            const partPrioTitle=failedPart?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo');
+            const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo'));
             if(failedPart) failedSpaces++;
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
@@ -5219,7 +5262,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(Number.isFinite(partValue)?partValue:'—')}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${failedPart?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -5256,14 +5299,16 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[];   const ghostParts=pg?ghostPartIds(pg):new Set();
+  const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
   const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
   bump(pg.phases||[]);
   (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
-  bump((pg.connections||[]).filter(c=>!c.disconnected));
+  const ghostParts=ghostPartIds(pg);
+  bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id)));
   document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
 }
 
@@ -5303,6 +5348,7 @@ function drawSVGConnections(){
   }
   const index=buildBoxIndex(pg);
   const priorityData=priorityMaps(pg);
+  const ghostParts=priorityData.ghostIds||ghostPartIds(pg);
   const focusInfo=resolveFocus(pg);
   const focusSet=focusInfo?focusChain(pg,focusInfo):null;
 
@@ -5328,7 +5374,7 @@ function drawSVGConnections(){
 
   const segs=[];
   pg.connections.forEach(cn=>{
-    if(cn.disconnected) return;
+    if(cn.disconnected || ghostParts.has(cn.id)) return;
     const info=index.get(cn.srcBoxId);
     if(!info) return;
     const srcCard=rectOf('card-'+cn.srcBoxId);
