@@ -2583,10 +2583,11 @@ function priorityStrokeWidth(band){
 }
 function priorityMaps(pg){
   const index=buildBoxIndex(pg);
-  const ghostIds=ghostPartIds(pg);
+  const ghostState=ghostPartState(pg);
+  const ghostIds=ghostState.ghost, hiddenIds=ghostState.hidden;
   const maxByLevel=new Map();
   (pg.connections||[]).forEach(c=>{
-    if(c.disconnected || ghostIds.has(c.id)) return;
+    if(c.disconnected || ghostIds.has(c.id) || hiddenIds.has(c.id)) return;
     const info=index.get(c.targetBoxId);
     const value=Number(c.priority);
     if(!info||!Number.isFinite(value)||value<=0) return;
@@ -2598,9 +2599,9 @@ function priorityMaps(pg){
     if(c.disconnected) return;
     const info=index.get(c.targetBoxId);
     const max=info?(maxByLevel.get(info.level.id)||0):0;
-    bandByPart.set(c.id,ghostIds.has(c.id)?0:priorityBandValue(c.priority,max));
+    bandByPart.set(c.id,(ghostIds.has(c.id)||hiddenIds.has(c.id))?0:priorityBandValue(c.priority,max));
   });
-  return {maxByLevel,bandByPart,index,ghostIds};
+  return {maxByLevel,bandByPart,index,ghostIds,hiddenIds};
 }
 function migrateLegacyPriorities(pg){
   if(!pg||!Array.isArray(pg.phases)) return false;
@@ -2667,7 +2668,7 @@ function recalculatePriorities(pg){
     });
   }));
 
-  const ghostIds=ghostPartIds(pg);
+  const inactiveIds=inactivePartIds(pg);
   // Le parti fallite non hanno punteggio; le altre lo mantengono tra 0 e 100.
   (pg.connections||[]).forEach(c=>{
     if(normalizeStatus(c.status)==='failed'){
@@ -2701,7 +2702,7 @@ function recalculatePriorities(pg){
         if(srcPart) sourceValue=effectiveById.has(srcPart.id)?effectiveById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
-        const canCompute=(!c.disconnected && !ghostIds.has(c.id) && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
+        const canCompute=(!c.disconnected && !inactiveIds.has(c.id) && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
         const theoretical=canCompute ? (singleZone ? sourceValue : sourceValue*targetRank) : null;
         const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
         if(value!==null) effectiveById.set(c.id,value);
@@ -2799,31 +2800,39 @@ function sourcePartOf(pg, part){
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
 }
 // ===== PARTI FANTASMA =====
-// Una parte e' fantasma quando la parte che la precede e' "Da fare" oppure
-// e' fantasma a sua volta. Non ha priorita' ne' punteggio, non genera
-// collegamenti attivi a destra e resta quasi trasparente. Torna normale
-// appena la parte a monte passa a "In corso" o "Fatto".
-function ghostPartIds(pg){
-  const ghost=new Set();
-  if(!pg || !Array.isArray(pg.connections)) return ghost;
-  if(pg.connections.length){
-    const memo=new Map();
-    const isGhost=c=>{
-      if(!c) return false;
-      if(memo.has(c.id)) return memo.get(c.id);
-      memo.set(c.id,false);
-      const src=sourcePartOf(pg,c);
-      let g=false;
-      if(src && src.id!==c.id){
-        g=normalizeStatus(src.status)==='todo' || isGhost(src);
-      }
-      memo.set(c.id,g);
-      return g;
-    };
-    pg.connections.forEach(c=>{ if(!c.disconnected && isGhost(c)) ghost.add(c.id); });
-  }
-  return ghost;
+// Una parte e' fantasma quando la parte che la precede e' "Da fare".
+// E' quasi trasparente e non ha priorita' ne' punteggio. Finche' resta
+// fantasma non crea collegamenti ne' parti a destra: tutte le parti che
+// derivano da essa sono nascoste e ricompaiono quando la parte fantasma
+// si attiva (cioe' quando la parte a monte passa a "In corso" o "Fatto").
+function ghostPartState(pg){
+  const ghost=new Set(), hidden=new Set();
+  if(!pg || !Array.isArray(pg.connections)) return {ghost,hidden};
+  const memo=new Map();
+  const stateOf=c=>{
+    if(!c) return 'normal';
+    if(memo.has(c.id)) return memo.get(c.id);
+    memo.set(c.id,'normal');
+    const src=sourcePartOf(pg,c);
+    let st='normal';
+    if(src && src.id!==c.id){
+      const srcState=stateOf(src);
+      if(srcState==='ghost' || srcState==='hidden') st='hidden';
+      else if(normalizeStatus(src.status)==='todo') st='ghost';
+    }
+    memo.set(c.id,st);
+    return st;
+  };
+  pg.connections.forEach(c=>{
+    if(c.disconnected) return;
+    const st=stateOf(c);
+    if(st==='ghost') ghost.add(c.id);
+    else if(st==='hidden') hidden.add(c.id);
+  });
+  return {ghost,hidden};
 }
+function ghostPartIds(pg){ return ghostPartState(pg).ghost; }
+function inactivePartIds(pg){ const s=ghostPartState(pg); return new Set([...s.ghost,...s.hidden]); }
 // Una parte fallita non si collega piu alle parti delle zone successive
 function applySpaceFailureCascade(pg, part){
   pruneAndRebuild(pg);
@@ -4233,9 +4242,9 @@ function roadmapItems(pg){
     });
   })));
   const index=buildBoxIndex(pg);
-  const ghostParts=ghostPartIds(pg);
+  const inactiveIds=inactivePartIds(pg);
   (pg.connections||[]).forEach((cn,ci)=>{
-    if(cn.disconnected || ghostParts.has(cn.id)) return;
+    if(cn.disconnected || inactiveIds.has(cn.id)) return;
     const info=index.get(cn.targetBoxId);
     if(!info) return;
     const base=boxOrder.get(cn.targetBoxId)||[info.phaseIdx,info.levelIdx,0];
@@ -5186,12 +5195,14 @@ function renderDiagram(){
   // Indici precalcolati: evita una ricerca su tutte le modifiche per ogni parte
   const boxIndex=buildBoxIndex(pg);
   const titleOf=id=>{ const e=boxIndex.get(id); return e?e.box.title:'Sconosciuto'; };
+  const priorityData=priorityMaps(pg);
+  const ghostState=priorityData.ghostIds?{ghost:priorityData.ghostIds,hidden:priorityData.hiddenIds||new Set()}:ghostPartState(pg);
+  const ghostParts=ghostState.ghost;
+  const hiddenParts=ghostState.hidden;
   const partsByBox=new Map();
-  pg.connections.forEach(c=>{ if(c.disconnected) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
+  pg.connections.forEach(c=>{ if(c.disconnected || hiddenParts.has(c.id)) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
-  const priorityData=priorityMaps(pg);
-  const ghostParts=priorityData.ghostIds||ghostPartIds(pg);
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container';
   pg.phases.forEach((ph,pi)=>{
@@ -5299,7 +5310,7 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[];   const ghostParts=pg?ghostPartIds(pg):new Set();
+function updateProgressBar(pg){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[];   const ghostParts=pg?inactivePartIds(pg):new Set();
   const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg){
@@ -5307,7 +5318,7 @@ function updateStatusCounts(pg){
   const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
   bump(pg.phases||[]);
   (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
-  const ghostParts=ghostPartIds(pg);
+  const ghostParts=inactivePartIds(pg);
   bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id)));
   document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
 }
@@ -5348,7 +5359,9 @@ function drawSVGConnections(){
   }
   const index=buildBoxIndex(pg);
   const priorityData=priorityMaps(pg);
-  const ghostParts=priorityData.ghostIds||ghostPartIds(pg);
+  const ghostState=priorityData.ghostIds?{ghost:priorityData.ghostIds,hidden:priorityData.hiddenIds||new Set()}:ghostPartState(pg);
+  const ghostParts=ghostState.ghost;
+  const hiddenParts=ghostState.hidden;
   const focusInfo=resolveFocus(pg);
   const focusSet=focusInfo?focusChain(pg,focusInfo):null;
 
@@ -5374,7 +5387,7 @@ function drawSVGConnections(){
 
   const segs=[];
   pg.connections.forEach(cn=>{
-    if(cn.disconnected || ghostParts.has(cn.id)) return;
+    if(cn.disconnected || ghostParts.has(cn.id) || hiddenParts.has(cn.id)) return;
     const info=index.get(cn.srcBoxId);
     if(!info) return;
     const srcCard=rectOf('card-'+cn.srcBoxId);
