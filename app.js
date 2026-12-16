@@ -1888,15 +1888,17 @@ function autoRoadFileName(srcBox, tgtBox){
   return 'auto_'+slug(srcBox.title)+'_to_'+slug(tgtBox.title)+'.py';
 }
 // Lettera progressiva della parte nella zona: prima l'alfabeto latino
-// (a..z), poi l'alfabeto greco (α, β, γ, ... ω), senza mai usare coppie
-// latine come aa, ab, ac.
-const GREEK_LETTERS='αβγδεζηθικλμνξοπρστυφχψω';
+// (a..z), poi gli apostrofi a', b', c', ... z', dopo riparte da a con a'',
+// b'', c'', ecc. Senza coppie latine aa, ab, ac.
+const APOS='’';
 function partLetter(i){
   let n=Math.max(0, i|0);
   if(n<26) return String.fromCharCode(97+n);
-  let s='', k=n-26, base=GREEK_LETTERS.length;
-  do { s=GREEK_LETTERS[k%base]+s; k=Math.floor(k/base)-1; } while(k>=0);
-  return s;
+  n-=26;
+  if(n<26) return String.fromCharCode(97+n)+APOS;
+  n-=26;
+  return String.fromCharCode(97+(n%26))+APOS+APOS;
+}
 }
 // Nome file della parte: parte dal nome file VISIBILE della parte precedente
 // collegata (non dalla sua posizione) e aggiunge zona e ordine della parte
