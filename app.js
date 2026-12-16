@@ -1927,19 +1927,21 @@ function pruneOrphanBoxes(pg){
   let changed = false;
   let guard = 0;
   while(guard++ < 200){
-    const incoming = new Map();
-    pg.connections.forEach(c => {
-      if(!c.disconnected) incoming.set(c.targetBoxId, (incoming.get(c.targetBoxId)||0) + 1);
-    });
     const remove = new Set();
     for(let pi = 1; pi < pg.phases.length; pi++){
       const ph = pg.phases[pi];
       if(!Array.isArray(ph.levels)) continue;
-      ph.levels.forEach(lv=>{
+      ph.levels.forEach((lv,li)=>{
         if(!Array.isArray(lv.boxes)) return;
-        lv.boxes.forEach(b=>{
-          if(!rootBoxIds.has(b.id) && !incoming.get(b.id)) remove.add(b.id);
-        });
+        const prev = li>0 ? ph.levels[li-1]
+          : (pg.phases[pi-1] && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
+        // Una modifica esiste se la zona precedente ha ancora modifiche:
+        // anche se le parti a monte sono Fantasma (non visibili) la modifica
+        // resta e riceverà le parti quando si attiveranno.
+        const prevHasBox = !!(prev && (prev.boxes||[]).some(b=>!remove.has(b.id)));
+        if(!prevHasBox){
+          lv.boxes.forEach(b=>{ if(!rootBoxIds.has(b.id)) remove.add(b.id); });
+        }
       });
     }
     if(!remove.size) break;
@@ -2136,6 +2138,9 @@ function buildFlowIndex(pg){
     arr.forEach(c=>{ if(!c.disconnected && !failedBoxes.has(c.srcBoxId)) count++; });
     spaceCounts.set(bid,count);
   });
+  // Una parte non visibile (fantasma o nascosta) non genera parti a valle:
+  // resta come se non esistesse finché la parte a monte non si attiva.
+  const inactive=inactivePartIds(pg);
   const outlets=new Map();
   index.forEach((info,bid)=>{
     if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
@@ -2143,7 +2148,7 @@ function buildFlowIndex(pg){
     if(!spaces.length){ outlets.set(bid, rootIds.has(bid)?[0]:[]); return; }
     const idx=[];
     spaces.forEach((c,i)=>{
-      if(normalizeStatus(c.status)!=='failed' && !failedBoxes.has(c.srcBoxId)) idx.push(i);
+      if(normalizeStatus(c.status)!=='failed' && !failedBoxes.has(c.srcBoxId) && !inactive.has(c.id)) idx.push(i);
     });
     outlets.set(bid,idx);
   });
