@@ -542,19 +542,33 @@ select.input option { background: #0b1424; color: var(--ink); }
 .connector-in { left: -11px; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
 .connector-out { right: -11px; background: #a855f7; box-shadow: 0 0 8px #a855f7; }
 
-.space-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; }
+.space-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; }
 .space-file {
   display: flex;
-  align-items: center;
-  gap: .5rem;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .25rem .5rem;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: .68rem;
   font-family: var(--font-mono);
   font-weight: 600;
   color: #cbd7ec;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
   user-select: none;
+}
+/* Il nome file della parte si vede sempre per intero: se è lungo va a capo. */
+.space-file .truncate {
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.25;
 }
 .space-source {
   display: flex;
@@ -1991,7 +2005,7 @@ html { color-scheme: dark; }
 .status-chip:hover { filter: brightness(1.15); }
 .status-toggle { font-family: inherit; cursor: pointer; }
 .badge.status-toggle { justify-content: center; }
-.part-prio-wrap { display: inline-flex; align-items: center; gap: .3rem; }
+.part-prio-wrap { display: inline-flex; align-items: center; gap: .3rem; flex: none; }
 
 /* ================================================================
    GERARCHIA DEGLI STATI + FOCUS
