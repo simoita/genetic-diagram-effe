@@ -367,21 +367,23 @@ function updateMobileMenuContent(){
   const ctxLevelTitle=lv ? (isObligationLevel(lv) ? ((obligationBoxOfLevel(lv)||{}).title||'Obbligazione') : lv.name) : ph.name;
   if(titleEl) titleEl.textContent=ctxLevelTitle+' · '+ph.name;
   const actions=[];
-  if(phaseIdx>0){
-    if(lv && isObligationLevel(lv)){
-      if(obligationMoveTarget(pg,lv.id,-1)) actions.push(mobileContextButton('← Sposta a sinistra', `moveObligationLevel('${ph.id}','${lv.id}',-1)`));
-      if(obligationMoveTarget(pg,lv.id,1)) actions.push(mobileContextButton('Sposta a destra →', `moveObligationLevel('${ph.id}','${lv.id}',1)`));
-      actions.push(mobileContextButton('Elimina obbligazione', `deleteObligationLevel('${ph.id}','${lv.id}')`, true));
-    } else {
-      if(lv) actions.push(mobileContextButton('＋ Modifica', `addBoxToLevel('${ph.id}','${lv.id}')`));
-      if(isLastPhase) actions.push(mobileContextButton('＋ Zona', `addLevelToPhase('${ph.id}')`));
-      actions.push(mobileContextButton('◎ Focus', lv?`setFocus('level','${lv.id}')`:`setFocus('phase','${ph.id}')`));
-      if(isLastPhase&&lv) actions.push(mobileContextButton('Elimina zona', `deleteLevel('${ph.id}','${lv.id}')`, true));
-    }
+  const isObl=!!(lv && isObligationLevel(lv));
+  if(isObl){
+    if(obligationMoveTarget(pg,lv.id,-1)) actions.push(mobileContextButton('← Sposta a sinistra', `moveObligationLevel('${ph.id}','${lv.id}',-1)`));
+    if(obligationMoveTarget(pg,lv.id,1)) actions.push(mobileContextButton('Sposta a destra →', `moveObligationLevel('${ph.id}','${lv.id}',1)`));
+    actions.push(mobileContextButton('Elimina obbligazione', `deleteObligationLevel('${ph.id}','${lv.id}')`, true));
+    actions.push(mobileContextButton('＋ Obbligazione', `addObligationToPhase('${ph.id}')`));
+    if(phaseIdx>0) actions.push(mobileContextButton('Elimina fase', `deletePhase('${ph.id}')`, true));
+  } else if(phaseIdx>0){
+    if(lv) actions.push(mobileContextButton('＋ Modifica', `addBoxToLevel('${ph.id}','${lv.id}')`));
+    actions.push(mobileContextButton('＋ Zona', `addLevelToPhase('${ph.id}')`));
+    actions.push(mobileContextButton('◎ Focus', lv?`setFocus('level','${lv.id}')`:`setFocus('phase','${ph.id}')`));
+    if(isLastPhase&&lv) actions.push(mobileContextButton('Elimina zona', `deleteLevel('${ph.id}','${lv.id}')`, true));
     actions.push(mobileContextButton('＋ Obbligazione', `addObligationToPhase('${ph.id}')`));
     actions.push(mobileContextButton('Elimina fase', `deletePhase('${ph.id}')`, true));
   } else {
     actions.push(mobileContextButton('◎ Focus', `setFocus('phase','${ph.id}')`));
+    actions.push(mobileContextButton('＋ Obbligazione', `addObligationToPhase('${ph.id}')`));
   }
   actions.push(mobileContextButton('＋ Nuova fase', 'addNewPhase()'));
   if(actionsEl) actionsEl.innerHTML=actions.join('');
@@ -2302,7 +2304,7 @@ function isValidLevelStep(pg, index, c){
   if(!srcInfo || !tgtInfo) return false;
   const srcPhaseIdx=srcInfo.phaseIdx, srcLevelIdx=srcInfo.levelIdx;
   const tgtPhaseIdx=tgtInfo.phaseIdx, tgtLevelIdx=tgtInfo.levelIdx;
-  if(tgtPhaseIdx === 0) return false;
+  if(tgtPhaseIdx === 0 && !isObligationLevel(tgtInfo.level)) return false;
   if(srcPhaseIdx === tgtPhaseIdx){
     if(tgtLevelIdx !== srcLevelIdx + 1) return false;
   } else {
@@ -2343,7 +2345,6 @@ function syncPartsWithPreviousLevel(pg){
   };
   countIncoming();
   pg.phases.forEach((ph,pi)=>{
-    if(pi===0) return;
     ph.levels.forEach((lv,li)=>{
       const prev = li>0 ? ph.levels[li-1]
         : (pg.phases[pi-1] && pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]) || null;
@@ -2415,7 +2416,7 @@ function panToPhase(phaseId){
     if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
-function addLevelToPhase(pid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola zona'); return } if(phaseIdx < pg.phases.length-1){ alert('Puoi aggiungere zone solo all\'ultima fase'); return } const n=p.levels.length+1; const newLevel={id:uid('level'),name:'Zona '+n,status:'todo',boxes:[]}; p.levels.push(newLevel); saveAppState(); renderDiagram(); }
+function addLevelToPhase(pid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p) return; if(phaseIdx===0 || phaseIdx < pg.phases.length-1){ addObligationToPhase(pid, true); return; } const n=p.levels.length+1; const newLevel={id:uid('level'),name:'Zona '+n,status:'todo',boxes:[]}; p.levels.push(newLevel); saveAppState(); renderDiagram(); }
 function createBidirectionalConnectionsForLevel(pg, phase, newLevel){
   if(!pg.connections) pg.connections=[];
   const li=phase.levels.indexOf(newLevel);
@@ -2642,16 +2643,29 @@ function normalizeObligationStructure(pg){
 function flattenedMovableLevels(pg){
   const out=[];
   if(!pg || !Array.isArray(pg.phases)) return out;
-  for(let pi=1; pi<pg.phases.length; pi++){
-    (pg.phases[pi].levels||[]).forEach((lv,li)=>out.push({pi,li,level:lv}));
-  }
+  pg.phases.forEach((ph,pi)=>{
+    (ph.levels||[]).forEach((lv,li)=>{
+      // La zona radice della Fase 0 resta sempre in testa; le obbligazioni
+      // possono stare ovunque, anche in Fase 0 dopo la radice.
+      if(pi===0 && li===0 && !isObligationLevel(lv)) return;
+      out.push({pi,li,level:lv});
+    });
+  });
   return out;
 }
 function obligationMoveTarget(pg, lid, dir){
   const flat=flattenedMovableLevels(pg);
   const pos=flat.findIndex(x=>x.level && x.level.id===lid);
   if(pos<0) return null;
-  return flat[pos+dir] || null;
+  const target=flat[pos+dir]||null;
+  if(target) return target;
+  const cur=flat[pos];
+  // Dalla prima colonna della Fase 1 si puo' entrare in Fase 0, subito dopo
+  // la zona radice.
+  if(dir===-1 && cur.pi===1 && cur.li===0 && pg.phases[0] && (pg.phases[0].levels||[]).length){
+    return {pi:0, li:(pg.phases[0].levels||[]).length, level:null, enterPhase0:true};
+  }
+  return null;
 }
 function panToLevel(lid){
   if(isMobilePager()){
@@ -2672,27 +2686,22 @@ function panToLevel(lid){
     if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
-function addObligationToPhase(pid){
+function addObligationToPhase(pid, fromZoneRequest){
   const pg=getCurrentPage();
   const ph=pg && pg.phases.find(p=>p.id===pid);
-  const phaseIdx=ph ? pg.phases.indexOf(ph) : -1;
-  if(!ph || phaseIdx<=0){ alert('L\'obbligazione non può stare nella Fase 0'); return; }
+  if(!ph) return;
   const levels=ph.levels||(ph.levels=[]);
-  const prevLevel=levels.length ? levels[levels.length-1] : ((pg.phases[phaseIdx-1].levels||[]).slice(-1)[0]||null);
-  const hasPrev=!!(prevLevel && (prevLevel.boxes||[]).some(b=>normalizeStatus(b.status)!=='failed'));
-  if(!hasPrev){ alert('Impossibile creare l\'obbligazione: la zona o la fase precedente non ha modifiche.'); return; }
   const lvId=uid('level'), boxId=uid('box');
   levels.push({id:lvId,name:'Obbligazione',obligation:true,boxes:[{id:boxId,title:'Obbligazione',description:'',obligation:true}]});
   saveAppState();
   renderDiagram();
-  showToast('Obbligazione creata: tutte le strade passano di qui','success');
+  showToast(fromZoneRequest ? 'In questa fase una nuova zona diventa un\'obbligazione: tutte le strade passano di qui' : 'Obbligazione creata: tutte le strade passano di qui','success');
   panToLevel(lvId);
 }
 function deleteObligationLevel(pid,lid){
   const pg=getCurrentPage();
   const ph=pg && pg.phases.find(p=>p.id===pid);
-  const phaseIdx=ph ? pg.phases.indexOf(ph) : -1;
-  if(!ph || phaseIdx<=0) return;
+  if(!ph) return;
   const lv=(ph.levels||[]).find(l=>l.id===lid);
   if(!lv || !isObligationLevel(lv)) return;
   const title=(obligationBoxOfLevel(lv)||{}).title||'Obbligazione';
@@ -2712,13 +2721,26 @@ function moveObligationLevel(pid,lid,dir){
   if(!lv || !isObligationLevel(lv)) return;
   const flat=flattenedMovableLevels(pg);
   const pos=flat.findIndex(x=>x.level && x.level.id===lid);
-  const target=flat[pos+dir];
-  if(pos<0 || !target) return;
-  const from=flat[pos], to=target;
-  // Scambio di posizione anche tra fasi diverse: l'obbligazione puo' essere
-  // riordinata liberamente tra le zone e tra le fasi.
-  pg.phases[from.pi].levels[from.li]=to.level;
-  pg.phases[to.pi].levels[to.li]=from.level;
+  if(pos<0) return;
+  const from=flat[pos];
+  const to=obligationMoveTarget(pg,lid,dir);
+  if(!to) return;
+  if(to.enterPhase0){
+    // Entra in Fase 0 subito dopo la zona radice.
+    ph.levels.splice(from.li,1);
+    pg.phases[0].levels.push(lv);
+  } else if(from.pi===0 && !isObligationLevel(to.level)){
+    // Esce dalla Fase 0 senza trascinare una zona normale nella Fase 0:
+    // si posiziona nella fase della zona adiacente, subito dopo di essa.
+    ph.levels.splice(from.li,1);
+    const tp=pg.phases[to.pi];
+    tp.levels.splice(tp.levels.indexOf(to.level)+1,0,lv);
+  } else {
+    // Scambio di posizione anche tra fasi diverse: l'obbligazione puo' essere
+    // riordinata liberamente tra le zone e tra le fasi.
+    pg.phases[from.pi].levels[from.li]=to.level;
+    pg.phases[to.pi].levels[to.li]=lv;
+  }
   saveAppState();
   renderDiagram();
   showToast('Obbligazione spostata','success');
@@ -3441,9 +3463,9 @@ function pruneAndRebuild(pg){
     return outlets.includes(c.srcSpaceIndex||0);
   });
   pg.phases.forEach((ph,pi)=>{
-    if(pi===0) return;
     ph.levels.forEach((lv,li)=>{
-      const prev = li>0 ? ph.levels[li-1] : (pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]||null);
+      const prev = li>0 ? ph.levels[li-1]
+        : (pi>0 && pg.phases[pi-1] && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
       if(!prev) return;
       connectLevelToLevel(pg, prev, lv, true);
     });
@@ -6305,7 +6327,7 @@ function renderDiagram(){
 
     // phase header
     const phHeader=document.createElement('div'); phHeader.className='phase-header';
-    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${phaseProgressMeta(ph)}</span>${focusButtonMarkup('phase',ph.id)}${pi===pg.phases.length-1?`<button type="button" class="btn btn-secondary btn-sm add-phase-btn" onclick="addNewPhase()" title="Crea una nuova fase dopo l'ultima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Nuova fase</button>`:''}</div>${pi!==0?`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`:''}</div>`;
+    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${phaseProgressMeta(ph)}</span>${focusButtonMarkup('phase',ph.id)}${pi===pg.phases.length-1?`<button type="button" class="btn btn-secondary btn-sm add-phase-btn" onclick="addNewPhase()" title="Crea una nuova fase dopo l'ultima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Nuova fase</button>`:''}</div>${pi===0?`<div class="phase-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button></div>`:`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')" title="${pi<pg.phases.length-1?'In questa fase una zona diventa automaticamente un\'obbligazione: tutte le strade passano di qui':'Aggiungi una zona'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`}</div>`;
     phBlock.appendChild(phHeader);
 
     // levels container
@@ -6406,7 +6428,7 @@ function renderDiagram(){
     if(ph.levels.length===0){
       const empty=document.createElement('div');
       empty.className='level-block mobile-empty-level';
-      empty.innerHTML=`<div class="level-header"><div class="level-head-left"><div class="mobile-empty-title">Nessuna zona</div></div></div><div class="mobile-empty-body"><p>Questa fase non ha ancora zone.</p>${pi===pg.phases.length-1&&pi!==0?`<button type="button" class="btn btn-primary" onclick="addLevelToPhase('${ph.id}')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> Aggiungi zona</button>`:''}</div>`;
+      empty.innerHTML=`<div class="level-header"><div class="level-head-left"><div class="mobile-empty-title">Nessuna zona</div></div></div><div class="mobile-empty-body"><p>Questa fase non ha ancora zone.</p>${pi!==0?`<button type="button" class="btn btn-primary" onclick="${pi===pg.phases.length-1?`addLevelToPhase('${ph.id}')`:`addObligationToPhase('${ph.id}')`}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> ${pi===pg.phases.length-1?'Aggiungi zona':'Aggiungi obbligazione'}</button>`:''}</div>`;
       lvCont.appendChild(empty);
     }
     phBlock.appendChild(lvCont);
