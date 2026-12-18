@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0f172a">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261217a">
+<link rel="stylesheet" href="styles.css?v=20261218a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -299,6 +299,25 @@
 </div>
 </div>
 
+<!-- Obbligazione Detail Modal -->
+<div class="modal-overlay hidden" id="obligationModal">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg> Dettaglio Obbligazione</h3>
+<button class="modal-close" onclick="closeObligationModal()">✕</button>
+</div>
+<form id="obligationForm" onsubmit="saveObligation(event)">
+<input type="hidden" id="editObligationId">
+<div class="modal-form-body">
+<p class="form-section-text">La modifica di obbligazione ha solo titolo e descrizione. Tutte le strade passano di qui come fermata obbligatoria.</p>
+<div class="form-group"><label class="label" for="editObligationTitle">Titolo</label><input type="text" class="input" id="editObligationTitle" required></div>
+<div class="form-group"><label class="label" for="editObligationDesc">Descrizione</label><textarea class="input" id="editObligationDesc" rows="3" placeholder="Descrizione dell'obbligazione..." style="resize:none"></textarea></div>
+</div>
+<div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeObligationModal()">Chiudi</button><button type="submit" class="btn btn-primary">Salva Obbligazione</button></div>
+</form>
+</div>
+</div>
+
 <!-- Manage Connections Modal -->
 <div class="modal-overlay hidden" id="manageConnModal">
 <div class="modal">
@@ -548,6 +567,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261217a"></script>
+<script src="app.js?v=20261218a"></script>
 </body>
 </html>

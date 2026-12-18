@@ -364,13 +364,21 @@ function updateMobileMenuContent(){
   const colorsEl=document.getElementById('mobileContextColors');
   if(!ctx){ if(titleEl) titleEl.textContent='Nessun contesto'; if(actionsEl) actionsEl.innerHTML=''; if(colorsEl) colorsEl.innerHTML=''; return; }
   const {ph,lv,phaseIdx,isLastPhase}=ctx;
-  if(titleEl) titleEl.textContent=(lv?lv.name:ph.name)+' · '+ph.name;
+  const ctxLevelTitle=lv ? (isObligationLevel(lv) ? ((obligationBoxOfLevel(lv)||{}).title||'Obbligazione') : lv.name) : ph.name;
+  if(titleEl) titleEl.textContent=ctxLevelTitle+' · '+ph.name;
   const actions=[];
   if(phaseIdx>0){
-    if(lv) actions.push(mobileContextButton('＋ Modifica', `addBoxToLevel('${ph.id}','${lv.id}')`));
-    if(isLastPhase) actions.push(mobileContextButton('＋ Zona', `addLevelToPhase('${ph.id}')`));
-    actions.push(mobileContextButton('◎ Focus', lv?`setFocus('level','${lv.id}')`:`setFocus('phase','${ph.id}')`));
-    if(isLastPhase&&lv) actions.push(mobileContextButton('Elimina zona', `deleteLevel('${ph.id}','${lv.id}')`, true));
+    if(lv && isObligationLevel(lv)){
+      if(obligationMoveTarget(pg,lv.id,-1)) actions.push(mobileContextButton('← Sposta a sinistra', `moveObligationLevel('${ph.id}','${lv.id}',-1)`));
+      if(obligationMoveTarget(pg,lv.id,1)) actions.push(mobileContextButton('Sposta a destra →', `moveObligationLevel('${ph.id}','${lv.id}',1)`));
+      actions.push(mobileContextButton('Elimina obbligazione', `deleteObligationLevel('${ph.id}','${lv.id}')`, true));
+    } else {
+      if(lv) actions.push(mobileContextButton('＋ Modifica', `addBoxToLevel('${ph.id}','${lv.id}')`));
+      if(isLastPhase) actions.push(mobileContextButton('＋ Zona', `addLevelToPhase('${ph.id}')`));
+      actions.push(mobileContextButton('◎ Focus', lv?`setFocus('level','${lv.id}')`:`setFocus('phase','${ph.id}')`));
+      if(isLastPhase&&lv) actions.push(mobileContextButton('Elimina zona', `deleteLevel('${ph.id}','${lv.id}')`, true));
+    }
+    actions.push(mobileContextButton('＋ Obbligazione', `addObligationToPhase('${ph.id}')`));
     actions.push(mobileContextButton('Elimina fase', `deletePhase('${ph.id}')`, true));
   } else {
     actions.push(mobileContextButton('◎ Focus', `setFocus('phase','${ph.id}')`));
@@ -1910,6 +1918,10 @@ const HISTORY_TITLES = {
   deleteCurrentPage: 'Elimina pagina',
   addNewPhase: 'Nuova fase',
   addLevelToPhase: 'Nuova zona',
+  addObligationToPhase: 'Nuova obbligazione',
+  moveObligationLevel: 'Riordina obbligazione',
+  deleteObligationLevel: 'Elimina obbligazione',
+  saveObligation: 'Modifica obbligazione',
   addBoxToLevel: 'Nuova modifica',
   deleteBox: 'Elimina modifica',
   moveLevelInPhase: 'Riordina zone',
@@ -2114,6 +2126,7 @@ let preparedPageRef=null;
 // priorità vengono calcolati una volta sola e riusati dal render successivo.
 function preparePageForPersist(pg){
   if(!pg || !Array.isArray(pg.phases)) return;
+  normalizeObligationStructure(pg);
   migrateLegacyPriorities(pg);
   enforceStatusConstraints(pg);
   ensureAutomaticCombinations();
@@ -2257,6 +2270,7 @@ function pruneOrphanBoxes(pg){
       if(!Array.isArray(ph.levels)) continue;
       ph.levels.forEach((lv,li)=>{
         if(!Array.isArray(lv.boxes)) return;
+        if(isObligationLevel(lv)) return;
         const prev = li>0 ? ph.levels[li-1]
           : (pg.phases[pi-1] && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
         // Una modifica esiste se la zona precedente ha ancora modifiche:
@@ -2408,7 +2422,7 @@ function createBidirectionalConnectionsForLevel(pg, phase, newLevel){
   if(li>0) newLevel.boxes.forEach(nb=>connectLevelToBox(pg, phase.levels[li-1], nb));
   if(li<phase.levels.length-1) newLevel.boxes.forEach(nb=>connectBoxToLevel(pg, nb, phase.levels[li+1]));
 }
-function addBoxToLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return } const lv=p.levels.find(x=>x.id===lid); if(!lv) return; const li=p.levels.indexOf(lv); let prevBoxes=[]; if(li>0) prevBoxes=p.levels[li-1].boxes; else { const pp=pg.phases[phaseIdx-1]; if(pp&&pp.levels.length) prevBoxes=pp.levels[pp.levels.length-1].boxes; } if(prevBoxes.length===0){ alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.'); return } const n=lv.boxes.length+1; const newBox={id:uid('box'),title:'Nodo #'+n,priority:null,status:'todo'}; lv.boxes.push(newBox); createBidirectionalConnectionsWithinPhase(pg, p, lv, newBox); if(li===0) createConnectionsFromPreviousPhases(pg, newBox.id); connectBoxToNextPhase(pg, p, lv, newBox); ensureAutomaticCombinations(); showToast('Modifica creata con '+pg.connections.filter(c=>c.targetBoxId===newBox.id&&!c.disconnected).length+' parti','success'); saveAppState(); renderDiagram(); }
+function addBoxToLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return } const lv=p.levels.find(x=>x.id===lid); if(!lv) return; if(isObligationLevel(lv)){ alert('L\'obbligazione ha una sola modifica: non puoi aggiungerne altre'); return } const li=p.levels.indexOf(lv); let prevBoxes=[]; if(li>0) prevBoxes=p.levels[li-1].boxes; else { const pp=pg.phases[phaseIdx-1]; if(pp&&pp.levels.length) prevBoxes=pp.levels[pp.levels.length-1].boxes; } if(prevBoxes.length===0){ alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.'); return } const n=lv.boxes.length+1; const newBox={id:uid('box'),title:'Nodo #'+n,priority:null,status:'todo'}; lv.boxes.push(newBox); createBidirectionalConnectionsWithinPhase(pg, p, lv, newBox); if(li===0) createConnectionsFromPreviousPhases(pg, newBox.id); connectBoxToNextPhase(pg, p, lv, newBox); ensureAutomaticCombinations(); showToast('Modifica creata con '+pg.connections.filter(c=>c.targetBoxId===newBox.id&&!c.disconnected).length+' parti','success'); saveAppState(); renderDiagram(); }
 // Numero di parti attivi (strade in entrata) di una modifica
 // Una modifica fallita non produce parti: le sue uscite non contano
 function failedBoxIds(pg){
@@ -2432,6 +2446,8 @@ function boxSpaces(pg, boxId){
 }
 // Ogni parte è un'uscita verso la zona successiva; una modifica radice vale 1 uscita
 function outletIndexes(pg, boxId){
+  const info=buildBoxIndex(pg).get(boxId);
+  if(info && isObligationBox(info.box)) return [0];
   const spaces=boxSpaces(pg, boxId);
   const failed=failedBoxIds(pg);
   if(failed.has(boxId)) return [];
@@ -2462,6 +2478,8 @@ function buildConnectionLookup(pg){
 }
 function sourcePartFromLookup(lookup, part){
   if(!part || !lookup) return null;
+  const srcInfo=lookup.index.get(part.srcBoxId);
+  if(srcInfo && isObligationBox(srcInfo.box)) return null;
   const parts=lookup.sortedByTarget.get(part.srcBoxId)||[];
   if(!parts.length) return null;
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
@@ -2487,6 +2505,7 @@ function buildFlowIndex(pg){
   const inactive=inactivePartIds(pg, lookup);
   const outlets=new Map();
   index.forEach((info,bid)=>{
+    if(isObligationBox(info.box)){ outlets.set(bid,[0]); return; }
     if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
     const spaces=lookup.sortedByTarget.get(bid)||[];
     if(!spaces.length){ outlets.set(bid, rootIds.has(bid)?[0]:[]); return; }
@@ -2546,7 +2565,7 @@ function buildPartNameContext(pg, lookup, inactiveOverride){
   pg.phases.forEach(ph=>{
     let n=0;
     (ph.levels||[]).forEach(lv=>{
-      if(!isSingleModificationLevel(lv)) n++;
+      if(!isSingleModificationLevel(lv) && !isObligationLevel(lv)) n++;
       levelNumber.set(lv.id,n);
     });
   });
@@ -2572,6 +2591,171 @@ function sourcePartFromPartsByBox(partsByBox, conn){
 // successive aggiungono solo una lettera al nome (3g -> 3ga) invece di aprire
 // un nuovo livello (3g -> 3g.4a).
 function isSingleModificationLevel(lv){ return !!(lv && lv.singleModification===true); }
+// ===== OBBLIGAZIONE =====
+// Una modifica di obbligazione occupa una colonna tutta sua, tra le zone o
+// tra le fasi: tutte le strade entrano nell'obbligazione e ripartono da essa.
+// Ha solo titolo e descrizione; la sua unica parte e' un passaggio fittizio.
+function isObligationLevel(lv){ return !!(lv && lv.obligation===true); }
+function isObligationBox(bx){ return !!(bx && bx.obligation===true); }
+function obligationBoxOfLevel(lv){
+  if(!isObligationLevel(lv)) return null;
+  const boxes=(lv && lv.boxes) || [];
+  return boxes.find(isObligationBox) || boxes[0] || null;
+}
+function obligationBoxIdSet(pg){
+  const set=new Set();
+  ((pg&&pg.phases)||[]).forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    if(isObligationLevel(lv)) (lv.boxes||[]).forEach(b=>set.add(b.id));
+  }));
+  return set;
+}
+// Una colonna di obbligazione contiene una sola modifica: solo titolo e
+// descrizione, senza stato, priorita' o altre proprieta'.
+function normalizeObligationStructure(pg){
+  let changed=false;
+  if(!pg || !Array.isArray(pg.phases)) return false;
+  pg.phases.forEach(ph=>{
+    (ph.levels||[]).forEach(lv=>{
+      if(!isObligationLevel(lv)){
+        (lv.boxes||[]).forEach(b=>{ if(isObligationBox(b)){ delete b.obligation; changed=true; } });
+        return;
+      }
+      if(lv.singleModification){ lv.singleModification=false; changed=true; }
+      if(!lv.name){ lv.name='Obbligazione'; changed=true; }
+      if(!Array.isArray(lv.boxes)){ lv.boxes=[]; changed=true; }
+      const keep=obligationBoxOfLevel(lv);
+      if(!keep){
+        lv.boxes=[{id:uid('box'),title:'Obbligazione',description:'',obligation:true}];
+        changed=true;
+        return;
+      }
+      if(!isObligationBox(keep)){ keep.obligation=true; changed=true; }
+      if(lv.boxes.length!==1){ lv.boxes=[keep]; changed=true; }
+      if('priority' in keep){ delete keep.priority; changed=true; }
+      if('status' in keep){ delete keep.status; changed=true; }
+      if('failReason' in keep){ delete keep.failReason; changed=true; }
+      if('failed' in keep){ delete keep.failed; changed=true; }
+    });
+  });
+  return changed;
+}
+function flattenedMovableLevels(pg){
+  const out=[];
+  if(!pg || !Array.isArray(pg.phases)) return out;
+  for(let pi=1; pi<pg.phases.length; pi++){
+    (pg.phases[pi].levels||[]).forEach((lv,li)=>out.push({pi,li,level:lv}));
+  }
+  return out;
+}
+function obligationMoveTarget(pg, lid, dir){
+  const flat=flattenedMovableLevels(pg);
+  const pos=flat.findIndex(x=>x.level && x.level.id===lid);
+  if(pos<0) return null;
+  return flat[pos+dir] || null;
+}
+function panToLevel(lid){
+  if(isMobilePager()){
+    requestAnimationFrame(()=>{ const el=document.querySelector(`.level-block[data-level-id="${lid}"]`); if(el) scrollMobilePage(el,false); });
+    return;
+  }
+  requestAnimationFrame(()=>{
+    const el=document.querySelector(`.level-block[data-level-id="${lid}"]`);
+    if(!el) return;
+    const vp=document.getElementById('viewport').getBoundingClientRect();
+    const r=el.getBoundingClientRect();
+    const pad=24;
+    const dx=r.width<=vp.width-pad*2
+      ? Math.round(vp.left+vp.width/2-(r.left+r.width/2))
+      : Math.round(vp.left+pad-r.left);
+    panX += dx;
+    updateTransform();
+    if(typeof drawSVGConnections==='function') drawSVGConnections();
+  });
+}
+function addObligationToPhase(pid){
+  const pg=getCurrentPage();
+  const ph=pg && pg.phases.find(p=>p.id===pid);
+  const phaseIdx=ph ? pg.phases.indexOf(ph) : -1;
+  if(!ph || phaseIdx<=0){ alert('L\'obbligazione non può stare nella Fase 0'); return; }
+  const levels=ph.levels||(ph.levels=[]);
+  const prevLevel=levels.length ? levels[levels.length-1] : ((pg.phases[phaseIdx-1].levels||[]).slice(-1)[0]||null);
+  const hasPrev=!!(prevLevel && (prevLevel.boxes||[]).some(b=>normalizeStatus(b.status)!=='failed'));
+  if(!hasPrev){ alert('Impossibile creare l\'obbligazione: la zona o la fase precedente non ha modifiche.'); return; }
+  const lvId=uid('level'), boxId=uid('box');
+  levels.push({id:lvId,name:'Obbligazione',obligation:true,boxes:[{id:boxId,title:'Obbligazione',description:'',obligation:true}]});
+  saveAppState();
+  renderDiagram();
+  showToast('Obbligazione creata: tutte le strade passano di qui','success');
+  panToLevel(lvId);
+}
+function deleteObligationLevel(pid,lid){
+  const pg=getCurrentPage();
+  const ph=pg && pg.phases.find(p=>p.id===pid);
+  const phaseIdx=ph ? pg.phases.indexOf(ph) : -1;
+  if(!ph || phaseIdx<=0) return;
+  const lv=(ph.levels||[]).find(l=>l.id===lid);
+  if(!lv || !isObligationLevel(lv)) return;
+  const title=(obligationBoxOfLevel(lv)||{}).title||'Obbligazione';
+  if(!confirm('Eliminare l\'obbligazione "'+title+'"?')) return;
+  (lv.boxes||[]).forEach(b=>{ pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id); });
+  ph.levels=ph.levels.filter(l=>l.id!==lid);
+  saveAppState();
+  renderDiagram();
+  showToast('Obbligazione eliminata','success');
+}
+function moveObligationLevel(pid,lid,dir){
+  const pg=getCurrentPage();
+  if(!pg || !Array.isArray(pg.phases)) return;
+  const ph=pg.phases.find(p=>p.id===pid);
+  if(!ph) return;
+  const lv=(ph.levels||[]).find(l=>l.id===lid);
+  if(!lv || !isObligationLevel(lv)) return;
+  const flat=flattenedMovableLevels(pg);
+  const pos=flat.findIndex(x=>x.level && x.level.id===lid);
+  const target=flat[pos+dir];
+  if(pos<0 || !target) return;
+  const from=flat[pos], to=target;
+  // Scambio di posizione anche tra fasi diverse: l'obbligazione puo' essere
+  // riordinata liberamente tra le zone e tra le fasi.
+  pg.phases[from.pi].levels[from.li]=to.level;
+  pg.phases[to.pi].levels[to.li]=from.level;
+  saveAppState();
+  renderDiagram();
+  showToast('Obbligazione spostata','success');
+}
+function findObligationBox(boxId){
+  const pg=getCurrentPage();
+  const info=buildBoxIndex(pg).get(boxId);
+  return (info && isObligationBox(info.box)) ? {pg, info} : null;
+}
+function openObligationModal(boxId){
+  const found=findObligationBox(boxId);
+  if(!found) return;
+  document.getElementById('editObligationId').value=boxId;
+  document.getElementById('editObligationTitle').value=found.info.box.title||'';
+  document.getElementById('editObligationDesc').value=found.info.box.description||'';
+  const m=document.getElementById('obligationModal');
+  if(!m) return;
+  m.classList.remove('hidden'); m.classList.add('open');
+}
+function closeObligationModal(){
+  const m=document.getElementById('obligationModal');
+  if(!m) return;
+  m.classList.remove('open');
+  setTimeout(()=>{ m.classList.add('hidden'); },200);
+}
+function saveObligation(e){
+  e.preventDefault();
+  const found=findObligationBox(document.getElementById('editObligationId').value);
+  if(!found) return;
+  const title=String(document.getElementById('editObligationTitle').value||'').trim();
+  found.info.box.title=title||'Obbligazione';
+  found.info.box.description=String(document.getElementById('editObligationDesc').value||'');
+  closeObligationModal();
+  saveAppState();
+  renderDiagram();
+  showToast('Obbligazione aggiornata','success');
+}
 function singleZoneFirstBox(lv){
   if(!isSingleModificationLevel(lv)) return null;
   const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
@@ -2584,6 +2768,11 @@ function levelDisplayLabels(ph){
   const labels=new Map();
   let n=0, letter=0, inSingleRun=false;
   (ph.levels||[]).forEach(lv=>{
+    if(isObligationLevel(lv)){
+      labels.set(lv.id,'—');
+      inSingleRun=false;
+      return;
+    }
     if(isSingleModificationLevel(lv)){
       if(!inSingleRun) letter=0;
       const base=n>0?n:1;
@@ -2921,7 +3110,7 @@ function createConnectionsFromPreviousPhases(pg, targetBoxId){
   if(!prevPhase || !prevPhase.levels.length) return;
   connectLevelToBox(pg, prevPhase.levels[prevPhase.levels.length-1], tgtBox);
 }
-function deleteBox(bid){ const pg=getCurrentPage(); for(let pi=1;pi<pg.phases.length;pi++){ const ph=pg.phases[pi]; for(const lv of ph.levels){ const i=lv.boxes.findIndex(b=>b.id===bid); if(i!==-1){ lv.boxes.splice(i,1); pg.connections=pg.connections.filter(c=>c.srcBoxId!==bid&&c.targetBoxId!==bid); pruneAndRebuild(pg); saveAppState(); renderDiagram(); return } } } }
+function deleteBox(bid){ const pg=getCurrentPage(); const binfo=buildBoxIndex(pg).get(bid); if(binfo && isObligationBox(binfo.box)) return; for(let pi=1;pi<pg.phases.length;pi++){ const ph=pg.phases[pi]; for(const lv of ph.levels){ const i=lv.boxes.findIndex(b=>b.id===bid); if(i!==-1){ lv.boxes.splice(i,1); pg.connections=pg.connections.filter(c=>c.srcBoxId!==bid&&c.targetBoxId!==bid); pruneAndRebuild(pg); saveAppState(); renderDiagram(); return } } } }
 // Riordino zone nella fase: si puo' scambiare una zona "Da fare" con la
 // zona adiacente solo se anche questa e' "Da fare". Cosi' un blocco di zone
 // ancora da fare (2, 3 o 4 di fila) si puo' riordinare finche' non incontra
@@ -2937,6 +3126,10 @@ function moveLevelInPhase(pid, lid, dir){
   const j=i+dir;
   if(i<0 || j<0 || j>=levels.length) return;
   const moving=levels[i], other=levels[j];
+  if(isObligationLevel(moving) || isObligationLevel(other)){
+    showToast('Usa le frecce dell\'obbligazione per spostarla','info');
+    return;
+  }
   if(normalizeStatus(moving.status)!=='todo' || normalizeStatus(other.status)!=='todo'){
     showToast('Puoi spostare una zona solo accanto a un\'altra zona ancora Da fare','error');
     return;
@@ -3223,6 +3416,11 @@ function reindexAllBoxParts(pg){
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(box=>{
     const parts=lookup.sortedByTarget.get(box.id)||[];
     if(!parts.length) return;
+    if(isObligationBox(box)){
+      parts.forEach((c,i)=>{ c._multiIndex=i; });
+      (lookup.bySrc.get(box.id)||[]).forEach(c=>{ if(c.srcSpaceIndex) c.srcSpaceIndex=0; });
+      return;
+    }
     const ordered=parts.slice().sort(cmp);
     const newIndex=new Map(ordered.map((c,i)=>[c.id,i]));
     const outgoing=lookup.bySrc.get(box.id)||[];
@@ -3364,7 +3562,7 @@ function priorityMaps(pg, lookup, ghostStateOverride){
 function migrateLegacyPriorities(pg){
   if(!pg||!Array.isArray(pg.phases)) return false;
   let changed=false;
-  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(b=>{
+  pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{ if(isObligationLevel(lv)) return; (lv.boxes||[]).forEach(b=>{
     const st=normalizeStatus(b.status);
     if(b.status!==st){ b.status=st; changed=true; }
     if(b.failed){
@@ -3376,7 +3574,7 @@ function migrateLegacyPriorities(pg){
       if(b.status!=='failed'){ b.status='failed'; changed=true; }
     }
     if(b.status==='failed' && b.priority!==null){ b.priority=null; changed=true; }
-  })));
+  }); }));
   (pg.connections||[]).forEach(c=>{
     const st=normalizeStatus(c.status);
     if(c.status!==st){ c.status=st; changed=true; }
@@ -3396,11 +3594,17 @@ function recalculatePriorities(pg, opts){
   if(!pg||!Array.isArray(pg.phases)) return false;
   const options=opts||{};
   let changed=options.skipMigrate?false:migrateLegacyPriorities(pg);
+  if(normalizeObligationStructure(pg)) changed=true;
   if(syncZoneLabels(pg)) changed=true;
   if(!options.skipEnforce && enforceStatusConstraints(pg)) changed=true;
 
   // Le modifiche attive stanno in alto nell'ordine della zona; le fallite in fondo.
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    if(isObligationLevel(lv)){
+      const keep=obligationBoxOfLevel(lv);
+      if(keep && 'priority' in keep){ delete keep.priority; changed=true; }
+      return;
+    }
     const active=[], failed=[];
     (lv.boxes||[]).forEach(b=>{ if(normalizeStatus(b.status)==='failed') failed.push(b); else active.push(b); });
     const ordered=[...active,...failed];
@@ -3452,9 +3656,10 @@ function recalculatePriorities(pg, opts){
   // ordine, la priorità della parte a monte è già disponibile.
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
     (lv.boxes||[]).forEach(box=>{
-      const targetFailed=normalizeStatus(box.status)==='failed';
+      const obligationBlock=isObligationBox(box);
+      const targetFailed=!obligationBlock && normalizeStatus(box.status)==='failed';
       const singleZone=isSingleModificationLevel(lv);
-      const targetRank=targetFailed?null:(Number(box.priority)||null);
+      const targetRank=targetFailed?null:(obligationBlock?1:(Number(box.priority)||null));
       (lookup.byTarget.get(box.id)||[]).forEach(c=>{
         const srcPart=sourcePartFromLookup(lookup,c);
         const srcInfo=index.get(c.srcBoxId)||null;
@@ -3511,7 +3716,7 @@ function statusSelectMarkup(status, kind, id, titlePrefix){
 // ognuno resta libero di tornare a "Da fare" o "In corso".
 function completeDescendants(pg, kind, id){
   if(!pg) return;
-  const mark=ent=>{ if(ent && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
+  const mark=ent=>{ if(ent && !isObligationLevel(ent) && !isObligationBox(ent) && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
   const byTarget=buildConnectionLookup(pg).byTarget;
   const completeBoxParts=boxId=>{ (byTarget.get(boxId)||[]).forEach(mark); };
   if(kind==='phase'){
@@ -3533,7 +3738,7 @@ function enforceStatusConstraints(pg){
   if(!pg||!Array.isArray(pg.phases)||!Array.isArray(pg.connections)) return false;
   let changed=false;
   const force=(ent,status)=>{
-    if(!ent) return;
+    if(!ent || isObligationLevel(ent) || isObligationBox(ent)) return;
     const current=normalizeStatus(ent.status);
     if(ent.status!==current){ ent.status=current; changed=true; }
     if(status && ent.status!==status){ ent.status=status; changed=true; }
@@ -3546,6 +3751,10 @@ function enforceStatusConstraints(pg){
   pg.phases.forEach(ph=>{
     force(ph);
     (ph.levels||[]).forEach(lv=>{
+      if(isObligationLevel(lv)){
+        (lv.boxes||[]).forEach(b=>{ (byTarget.get(b.id)||[]).forEach(c=>force(c)); });
+        return;
+      }
       force(lv);
       forceFromParent(lv,ph.status);
       (lv.boxes||[]).forEach(b=>{
@@ -3564,6 +3773,8 @@ function enforceStatusConstraints(pg){
 function sourcePartOf(pg, part, lookup){
   if(!part) return null;
   if(lookup && lookup.sortedByTarget) return sourcePartFromLookup(lookup, part);
+  const srcInfo=buildBoxIndex(pg).get(part.srcBoxId);
+  if(srcInfo && isObligationBox(srcInfo.box)) return null;
   const parts=boxSpaces(pg, part.srcBoxId);
   if(!parts.length) return null;
   return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
@@ -3583,6 +3794,20 @@ function ghostPartState(pg, lookup){
     if(!c) return 'normal';
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
+    const srcInfo=lk.index.get(c.srcBoxId);
+    if(srcInfo && isObligationBox(srcInfo.box)){
+      const incoming=(lk.byTarget.get(c.srcBoxId)||[]).filter(x=>!x.disconnected && x.id!==c.id);
+      if(!incoming.length) return 'normal';
+      let allGhost=true, allInactive=true;
+      incoming.forEach(x=>{
+        const s=stateOf(x);
+        if(s!=='ghost') allGhost=false;
+        if(s!=='ghost' && s!=='hidden') allInactive=false;
+      });
+      const st=allInactive ? (allGhost?'ghost':'hidden') : 'normal';
+      memo.set(c.id,st);
+      return st;
+    }
     const src=sourcePartFromLookup(lk,c);
     let st='normal';
     if(src && src.id!==c.id){
@@ -4858,10 +5083,22 @@ function focusChain(pg, f, sharedLookup) {
   const childrenBySource = new Map();
   allConns.forEach(next => {
     const source = sourcePartFromLookup(lookup, next);
-    if (!source) return;
-    let arr = childrenBySource.get(source.id);
-    if (!arr) { arr = []; childrenBySource.set(source.id, arr); }
-    arr.push(next);
+    if (source) {
+      let arr = childrenBySource.get(source.id);
+      if (!arr) { arr = []; childrenBySource.set(source.id, arr); }
+      arr.push(next);
+      return;
+    }
+    // Dopo un'obbligazione tutte le strade entranti proseguono insieme.
+    const srcInfo = lookup.index ? lookup.index.get(next.srcBoxId) : null;
+    if (srcInfo && isObligationBox(srcInfo.box)) {
+      (lookup.byTarget.get(next.srcBoxId) || []).forEach(inConn => {
+        if (inConn.disconnected) return;
+        let arr = childrenBySource.get(inConn.id);
+        if (!arr) { arr = []; childrenBySource.set(inConn.id, arr); }
+        arr.push(next);
+      });
+    }
   });
   const addPart = c => {
     if (!c || c.disconnected) return;
@@ -5062,22 +5299,26 @@ function roadmapPriorityChip(value, kind){
 function roadmapItems(pg){
   const items=[];
   const boxOrder=new Map();
-  (pg.phases||[]).forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>(lv.boxes||[]).forEach((bx,bi)=>{
-    boxOrder.set(bx.id,[pi,li,bi]);
-    items.push({
-      kind:'box', id:bx.id, title:bx.title||'Senza titolo',
-      desc:bx.description||'', status:normalizeStatus(bx.status),
-      priority:normalizeStatus(bx.status)==='failed'?null:(Number(bx.priority)||null), phase:ph, level:lv, box:bx,
-      sub:'Modifica · '+ph.name+' › '+lv.name,
-      order:[pi,li,bi,0]
+  (pg.phases||[]).forEach((ph,pi)=>(ph.levels||[]).forEach((lv,li)=>{
+    if(isObligationLevel(lv)) return;
+    (lv.boxes||[]).forEach((bx,bi)=>{
+      if(isObligationBox(bx)) return;
+      boxOrder.set(bx.id,[pi,li,bi]);
+      items.push({
+        kind:'box', id:bx.id, title:bx.title||'Senza titolo',
+        desc:bx.description||'', status:normalizeStatus(bx.status),
+        priority:normalizeStatus(bx.status)==='failed'?null:(Number(bx.priority)||null), phase:ph, level:lv, box:bx,
+        sub:'Modifica · '+ph.name+' › '+lv.name,
+        order:[pi,li,bi,0]
+      });
     });
-  })));
+  }));
   const index=buildBoxIndex(pg);
   const inactiveIds=inactivePartIds(pg);
   (pg.connections||[]).forEach((cn,ci)=>{
     if(cn.disconnected || inactiveIds.has(cn.id)) return;
     const info=index.get(cn.targetBoxId);
-    if(!info) return;
+    if(!info || isObligationBox(info.box)) return;
     const base=boxOrder.get(cn.targetBoxId)||[info.phaseIdx,info.levelIdx,0];
     const src=index.get(cn.srcBoxId);
     items.push({
@@ -6004,6 +6245,31 @@ function drawPreviewConnections(svg,vr,pg){
 }
 
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
+function phaseProgressMeta(ph){
+  const levels=(ph.levels||[]).filter(lv=>!isObligationLevel(lv));
+  const doneLevels=levels.filter(x=>normalizeStatus(x.status)==='done').length;
+  const doneBoxes=levels.reduce((n,x)=>n+(x.boxes||[]).filter(b=>normalizeStatus(b.status)==='done').length,0);
+  const totalBoxes=levels.reduce((n,x)=>n+(x.boxes||[]).length,0);
+  return `${doneLevels}/${levels.length} zone · ${doneBoxes}/${totalBoxes} mod.`;
+}
+function renderObligationLevel(container, pg, ph, lv, li){
+  const obBox=obligationBoxOfLevel(lv);
+  const canLeft=!!obligationMoveTarget(pg,lv.id,-1);
+  const canRight=!!obligationMoveTarget(pg,lv.id,1);
+  const lvBlock=document.createElement('div');
+  lvBlock.className='level-block obligation-block';
+  lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
+  lvBlock.innerHTML=`<div class="level-header obligation-header"><div class="level-head-left"><span class="obligation-badge" title="Modifica di obbligazione: tutte le strade passano di qui">◆ OBBLIGAZIONE</span></div><div class="flex items-center gap-1"><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveObligationLevel('${ph.id}','${lv.id}',-1)" ${canLeft?'':'disabled'} title="Sposta l'obbligazione a sinistra" aria-label="Sposta obbligazione a sinistra">←</button><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveObligationLevel('${ph.id}','${lv.id}',1)" ${canRight?'':'disabled'} title="Sposta l'obbligazione a destra" aria-label="Sposta obbligazione a destra">→</button><button type="button" class="btn btn-ghost btn-sm" onclick="deleteObligationLevel('${ph.id}','${lv.id}')" title="Elimina obbligazione" aria-label="Elimina obbligazione"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div></div>`;
+  const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
+  if(obBox){
+    const boxDiv=document.createElement('div');
+    boxDiv.className='box-card obligation-card'; boxDiv.id='card-'+obBox.id; boxDiv.dataset.boxId=obBox.id;
+    boxDiv.innerHTML=`<div class="box-header obligation-card-header"><div class="box-title-row" onclick="openObligationModal('${obBox.id}')" title="Apri titolo e descrizione"><span class="box-title">${escapeHtml(obBox.title||'Obbligazione')}</span></div></div>${obBox.description?`<div class="box-desc">${escapeHtml(obBox.description)}</div>`:''}<div class="obligation-part" id="obligation-part-${obBox.id}"><span class="connector-dot connector-in" id="dot-in-obl-${obBox.id}" title="Ingresso di tutte le strade"></span><span class="connector-dot connector-out" id="dot-out-obl-${obBox.id}" title="Uscita di tutte le strade"></span><span class="obligation-part-label">Passaggio obbligatorio</span><span class="obligation-part-sub">tutte le strade passano di qui</span></div>`;
+    boxesDiv.appendChild(boxDiv);
+  }
+  lvBlock.appendChild(boxesDiv);
+  container.appendChild(lvBlock);
+}
 let renderCache=null;
 function renderDiagram(){
   const pg=getCurrentPage();
@@ -6039,21 +6305,26 @@ function renderDiagram(){
 
     // phase header
     const phHeader=document.createElement('div'); phHeader.className='phase-header';
-    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${ph.levels.filter(x=>normalizeStatus(x.status)==='done').length}/${ph.levels.length} zone · ${ph.levels.reduce((n,x)=>n+(x.boxes||[]).filter(b=>normalizeStatus(b.status)==='done').length,0)}/${ph.levels.reduce((n,x)=>n+(x.boxes||[]).length,0)} mod.</span>${focusButtonMarkup('phase',ph.id)}${pi===pg.phases.length-1?`<button type="button" class="btn btn-secondary btn-sm add-phase-btn" onclick="addNewPhase()" title="Crea una nuova fase dopo l'ultima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Nuova fase</button>`:''}</div>${pi!==0?`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`:''}</div>`;
+    phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${phaseProgressMeta(ph)}</span>${focusButtonMarkup('phase',ph.id)}${pi===pg.phases.length-1?`<button type="button" class="btn btn-secondary btn-sm add-phase-btn" onclick="addNewPhase()" title="Crea una nuova fase dopo l'ultima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Nuova fase</button>`:''}</div>${pi!==0?`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`:''}</div>`;
     phBlock.appendChild(phHeader);
 
     // levels container
     const lvCont=document.createElement('div'); lvCont.className='levels-container';
     const zoneLabels=levelDisplayLabels(ph);
     ph.levels.forEach((lv,li)=>{
+      if(isObligationLevel(lv)){
+        totalBoxes += (lv.boxes||[]).length;
+        renderObligationLevel(lvCont, pg, ph, lv, li);
+        return;
+      }
       totalLevels++;
       const zoneCode=zoneLabels.get(lv.id);
       const singleBadge=lv.singleModification
         ? `<button type="button" class="level-single-toggle active" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',false)" title="Zona a modifica singola (sotto-zona ${escapeHtml(String(zoneCode))}): clicca per disattivare con conferma"><span class="level-single-dot"></span>SINGOLA · ${escapeHtml(String(zoneCode))}</button>`
         : `<button type="button" class="level-single-toggle" onclick="event.stopPropagation();requestSingleModificationToggle('${ph.id}','${lv.id}',true)" title="Zona a modifica singola: clicca per attivare con conferma">singola</button>`;
       const levelDone=isDoneStatus(lv.status);
-      const canMoveUp=pi!==0 && li>0 && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li-1].status)==='todo';
-      const canMoveDown=pi!==0 && li<ph.levels.length-1 && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li+1].status)==='todo';
+      const canMoveUp=pi!==0 && li>0 && !isObligationLevel(lv) && !isObligationLevel(ph.levels[li-1]) && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li-1].status)==='todo';
+      const canMoveDown=pi!==0 && li<ph.levels.length-1 && !isObligationLevel(lv) && !isObligationLevel(ph.levels[li+1]) && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li+1].status)==='todo';
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
       lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',-1)" ${canMoveUp?'':'disabled'} title="Sposta la zona su: solo tra zone ancora Da fare" aria-label="Sposta zona su">↑</button><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',1)" ${canMoveDown?'':'disabled'} title="Sposta la zona giù: solo tra zone ancora Da fare" aria-label="Sposta zona giù">↓</button><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
@@ -6158,16 +6429,17 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg, inactiveSet){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set());
-  const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+function updateProgressBar(pg, inactiveSet){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set()); const obligationIds=obligationBoxIdSet(pg);
+  const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id) && !obligationIds.has(c.targetBoxId)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv))); (ph.levels||[]).forEach(lv=>{ if(isObligationLevel(lv)) return; bump((lv.boxes||[]).filter(b=>!isObligationBox(b))); }); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
 
 function updateStatusCounts(pg, inactiveSet){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
   const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
   bump(pg.phases||[]);
-  (pg.phases||[]).forEach(ph=>{ bump(ph.levels||[]); (ph.levels||[]).forEach(lv=>bump(lv.boxes||[])); });
+  (pg.phases||[]).forEach(ph=>{ bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv))); (ph.levels||[]).forEach(lv=>{ if(isObligationLevel(lv)) return; bump((lv.boxes||[]).filter(b=>!isObligationBox(b))); }); });
   const ghostParts=inactiveSet || inactivePartIds(pg);
-  bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id)));
+  const obligationIds=obligationBoxIdSet(pg);
+  bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id) && !obligationIds.has(c.targetBoxId)));
   document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
 }
 
@@ -6230,17 +6502,25 @@ function drawSVGConnections(){
     if(!info) return;
     const srcCard=rectOf('card-'+cn.srcBoxId);
     if(!srcCard) return;
+    const srcObligation=isObligationBox(info.box);
 
     const parts=partsByBox.get(cn.srcBoxId)||[];
-    const outPart=parts.length ? parts[(cn.srcSpaceIndex||0)%parts.length] : null;
+    const outPart=srcObligation ? null : (parts.length ? parts[(cn.srcSpaceIndex||0)%parts.length] : null);
     // La strada parte dalla parte a sinistra: la sua fascia decide colore e
     // spessore. Una parte fallita non ha uscite, quindi non genera strade.
-    const sourceFailed = normalizeStatus(info.box.status)==='failed' || (outPart && normalizeStatus(outPart.status)==='failed');
+    const sourceFailed = !srcObligation && (normalizeStatus(info.box.status)==='failed' || (outPart && normalizeStatus(outPart.status)==='failed'));
     if(sourceFailed) return;
-    const sourcePriority = outPart ? Number(outPart.priority) : Number(info.box.priority);
-    const fallbackMax = priorityData.maxByLevel.get(info.level.id) || sourcePriority || 1;
-    const sourceBand = outPart ? (priorityData.bandByPart.get(outPart.id)||0) : priorityBandValue(sourcePriority,fallbackMax);
-    const outRect=outPart ? rectOf('dot-out-'+outPart.id) : null;
+    let sourcePriority, sourceBand;
+    if(srcObligation){
+      // Tutte le strade escono dall'unico passaggio dell'obbligazione.
+      sourcePriority=Number(cn.priority);
+      sourceBand=priorityData.bandByPart.get(cn.id)||1;
+    } else {
+      sourcePriority = outPart ? Number(outPart.priority) : Number(info.box.priority);
+      const fallbackMax = priorityData.maxByLevel.get(info.level.id) || sourcePriority || 1;
+      sourceBand = outPart ? (priorityData.bandByPart.get(outPart.id)||0) : priorityBandValue(sourcePriority,fallbackMax);
+    }
+    const outRect=srcObligation ? rectOf('dot-out-obl-'+cn.srcBoxId) : (outPart ? rectOf('dot-out-'+outPart.id) : null);
     let x1,y1;
     if(outRect){
       x1=outRect.left+outRect.width/2-vr.left;
@@ -6250,7 +6530,9 @@ function drawSVGConnections(){
       y1=srcCard.top+srcCard.height/2-vr.top;
     }
 
-    const inRect=rectOf('dot-in-'+cn.id);
+    const tgtInfo=index.get(cn.targetBoxId);
+    const targetObligation=!!(tgtInfo && isObligationBox(tgtInfo.box));
+    const inRect=targetObligation ? rectOf('dot-in-obl-'+cn.targetBoxId) : rectOf('dot-in-'+cn.id);
     let x2,y2;
     if(inRect){
       x2=inRect.left+inRect.width/2-vr.left;
@@ -6340,6 +6622,10 @@ function traceNextParts(cid,pg,lookup,connById){
   const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
   if(!cur) return [];
   const lk=lookup||buildConnectionLookup(pg);
+  const tgtInfo=lk.index.get(cur.targetBoxId);
+  if(tgtInfo && isObligationBox(tgtInfo.box)){
+    return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected).map(c=>c.id);
+  }
   return (lk.byTarget.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && sourcePartFromLookup(lk,c)===cur).map(c=>c.id);
 }
 function hoverConn(cid){
