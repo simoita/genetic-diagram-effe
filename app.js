@@ -2448,10 +2448,6 @@ function boxSpaces(pg, boxId){
 // Ogni parte è un'uscita verso la zona successiva; una modifica radice vale 1 uscita
 function outletIndexes(pg, boxId){
   const info=buildBoxIndex(pg).get(boxId);
-  if(info && isSingleModificationLevel(info.level)){
-    const last=singleZoneLastBox(info.level);
-    if(last && last.id!==boxId) return [];
-  }
   const spaces=boxSpaces(pg, boxId);
   const failed=failedBoxIds(pg);
   if(failed.has(boxId)) return [];
@@ -2517,12 +2513,6 @@ function buildFlowIndex(pg){
   const outlets=new Map();
   index.forEach((info,bid)=>{
     if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
-    // Zona a modifica singola: le modifiche sono versioni successive delle
-    // stesse parti, quindi solo l'ultima prosegue verso la zona seguente.
-    if(isSingleModificationLevel(info.level)){
-      const last=singleZoneLastBox(info.level);
-      if(last && last.id!==bid){ outlets.set(bid,[]); return; }
-    }
     const spaces=lookup.sortedByTarget.get(bid)||[];
     const obligation=isObligationBox(info.box);
     if(!spaces.length){
@@ -2827,21 +2817,6 @@ function singleZoneFirstBox(lv){
   if(!isSingleModificationLevel(lv)) return null;
   const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
   return active[0]||null;
-}
-// Ultima modifica attiva di una zona a modifica singola: e' la versione che
-// prosegue la catena delle parti verso la zona successiva.
-function singleZoneLastBox(lv){
-  if(!isSingleModificationLevel(lv)) return null;
-  const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
-  return active[active.length-1]||null;
-}
-function levelFlowBoxes(lv){
-  if(!lv) return [];
-  if(isSingleModificationLevel(lv)){
-    const last=singleZoneLastBox(lv);
-    return last?[last]:[];
-  }
-  return lv.boxes||[];
 }
 // Etichetta della zona: le zone singole non consumano un numero e diventano
 // sotto-zone della zona normale precedente (3 -> 3a, 3b, 3c...). La zona
@@ -4405,11 +4380,11 @@ function openManageConnModal(bid){
   const targetPhaseIdx=pg.phases.findIndex(p=>p.id===targetPhase.id);
   const possibleSources=[];
   if(targetLevelIdx>0){
-    levelFlowBoxes(targetPhase.levels[targetLevelIdx-1]).forEach(pb=>possibleSources.push(pb));
+    (targetPhase.levels[targetLevelIdx-1].boxes||[]).forEach(pb=>possibleSources.push(pb));
   } else if(targetPhaseIdx>0){
     const prevPhase=pg.phases[targetPhaseIdx-1];
     if(prevPhase.levels && prevPhase.levels.length){
-      levelFlowBoxes(prevPhase.levels[prevPhase.levels.length-1]).forEach(pb=>possibleSources.push(pb));
+      (prevPhase.levels[prevPhase.levels.length-1].boxes||[]).forEach(pb=>possibleSources.push(pb));
     }
   }
   if(possibleSources.length===0){
@@ -6415,10 +6390,7 @@ function renderDiagram(){
       const canMoveDown=pi!==0 && li<ph.levels.length-1 && !isObligationLevel(lv) && !isObligationLevel(ph.levels[li+1]) && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li+1].status)==='todo';
       const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
       lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',-1)" ${canMoveUp?'':'disabled'} title="Sposta la zona su: solo tra zone ancora Da fare" aria-label="Sposta zona su">↑</button><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',1)" ${canMoveDown?'':'disabled'} title="Sposta la zona giù: solo tra zone ancora Da fare" aria-label="Sposta zona giù">↓</button><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
-      // In una zona a modifica singola le modifiche successive sono versioni
-      // delle stesse parti: la zona conta le parti che continua (prima modifica).
-      const metaFirstBox=isSingleModificationLevel(lv) ? (singleZoneFirstBox(lv)||lv.boxes[0]) : null;
-      const levelPartCount=metaFirstBox ? spacesOf(metaFirstBox.id).length : lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
+      const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
       lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
       if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
