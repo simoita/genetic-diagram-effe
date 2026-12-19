@@ -2254,6 +2254,14 @@ function renameCurrentPage(){ const pg=getCurrentPage(); const nn=prompt('Nuovo 
 function deleteCurrentPage(){ if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Eliminare "'+getCurrentPage().name+'"?')){ appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); } }
 
 // ===== AUTO CONNECTIONS =====
+// Zona immediatamente precedente a una posizione: nella stessa fase oppure,
+// se e' la prima della fase, l'ultima zona della fase precedente.
+function previousLevelFor(pg, phaseIdx, levelIdx){
+  const levels=pg?.phases?.[phaseIdx]?.levels;
+  if(levelIdx>0 && levels) return levels[levelIdx-1] || null;
+  const prevLevels=pg?.phases?.[phaseIdx-1]?.levels;
+  return prevLevels && prevLevels.length ? prevLevels[prevLevels.length-1] : null;
+}
 // Una modifica (box) che non ha nessuna strada che arriva dentro da sinistra
 // (da una modifica della zona/livello precedente) non deve esistere.
 // Fase 0 (radice) è esente. Rimuove ricorsivamente le box orfane a valle.
@@ -2273,8 +2281,7 @@ function pruneOrphanBoxes(pg){
       ph.levels.forEach((lv,li)=>{
         if(!Array.isArray(lv.boxes)) return;
         if(isObligationLevel(lv)) return;
-        const prev = li>0 ? ph.levels[li-1]
-          : (pg.phases[pi-1] && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
+        const prev = previousLevelFor(pg, pi, li);
         // Una modifica esiste se la zona precedente ha ancora modifiche:
         // anche se le parti a monte sono Fantasma (non visibili) la modifica
         // resta e riceverà le parti quando si attiveranno.
@@ -2313,6 +2320,31 @@ function isValidLevelStep(pg, index, c){
   return true;
 }
 
+// Filtra le connessioni in place mantenendo solo quelle accettate dal
+// predicato. Restituisce true se qualcosa e' stato rimosso.
+function keepConnections(pg, predicate){
+  if(!pg || !Array.isArray(pg.connections)) return false;
+  const list=pg.connections;
+  let kept=0;
+  for(let i=0;i<list.length;i++){
+    const connection=list[i];
+    if(predicate(connection)) list[kept++]=connection;
+  }
+  if(kept===list.length) return false;
+  list.length=kept;
+  return true;
+}
+function countIncomingByTarget(pg){
+  const counts=new Map();
+  (pg.connections||[]).forEach(c=>{
+    counts.set(c.targetBoxId,(counts.get(c.targetBoxId)||0)+1);
+  });
+  return counts;
+}
+function totalOutlets(flow, boxes){
+  return (boxes||[]).reduce((total,box)=>total+((flow.outlets.get(box.id)||[]).length),0);
+}
+
 // REGOLA: il numero di parti di una modifica deve essere sempre uguale al
 // numero di parti non fallite del livello precedente.
 // Le due cifre cambiano insieme: qui si aggiungono le strade mancanti (una
@@ -2324,41 +2356,30 @@ function syncPartsWithPreviousLevel(pg){
   reindexAllBoxParts(pg);
   let flow=buildFlowIndex(pg);
   // 1) via le strade senza un'uscita valida a sinistra o verso modifica inesistenti
-  const n0=pg.connections.length;
-  let w=0;
-  for(let i=0;i<pg.connections.length;i++){
-    const c=pg.connections[i];
-    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) continue;
+  const removed=keepConnections(pg,c=>{
+    if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
     const outlets=flow.outlets.get(c.srcBoxId)||[];
-    if(!outlets.includes(c.srcSpaceIndex||0)) continue;
-    pg.connections[w++]=c;
-  }
-  if(w!==n0){ pg.connections.length=w; changed=true; }
+    return outlets.includes(c.srcSpaceIndex||0);
+  });
+  if(removed) changed=true;
 
   // 2) una strada per ogni uscita valida di ogni modifica del livello precedente.
   // Se il numero di parti in ingresso e' gia' quello atteso non serve
   // ricostruire indici e flusso per ogni zona: si controlla solo il conteggio.
-  let incomingCounts=new Map();
-  const countIncoming=()=>{
-    incomingCounts=new Map();
-    pg.connections.forEach(c=>incomingCounts.set(c.targetBoxId,(incomingCounts.get(c.targetBoxId)||0)+1));
-  };
-  countIncoming();
+  let incomingCounts=countIncomingByTarget(pg);
   pg.phases.forEach((ph,pi)=>{
     ph.levels.forEach((lv,li)=>{
-      const prev = li>0 ? ph.levels[li-1]
-        : (pg.phases[pi-1] && pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1]) || null;
+      const prev=previousLevelFor(pg, pi, li);
       if(!prev || !prev.boxes.length || !lv.boxes.length) return;
-      let expected=0;
-      prev.boxes.forEach(b=>{ expected+=(flow.outlets.get(b.id)||[]).length; });
+      const expected=totalOutlets(flow, prev.boxes);
       const complete=lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
       if(complete) return;
-      const n1=pg.connections.length;
+      const before=pg.connections.length;
       connectLevelToLevel(pg, prev, lv, true);
-      if(pg.connections.length!==n1){
+      if(pg.connections.length!==before){
         changed=true;
         flow=buildFlowIndex(pg);
-        countIncoming();
+        incomingCounts=countIncomingByTarget(pg);
       }
     });
   });
@@ -2377,15 +2398,10 @@ function ensureAutomaticCombinations(){
   while(guard++<50){
     let iterChanged=false;
 
-    const nC=pg.connections.length;
-    let w=0;
-    for(let i=0;i<pg.connections.length;i++){
-      const c=pg.connections[i];
-      if(!index.has(c.srcBoxId) || !index.has(c.targetBoxId)) continue;
-      if(!isValidLevelStep(pg,index,c)) continue;
-      pg.connections[w++]=c;
-    }
-    if(w!==nC){ pg.connections.length=w; iterChanged=true; }
+    const removed=keepConnections(pg,c=>
+      index.has(c.srcBoxId) && index.has(c.targetBoxId) && isValidLevelStep(pg,index,c)
+    );
+    if(removed) iterChanged=true;
 
     if(syncPartsWithPreviousLevel(pg)) iterChanged=true;
     if(pruneOrphanBoxes(pg)) iterChanged=true;
@@ -2416,14 +2432,49 @@ function panToPhase(phaseId){
     if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
-function addLevelToPhase(pid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p) return; if(phaseIdx===0 || phaseIdx < pg.phases.length-1){ addObligationToPhase(pid, true); return; } const n=p.levels.length+1; const newLevel={id:uid('level'),name:'Zona '+n,status:'todo',boxes:[]}; p.levels.push(newLevel); saveAppState(); renderDiagram(); }
-function createBidirectionalConnectionsForLevel(pg, phase, newLevel){
-  if(!pg.connections) pg.connections=[];
-  const li=phase.levels.indexOf(newLevel);
-  if(li>0) newLevel.boxes.forEach(nb=>connectLevelToBox(pg, phase.levels[li-1], nb));
-  if(li<phase.levels.length-1) newLevel.boxes.forEach(nb=>connectBoxToLevel(pg, nb, phase.levels[li+1]));
+function addLevelToPhase(pid){
+  const pg=getCurrentPage();
+  const p=pg.phases.find(x=>x.id===pid);
+  const phaseIdx=pg.phases.indexOf(p);
+  if(!p) return;
+  if(phaseIdx===0 || phaseIdx<pg.phases.length-1){
+    addObligationToPhase(pid,true);
+    return;
+  }
+  const newLevel={id:uid('level'),name:'Zona '+(p.levels.length+1),status:'todo',boxes:[]};
+  p.levels.push(newLevel);
+  saveAppState();
+  renderDiagram();
 }
-function addBoxToLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return } const lv=p.levels.find(x=>x.id===lid); if(!lv) return; if(isObligationLevel(lv)){ alert('L\'obbligazione ha una sola modifica: non puoi aggiungerne altre'); return } const li=p.levels.indexOf(lv); let prevBoxes=[]; if(li>0) prevBoxes=p.levels[li-1].boxes; else { const pp=pg.phases[phaseIdx-1]; if(pp&&pp.levels.length) prevBoxes=pp.levels[pp.levels.length-1].boxes; } if(prevBoxes.length===0){ alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.'); return } const n=lv.boxes.length+1; const newBox={id:uid('box'),title:'Nodo #'+n,priority:null,status:'todo'}; lv.boxes.push(newBox); createBidirectionalConnectionsWithinPhase(pg, p, lv, newBox); if(li===0) createConnectionsFromPreviousPhases(pg, newBox.id); connectBoxToNextPhase(pg, p, lv, newBox); ensureAutomaticCombinations(); showToast('Modifica creata con '+pg.connections.filter(c=>c.targetBoxId===newBox.id&&!c.disconnected).length+' parti','success'); saveAppState(); renderDiagram(); }
+function addBoxToLevel(pid,lid){
+  const pg=getCurrentPage();
+  const p=pg.phases.find(x=>x.id===pid);
+  const phaseIdx=pg.phases.indexOf(p);
+  if(!p || phaseIdx===0){ alert('Fase 0 ha 1 sola modifica'); return; }
+  const lv=p.levels.find(x=>x.id===lid);
+  if(!lv) return;
+  if(isObligationLevel(lv)){
+    alert('L\'obbligazione ha una sola modifica: non puoi aggiungerne altre');
+    return;
+  }
+  const li=p.levels.indexOf(lv);
+  const prevLevel=previousLevelFor(pg,phaseIdx,li);
+  const prevBoxes=prevLevel && Array.isArray(prevLevel.boxes) ? prevLevel.boxes : [];
+  if(prevBoxes.length===0){
+    alert('Impossibile creare la modifica: la zona precedente non ha modifiche, quindi non esisterebbero parti da collegare.');
+    return;
+  }
+  const newBox={id:uid('box'),title:'Nodo #'+(lv.boxes.length+1),priority:null,status:'todo'};
+  lv.boxes.push(newBox);
+  createBidirectionalConnectionsWithinPhase(pg,p,lv,newBox);
+  if(li===0) createConnectionsFromPreviousPhases(pg,newBox.id);
+  connectBoxToNextPhase(pg,p,lv,newBox);
+  ensureAutomaticCombinations();
+  const partCount=pg.connections.filter(c=>c.targetBoxId===newBox.id && !c.disconnected).length;
+  showToast('Modifica creata con '+partCount+' parti','success');
+  saveAppState();
+  renderDiagram();
+}
 // Numero di parti attivi (strade in entrata) di una modifica
 // Una modifica fallita non produce parti: le sue uscite non contano
 function failedBoxIds(pg){
@@ -2761,8 +2812,7 @@ function addObligationToPhase(pid, fromZoneRequest){
   const levels=ph.levels||(ph.levels=[]);
   const lvId=uid('level'), boxId=uid('box');
   const pi=pg.phases.indexOf(ph);
-  const prevLevel=levels.length ? levels[levels.length-1]
-    : (pi>0 && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
+  const prevLevel=previousLevelFor(pg,pi,levels.length);
   const nextPhase=pg.phases[pi+1];
   const nextLevel=nextPhase && nextPhase.levels && nextPhase.levels.length ? nextPhase.levels[0] : null;
   const newLevel={id:lvId,name:'Obbligazione',obligation:true,boxes:[{id:boxId,title:'Obbligazione',description:'',obligation:true}]};
@@ -2781,7 +2831,7 @@ function deleteObligationLevel(pid,lid){
   if(!lv || !isObligationLevel(lv)) return;
   const title=(obligationBoxOfLevel(lv)||{}).title||'Obbligazione';
   if(!confirm('Eliminare l\'obbligazione "'+title+'"?')) return;
-  (lv.boxes||[]).forEach(b=>{ pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id); });
+  removeConnectionsForBoxes(pg,lv.boxes);
   ph.levels=ph.levels.filter(l=>l.id!==lid);
   saveAppState();
   renderDiagram();
@@ -3227,7 +3277,32 @@ function createConnectionsFromPreviousPhases(pg, targetBoxId){
   if(!prevPhase || !prevPhase.levels.length) return;
   connectLevelToBox(pg, prevPhase.levels[prevPhase.levels.length-1], tgtBox);
 }
-function deleteBox(bid){ const pg=getCurrentPage(); const binfo=buildBoxIndex(pg).get(bid); if(binfo && isObligationBox(binfo.box)) return; for(let pi=1;pi<pg.phases.length;pi++){ const ph=pg.phases[pi]; for(const lv of ph.levels){ const i=lv.boxes.findIndex(b=>b.id===bid); if(i!==-1){ lv.boxes.splice(i,1); pg.connections=pg.connections.filter(c=>c.srcBoxId!==bid&&c.targetBoxId!==bid); pruneAndRebuild(pg); saveAppState(); renderDiagram(); return } } } }
+function removeConnectionsForBoxIds(pg, boxIds){
+  const ids=new Set(boxIds||[]);
+  if(!pg || !Array.isArray(pg.connections) || ids.size===0) return;
+  pg.connections=pg.connections.filter(c=>!ids.has(c.srcBoxId) && !ids.has(c.targetBoxId));
+}
+function removeConnectionsForBoxes(pg, boxes){
+  removeConnectionsForBoxIds(pg,(boxes||[]).map(b=>b.id));
+}
+function deleteBox(bid){
+  const pg=getCurrentPage();
+  const binfo=buildBoxIndex(pg).get(bid);
+  if(binfo && isObligationBox(binfo.box)) return;
+  for(let pi=1;pi<pg.phases.length;pi++){
+    const ph=pg.phases[pi];
+    for(const lv of ph.levels){
+      const index=lv.boxes.findIndex(b=>b.id===bid);
+      if(index===-1) continue;
+      lv.boxes.splice(index,1);
+      removeConnectionsForBoxIds(pg,[bid]);
+      pruneAndRebuild(pg);
+      saveAppState();
+      renderDiagram();
+      return;
+    }
+  }
+}
 // Riordino zone nella fase: si puo' scambiare una zona "Da fare" con la
 // zona adiacente solo se anche questa e' "Da fare". Cosi' un blocco di zone
 // ancora da fare (2, 3 o 4 di fila) si puo' riordinare finche' non incontra
@@ -3251,7 +3326,7 @@ function moveLevelInPhase(pid, lid, dir){
     showToast('Puoi spostare una zona solo accanto a un\'altra zona ancora Da fare','error');
     return;
   }
-  const prevLevel=i>0 ? levels[i-1] : (pg.phases[phaseIdx-1] && pg.phases[phaseIdx-1].levels.length ? pg.phases[phaseIdx-1].levels[pg.phases[phaseIdx-1].levels.length-1] : null);
+  const prevLevel=previousLevelFor(pg,phaseIdx,i);
   // Dopo lo scambio la zona che sale in posizione i deve poter ricevere le
   // parti dalla zona precedente; e quella che scende deve avere box a monte.
   if(other.boxes.length && (!prevLevel || !prevLevel.boxes.length)){
@@ -3505,18 +3580,6 @@ function saveLevelDetails(e){
   saveAppState();
   renderDiagram();
 }
-// Ordine delle parti: priorità più bassa in cima (1 = prima), fallite in fondo.
-function orderedBoxParts(pg, boxId){
-  return boxSpaces(pg, boxId).slice().sort((a,b)=>{
-    const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
-    if(af !== bf) return af?1:-1;
-    const ap=Number(a.priority), bp=Number(b.priority);
-    const av=Number.isFinite(ap)&&ap>0?ap:Infinity;
-    const bv=Number.isFinite(bp)&&bp>0?bp:Infinity;
-    if(av !== bv) return av-bv;
-    return (a._multiIndex||0)-(b._multiIndex||0);
-  });
-}
 // Rimappa le uscite sul nuovo ordine dopo un cambio di priorità
 function reindexAllBoxParts(pg){
   if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return null;
@@ -3554,8 +3617,7 @@ function pruneAndRebuild(pg){
   });
   pg.phases.forEach((ph,pi)=>{
     ph.levels.forEach((lv,li)=>{
-      const prev = li>0 ? ph.levels[li-1]
-        : (pi>0 && pg.phases[pi-1] && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
+      const prev=previousLevelFor(pg,pi,li);
       if(!prev) return;
       connectLevelToLevel(pg, prev, lv, true);
     });
@@ -3800,10 +3862,6 @@ const STATUS_VALUES=['todo','in-progress','done','failed'];
 function normalizeStatus(s){ return STATUS_VALUES.includes(s)?s:'todo'; }
 function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':s==='failed'?'Fallito':'Da fare'; }
 function nextStatus(s){ const i=STATUS_VALUES.indexOf(normalizeStatus(s)); return STATUS_VALUES[(i+1)%STATUS_VALUES.length]; }
-function statusChipMarkup(status, onclick, titlePrefix){
-  const s=normalizeStatus(status);
-  return `<button type="button" class="status-chip status-${s}" onclick="event.stopPropagation();${onclick}" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}"><span class="status-dot"></span>${statusLabel(s)}</button>`;
-}
 // Gli stati sono liberi in entrambi i sensi: anche un elemento "Fatto" può
 // tornare a "Da fare" o "In corso", a qualsiasi livello della gerarchia.
 function isDoneStatus(status){
@@ -3935,8 +3993,30 @@ function inactivePartIds(pg, lookup){ const s=ghostPartState(pg, lookup); return
 function applySpaceFailureCascade(pg, part){
   pruneAndRebuild(pg);
 }
-function deleteLevel(pid,lid){ const pg=getCurrentPage(); const p=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(p); if(!p||phaseIdx===0){ alert('Fase 0 immutabile'); return } if(phaseIdx < pg.phases.length-1){ alert('Puoi eliminare zone solo dall\'ultima fase'); return } const lv=p.levels.find(x=>x.id===lid); if(lv){ lv.boxes.forEach(b=>pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id)); } p.levels=p.levels.filter(x=>x.id!==lid); p.levels.forEach((l,i)=>l.name='Zona '+(i+1)); saveAppState(); renderDiagram(); }
-function deletePhase(pid){ const pg=getCurrentPage(); const i=pg.phases.findIndex(x=>x.id===pid); if(i===0){ alert('Fase 0 non eliminabile'); return } if(pg.phases.length<=1){ alert('Almeno una fase'); return } const ph=pg.phases.find(x=>x.id===pid); if(ph){ ph.levels.forEach(l=>l.boxes.forEach(b=>pg.connections=pg.connections.filter(c=>c.srcBoxId!==b.id&&c.targetBoxId!==b.id))); } pg.phases=pg.phases.filter(x=>x.id!==pid); saveAppState(); renderDiagram(); }
+function deleteLevel(pid,lid){
+  const pg=getCurrentPage();
+  const p=pg.phases.find(x=>x.id===pid);
+  const phaseIdx=pg.phases.indexOf(p);
+  if(!p || phaseIdx===0){ alert('Fase 0 immutabile'); return; }
+  if(phaseIdx < pg.phases.length-1){ alert('Puoi eliminare zone solo dall\'ultima fase'); return; }
+  const lv=p.levels.find(x=>x.id===lid);
+  if(lv) removeConnectionsForBoxes(pg,lv.boxes);
+  p.levels=p.levels.filter(x=>x.id!==lid);
+  p.levels.forEach((level,index)=>{ level.name='Zona '+(index+1); });
+  saveAppState();
+  renderDiagram();
+}
+function deletePhase(pid){
+  const pg=getCurrentPage();
+  const index=pg.phases.findIndex(x=>x.id===pid);
+  if(index===0){ alert('Fase 0 non eliminabile'); return; }
+  if(pg.phases.length<=1){ alert('Almeno una fase'); return; }
+  const ph=pg.phases[index];
+  if(ph) removeConnectionsForBoxes(pg,ph.levels.flatMap(l=>l.boxes||[]));
+  pg.phases=pg.phases.filter(x=>x.id!==pid);
+  saveAppState();
+  renderDiagram();
+}
 function updatePhaseName(pid,val){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.name=val; saveAppState({skipPrepare:true}); } }
 function updatePhaseColor(pid,col){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); const phaseIdx=pg.phases.indexOf(ph); if(ph&&phaseIdx===pg.phases.length-1){ ph.color=col; saveAppState({skipPrepare:true}); renderDiagram(); } }
 function togglePhaseStatus(pid){ const pg=getCurrentPage(); const ph=pg.phases.find(x=>x.id===pid); if(!ph) return; const wasDone=normalizeStatus(ph.status)==='done'; ph.status=nextStatus(ph.status); if(ph.status==='done' && !wasDone) completeDescendants(pg,'phase',ph.id); enforceStatusConstraints(pg); saveAppState(); renderDiagram(); }
@@ -4063,7 +4143,42 @@ function openBoxTitleModal(bid){
   const m=document.getElementById('boxModal'); m.classList.remove('hidden'); m.classList.add('open');
 }
 function closeBoxModal(){ const m=document.getElementById('boxModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
-function saveBoxTitle(e){ e.preventDefault(); const pg=getCurrentPage(); const bid=document.getElementById('editBoxId').value; const nt=document.getElementById('editBoxTitle').value; const nd=document.getElementById('editBoxDesc').value; const reasonEl=document.getElementById('editBoxFailReason'); const nfr=reasonEl?reasonEl.value.trim():''; const boxStatusEl=document.getElementById('editBoxStatus'); const nstatus=normalizeStatus(boxStatusEl?boxStatusEl.value:'todo'); let box=null, wasFailed=false; for(const ph of pg.phases) for(const lv of ph.levels){ const b=lv.boxes.find(x=>x.id===bid); if(b){ wasFailed=normalizeStatus(b.status)==='failed'; b.title=nt; b.description=nd; const wasDone=normalizeStatus(b.status)==='done'; b.status=nstatus; b.failReason=nfr; box=b; if(nstatus==='done' && !wasDone) completeDescendants(pg,'box',b.id); break } } enforceStatusConstraints(pg); closeBoxModal(); saveAppState(); renderDiagram(); if(box && nstatus==='failed' && !wasFailed){ propagateFailReasonToParts(pg, box.id, box.failReason); setTimeout(()=>openFailReasonModal('box', box.id), 240); } }
+function saveBoxTitle(e){
+  e.preventDefault();
+  const pg=getCurrentPage();
+  const boxId=document.getElementById('editBoxId').value;
+  const newTitle=document.getElementById('editBoxTitle').value;
+  const newDescription=document.getElementById('editBoxDesc').value;
+  const reasonEl=document.getElementById('editBoxFailReason');
+  const failReason=reasonEl?reasonEl.value.trim():'';
+  const statusEl=document.getElementById('editBoxStatus');
+  const newStatus=normalizeStatus(statusEl?statusEl.value:'todo');
+  let box=null, wasFailed=false;
+  for(const ph of pg.phases){
+    for(const lv of ph.levels){
+      const candidate=lv.boxes.find(x=>x.id===boxId);
+      if(!candidate) continue;
+      wasFailed=normalizeStatus(candidate.status)==='failed';
+      const wasDone=normalizeStatus(candidate.status)==='done';
+      candidate.title=newTitle;
+      candidate.description=newDescription;
+      candidate.status=newStatus;
+      candidate.failReason=failReason;
+      box=candidate;
+      if(newStatus==='done' && !wasDone) completeDescendants(pg,'box',box.id);
+      break;
+    }
+    if(box) break;
+  }
+  enforceStatusConstraints(pg);
+  closeBoxModal();
+  saveAppState();
+  renderDiagram();
+  if(box && newStatus==='failed' && !wasFailed){
+    propagateFailReasonToParts(pg,box.id,box.failReason);
+    setTimeout(()=>openFailReasonModal('box',box.id),240);
+  }
+}
 
 // ===== SPACE MODAL =====
 function openSpaceModal(cid){
@@ -4336,14 +4451,6 @@ function openPriorityMenu(btn){
   positionPriorityMenu(btn, layer);
   layer.style.visibility='';
 }
-function togglePriorityMenu(bid, ev){
-  ev.stopPropagation();
-  const btn=ev.currentTarget;
-  const layer=getPriorityLayer();
-  if(prioMenuAnchor===btn && !layer.classList.contains('hidden')){ closeAllPriorityMenus(); return; }
-  closeAllPriorityMenus();
-  openPriorityMenu(btn);
-}
 document.addEventListener('click', (ev)=>{
   if(ev.target.closest('#prioMenuLayer')) return;
   if(ev.target.closest('.prio-btn') || ev.target.closest('.prio-btn-small')) return;
@@ -4392,14 +4499,6 @@ function setPartPriority(cid,p){
     renderDiagram();
   }
   closeAllPriorityMenus();
-}
-function togglePartPriorityMenu(cid, ev){
-  ev.stopPropagation();
-  const btn=ev.currentTarget;
-  const layer=getPriorityLayer();
-  if(prioMenuAnchor===btn && !layer.classList.contains('hidden')){ closeAllPriorityMenus(); return; }
-  closeAllPriorityMenus();
-  openPriorityMenu(btn);
 }
 
 // ===== MANAGE CONNECTIONS MODAL =====
@@ -5492,10 +5591,6 @@ function roadmapCurrentModification(pg, boxes, parts){
 function roadmapCrumb(c){
   return `<button type="button" class="rm-crumb" onclick="roadmapGo('${c.kind}','${c.id}')" title="Porta il focus su ${escapeHtml(c.label)}"><span class="sdot sdot-${normalizeStatus(c.status)}"></span>${escapeHtml(c.label)}</button>`;
 }
-function roadmapStatusPill(s){
-  s=normalizeStatus(s);
-  return `<span class="rm-status-pill rm-status-${s}">${statusLabel(s)}</span>`;
-}
 function roadmapItemMarkup(it){
   const focused=!!(focusState && focusState.kind===it.kind && focusState.id===it.id);
   const desc=roadmapShort(it.desc,220);
@@ -6532,18 +6627,56 @@ function renderDiagram(){
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);
 }
-function updateProgressBar(pg, inactiveSet){ const fl=document.getElementById('progressFill'), tx=document.getElementById('progressText'); if(!fl||!tx) return; const phases=(pg&&Array.isArray(pg.phases))?pg.phases:[]; const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set()); const obligationIds=obligationBoxIdSet(pg);
-  const parts=(pg&&Array.isArray(pg.connections))?pg.connections.filter(c=>!c.disconnected && !ghostParts.has(c.id) && !obligationIds.has(c.targetBoxId)):[]; let total=0, done=0; const bump=(arr,failedCounts)=>(arr||[]).forEach(x=>{ total++; const s=normalizeStatus(x.status); if(s==='done'||(failedCounts&&s==='failed')) done++; }); bump(phases); phases.forEach(ph=>{ bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv))); (ph.levels||[]).forEach(lv=>{ if(isObligationLevel(lv)) return; bump((lv.boxes||[]).filter(b=>!isObligationBox(b))); }); }); bump(parts,true); const pct=total?Math.round(done/total*100):0; fl.style.width=pct+'%'; const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi'; tx.textContent=total?(pct+'% · '+compact):'Nessun elemento'; fl.classList.toggle('complete', total>0&&done===total); }
+function visibleProgressParts(pg, inactiveSet){
+  const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set());
+  const obligationIds=obligationBoxIdSet(pg);
+  const connections=(pg && Array.isArray(pg.connections))?pg.connections:[];
+  return connections.filter(c=>!c.disconnected && !ghostParts.has(c.id) && !obligationIds.has(c.targetBoxId));
+}
+function updateProgressBar(pg, inactiveSet){
+  const fill=document.getElementById('progressFill');
+  const text=document.getElementById('progressText');
+  if(!fill || !text) return;
+  const phases=(pg && Array.isArray(pg.phases))?pg.phases:[];
+  let total=0, done=0;
+  const bump=(items,countFailed)=>{
+    (items||[]).forEach(item=>{
+      total++;
+      const status=normalizeStatus(item.status);
+      if(status==='done' || (countFailed && status==='failed')) done++;
+    });
+  };
+  bump(phases);
+  phases.forEach(ph=>{
+    bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv)));
+    (ph.levels||[]).forEach(lv=>{
+      if(isObligationLevel(lv)) return;
+      bump((lv.boxes||[]).filter(b=>!isObligationBox(b)));
+    });
+  });
+  bump(visibleProgressParts(pg,inactiveSet),true);
+  const pct=total?Math.round(done/total*100):0;
+  fill.style.width=pct+'%';
+  const compact=isMobilePager()?done+'/'+total:done+'/'+total+' elementi';
+  text.textContent=total?(pct+'% · '+compact):'Nessun elemento';
+  fill.classList.toggle('complete', total>0 && done===total);
+}
 
 function updateStatusCounts(pg, inactiveSet){
   const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
-  const bump=arr=>(arr||[]).forEach(x=>{ counts[normalizeStatus(x.status)]++; });
+  const bump=items=>(items||[]).forEach(item=>{ counts[normalizeStatus(item.status)]++; });
   bump(pg.phases||[]);
-  (pg.phases||[]).forEach(ph=>{ bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv))); (ph.levels||[]).forEach(lv=>{ if(isObligationLevel(lv)) return; bump((lv.boxes||[]).filter(b=>!isObligationBox(b))); }); });
-  const ghostParts=inactiveSet || inactivePartIds(pg);
-  const obligationIds=obligationBoxIdSet(pg);
-  bump((pg.connections||[]).filter(c=>!c.disconnected && !ghostParts.has(c.id) && !obligationIds.has(c.targetBoxId)));
-  document.querySelectorAll('[data-status-count]').forEach(el=>{ el.textContent=counts[el.dataset.statusCount]||0; });
+  (pg.phases||[]).forEach(ph=>{
+    bump((ph.levels||[]).filter(lv=>!isObligationLevel(lv)));
+    (ph.levels||[]).forEach(lv=>{
+      if(isObligationLevel(lv)) return;
+      bump((lv.boxes||[]).filter(b=>!isObligationBox(b)));
+    });
+  });
+  bump(visibleProgressParts(pg,inactiveSet));
+  document.querySelectorAll('[data-status-count]').forEach(el=>{
+    el.textContent=counts[el.dataset.statusCount]||0;
+  });
 }
 
 // ===== SVG CONNECTIONS (HORIZONTAL) =====
