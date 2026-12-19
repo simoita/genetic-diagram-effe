@@ -2344,6 +2344,10 @@ function countIncomingByTarget(pg){
 function totalOutlets(flow, boxes){
   return (boxes||[]).reduce((total,box)=>total+((flow.outlets.get(box.id)||[]).length),0);
 }
+function isPreservedOutlet(flow, boxId, outlet){
+  const kept=flow && flow.preservedOutlets ? flow.preservedOutlets.get(boxId) : null;
+  return !!(kept && kept.includes(outlet));
+}
 
 // REGOLA: il numero di parti di una modifica deve essere sempre uguale al
 // numero di parti non fallite del livello precedente.
@@ -2359,7 +2363,8 @@ function syncPartsWithPreviousLevel(pg){
   const removed=keepConnections(pg,c=>{
     if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
     const outlets=flow.outlets.get(c.srcBoxId)||[];
-    return outlets.includes(c.srcSpaceIndex||0);
+    const outlet=c.srcSpaceIndex||0;
+    return outlets.includes(outlet) || isPreservedOutlet(flow,c.srcBoxId,outlet);
   });
   if(removed) changed=true;
 
@@ -2372,7 +2377,8 @@ function syncPartsWithPreviousLevel(pg){
       const prev=previousLevelFor(pg, pi, li);
       if(!prev || !prev.boxes.length || !lv.boxes.length) return;
       const expected=totalOutlets(flow, prev.boxes);
-      const complete=lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
+      const hasPreserved=prev.boxes.some(b=>(flow.preservedOutlets.get(b.id)||[]).length>0);
+      const complete=!hasPreserved && lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
       if(complete) return;
       const before=pg.connections.length;
       connectLevelToLevel(pg, prev, lv, true);
@@ -2562,27 +2568,45 @@ function buildFlowIndex(pg){
   // resta come se non esistesse finché la parte a monte non si attiva.
   const inactive=inactivePartIds(pg, lookup);
   const outlets=new Map();
+  // Uscite non attive (parti fantasma o nascoste) che restano valide: le
+  // parti gia' esistenti a valle vanno conservate, solo nascoste. Non si
+  // generano nuove parti da queste uscite finche' non si attivano.
+  const preservedOutlets=new Map();
   index.forEach((info,bid)=>{
-    if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
     const spaces=lookup.sortedByTarget.get(bid)||[];
+    if(failedBoxes.has(bid)){
+      outlets.set(bid,[]);
+      // Una modifica fallita nasconde le sue uscite ma non cancella le parti
+      // gia' create: tornano se la modifica viene riattivata.
+      const kept=[];
+      if(!spaces.length){ if(rootIds.has(bid)) kept.push(0); }
+      else spaces.forEach((c,i)=>{ if(!c.disconnected) kept.push(i); });
+      preservedOutlets.set(bid,kept);
+      return;
+    }
     const obligation=isObligationBox(info.box);
     if(!spaces.length){
       // Un'obbligazione senza parti in ingresso non crea un passaggio:
       // prosegue solo cio' che arriva davvero.
       outlets.set(bid, (!obligation && rootIds.has(bid))?[0]:[]);
+      preservedOutlets.set(bid,[]);
       return;
     }
-    const idx=[];
+    const idx=[], kept=[];
     spaces.forEach((c,i)=>{
-      if(normalizeStatus(c.status)==='failed' || failedBoxes.has(c.srcBoxId)) return;
-      // L'obbligazione e' trasparente: ogni parte in ingresso prosegue anche
-      // se in stato di fantasma, perche' il passaggio non aggiunge un salto.
-      if(!obligation && inactive.has(c.id)) return;
+      // Una parte fallita, fantasma o nascosta non genera nuove parti a
+      // valle; quelle gia' collegate restano dormienti e ricompaiono quando
+      // la parte a monte torna attiva.
+      if(normalizeStatus(c.status)==='failed' || failedBoxes.has(c.srcBoxId) || (!obligation && inactive.has(c.id))){
+        kept.push(i);
+        return;
+      }
       idx.push(i);
     });
     outlets.set(bid,idx);
+    preservedOutlets.set(bid,kept);
   });
-  return {index, bySrc:lookup.bySrc, byTarget, sortedByTarget:lookup.sortedByTarget, rootIds, failedBoxes, spaceCounts, outlets};
+  return {index, bySrc:lookup.bySrc, byTarget, sortedByTarget:lookup.sortedByTarget, rootIds, failedBoxes, spaceCounts, outlets, preservedOutlets};
 }
 function autoRoadFileName(srcBox, tgtBox){
   const slug=s=>String(s||'nodo').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'nodo';
@@ -2805,6 +2829,115 @@ function preservePartsAcrossNewObligation(pg, prevLevel, obligationLevel, nextLe
     c.srcSpaceIndex=idx;
   });
 }
+// Fotografa i dati delle parti visibili e li riapplica dopo un riordino
+// strutturale: le connessioni ricostruite non devono perdere stato, note,
+// punteggio, nome o valori tabella.
+function visiblePartMeta(c){
+  const meta=safeClone(c)||{};
+  delete meta.id; delete meta.srcBoxId; delete meta.srcSpaceIndex; delete meta.targetBoxId; delete meta._multiIndex;
+  return meta;
+}
+function applyVisiblePartMeta(target, meta){
+  if(!target || !meta) return;
+  const structural={
+    id:target.id,
+    srcBoxId:target.srcBoxId,
+    srcSpaceIndex:target.srcSpaceIndex,
+    targetBoxId:target.targetBoxId,
+    _multiIndex:target._multiIndex
+  };
+  Object.keys(target).forEach(k=>{ delete target[k]; });
+  Object.keys(meta).forEach(k=>{ target[k]=safeClone(meta[k]); });
+  Object.keys(structural).forEach(k=>{
+    if(structural[k]!==undefined) target[k]=structural[k];
+    else delete target[k];
+  });
+}
+// Slot logico di una parte: risale le obbligazioni fino alla modifica reale
+// che alimenta la strada, così il dato resta riconoscibile dopo lo spostamento.
+function logicalPartOrigin(pg, lookup, c, depth){
+  if(!c) return null;
+  const info=lookup && lookup.index ? lookup.index.get(c.srcBoxId) : buildBoxIndex(pg).get(c.srcBoxId);
+  if(info && isObligationBox(info.box)){
+    if((depth||0)>=20) return null;
+    const sorted=(lookup && lookup.sortedByTarget) || buildConnectionLookup(pg).sortedByTarget;
+    const parts=sorted.get(c.srcBoxId)||[];
+    if(!parts.length) return null;
+    const incoming=parts[(Number(c.srcSpaceIndex)||0)%parts.length]||null;
+    return incoming ? logicalPartOrigin(pg, lookup, incoming, (depth||0)+1) : null;
+  }
+  return {boxId:c.srcBoxId, outlet:Number(c.srcSpaceIndex)||0};
+}
+function logicalPartKey(pg, lookup, c){
+  if(!c) return null;
+  const info=lookup.index.get(c.targetBoxId);
+  if(!info || isObligationBox(info.box)) return null;
+  const origin=logicalPartOrigin(pg, lookup, c);
+  if(!origin) return null;
+  return origin.boxId+'|'+origin.outlet+'|'+c.targetBoxId;
+}
+function captureLogicalVisibleParts(pg){
+  const lookup=buildConnectionLookup(pg);
+  const snapshots=new Map();
+  (pg.connections||[]).forEach(c=>{
+    const key=logicalPartKey(pg, lookup, c);
+    if(key) snapshots.set(key, visiblePartMeta(c));
+  });
+  return snapshots;
+}
+function restoreLogicalVisibleParts(pg, snapshots){
+  if(!snapshots || !snapshots.size) return false;
+  const lookup=buildConnectionLookup(pg);
+  let restored=false;
+  (pg.connections||[]).forEach(c=>{
+    const key=logicalPartKey(pg, lookup, c);
+    if(!key) return;
+    const meta=snapshots.get(key);
+    if(!meta) return;
+    applyVisiblePartMeta(c, meta);
+    restored=true;
+  });
+  return restored;
+}
+// Per lo scambio di due zone: le parti restano sulla modifica di destinazione
+// e conservano i dati nell'ordine in cui erano mostrate.
+function captureTargetBoxParts(pg){
+  const lookup=buildConnectionLookup(pg);
+  const grouped=new Map();
+  (pg.connections||[]).forEach(c=>{
+    if(c.disconnected) return;
+    const info=lookup.index.get(c.targetBoxId);
+    if(!info || isObligationBox(info.box)) return;
+    let list=grouped.get(c.targetBoxId);
+    if(!list){ list=[]; grouped.set(c.targetBoxId,list); }
+    list.push({order:Number(c._multiIndex)||0, meta:visiblePartMeta(c)});
+  });
+  const out=new Map();
+  grouped.forEach((list,boxId)=>{
+    list.sort((a,b)=>a.order-b.order);
+    out.set(boxId,list.map(item=>item.meta));
+  });
+  return out;
+}
+function restoreTargetBoxParts(pg, snapshots){
+  if(!snapshots || !snapshots.size) return false;
+  const lookup=buildConnectionLookup(pg);
+  let restored=false;
+  (pg.phases||[]).forEach(ph=>(ph.levels||[]).forEach(lv=>{
+    if(isObligationLevel(lv)) return;
+    (lv.boxes||[]).forEach(box=>{
+      const metas=snapshots.get(box.id);
+      if(!metas || !metas.length) return;
+      const parts=(lookup.sortedByTarget.get(box.id)||[]).slice().sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0));
+      parts.forEach((part,index)=>{
+        if(index>=metas.length) return;
+        applyVisiblePartMeta(part, metas[index]);
+        restored=true;
+      });
+    });
+  }));
+  return restored;
+}
 function addObligationToPhase(pid, fromZoneRequest){
   const pg=getCurrentPage();
   const ph=pg && pg.phases.find(p=>p.id===pid);
@@ -2831,8 +2964,11 @@ function deleteObligationLevel(pid,lid){
   if(!lv || !isObligationLevel(lv)) return;
   const title=(obligationBoxOfLevel(lv)||{}).title||'Obbligazione';
   if(!confirm('Eliminare l\'obbligazione "'+title+'"?')) return;
+  const snapshots=captureLogicalVisibleParts(pg);
   removeConnectionsForBoxes(pg,lv.boxes);
   ph.levels=ph.levels.filter(l=>l.id!==lid);
+  ensureAutomaticCombinations();
+  restoreLogicalVisibleParts(pg, snapshots);
   saveAppState();
   renderDiagram();
   showToast('Obbligazione eliminata','success');
@@ -2850,6 +2986,7 @@ function moveObligationLevel(pid,lid,dir){
   const from=flat[pos];
   const to=obligationMoveTarget(pg,lid,dir);
   if(!to) return;
+  const snapshots=captureLogicalVisibleParts(pg);
   if(to.enterPhase0){
     // Entra in Fase 0 subito dopo la zona radice.
     ph.levels.splice(from.li,1);
@@ -2866,6 +3003,9 @@ function moveObligationLevel(pid,lid,dir){
     pg.phases[from.pi].levels[from.li]=to.level;
     pg.phases[to.pi].levels[to.li]=lv;
   }
+  normalizeObligationStructure(pg);
+  ensureAutomaticCombinations();
+  restoreLogicalVisibleParts(pg, snapshots);
   saveAppState();
   renderDiagram();
   showToast('Obbligazione spostata','success');
@@ -2907,6 +3047,35 @@ function singleZoneFirstBox(lv){
   if(!isSingleModificationLevel(lv)) return null;
   const active=(lv.boxes||[]).filter(b=>normalizeStatus(b.status)!=='failed');
   return active[0]||null;
+}
+// La prima modifica di una zona singola e' un passaggio: la sua parte e' la
+// stessa della parte a monte. Se cambia stato, si aggiorna anche la sorgente
+// così il ricalcolo non riporta indietro il valore.
+function passThroughSourcePart(pg, part, lookup){
+  if(!pg || !part) return null;
+  const info=buildBoxIndex(pg).get(part.targetBoxId);
+  if(!info || !isSingleModificationLevel(info.level)) return null;
+  const firstBox=singleZoneFirstBox(info.level);
+  if(!firstBox || firstBox.id!==info.box.id) return null;
+  return sourcePartFromLookup(lookup || buildConnectionLookup(pg), part);
+}
+function setPartStatusWithPassThrough(pg, part, status, lookup){
+  if(!pg || !part) return;
+  const next=normalizeStatus(status);
+  let current=part, lk=lookup||null;
+  const seen=new Set();
+  while(current && !seen.has(current.id)){
+    seen.add(current.id);
+    if(current.status!==next) current.status=next;
+    if(next==='in-progress'){
+      const info=buildBoxIndex(pg).get(current.targetBoxId);
+      if(info && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
+    }
+    if(!lk) lk=buildConnectionLookup(pg);
+    const src=passThroughSourcePart(pg,current,lk);
+    if(!src || src.id===current.id) break;
+    current=src;
+  }
 }
 // Etichetta della zona: le zone singole non consumano un numero e diventano
 // sotto-zone della zona normale precedente (3 -> 3a, 3b, 3c...). La zona
@@ -3337,10 +3506,13 @@ function moveLevelInPhase(pid, lid, dir){
     showToast('Impossibile spostare: la zona adiacente non ha modifiche','error');
     return;
   }
+  const snapshots=captureTargetBoxParts(pg);
   levels[i]=other; levels[j]=moving;
   ph.levels.forEach((l,idx)=>{
     if(/^Zona \d+$/.test(String(l.name||'').trim())) l.name='Zona '+(idx+1);
   });
+  ensureAutomaticCombinations();
+  restoreTargetBoxParts(pg, snapshots);
   saveAppState();
   renderDiagram();
   showToast('Zona spostata','success');
@@ -3613,7 +3785,8 @@ function pruneAndRebuild(pg){
   pg.connections=pg.connections.filter(c=>{
     if(!flow.index.has(c.srcBoxId) || !flow.index.has(c.targetBoxId)) return false;
     const outlets=flow.outlets.get(c.srcBoxId)||[];
-    return outlets.includes(c.srcSpaceIndex||0);
+    const outlet=c.srcSpaceIndex||0;
+    return outlets.includes(outlet) || isPreservedOutlet(flow,c.srcBoxId,outlet);
   });
   pg.phases.forEach((ph,pi)=>{
     ph.levels.forEach((lv,li)=>{
@@ -3886,9 +4059,14 @@ function statusSelectMarkup(status, kind, id, titlePrefix){
 // ognuno resta libero di tornare a "Da fare" o "In corso".
 function completeDescendants(pg, kind, id){
   if(!pg) return;
+  const lookup=buildConnectionLookup(pg);
   const mark=ent=>{ if(ent && !isObligationLevel(ent) && !isObligationBox(ent) && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
-  const byTarget=buildConnectionLookup(pg).byTarget;
-  const completeBoxParts=boxId=>{ (byTarget.get(boxId)||[]).forEach(mark); };
+  const markPart=part=>{
+    if(!part || normalizeStatus(part.status)==='failed') return;
+    setPartStatusWithPassThrough(pg, part, 'done', lookup);
+  };
+  const byTarget=lookup.byTarget;
+  const completeBoxParts=boxId=>{ (byTarget.get(boxId)||[]).forEach(markPart); };
   if(kind==='phase'){
     const ph=(pg.phases||[]).find(p=>p.id===id);
     if(!ph) return;
@@ -3969,12 +4147,18 @@ function ghostPartState(pg, lookup){
     if(!c) return 'normal';
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
-    const src=sourcePartFromLookup(lk,c);
     let st='normal';
-    if(src && src.id!==c.id){
-      const srcState=stateOf(src);
-      if(srcState==='ghost' || srcState==='hidden') st='hidden';
-      else if(normalizeStatus(src.status)==='todo') st='ghost';
+    const srcInfo=lk.index?lk.index.get(c.srcBoxId):null;
+    if(srcInfo && !isObligationBox(srcInfo.box) && normalizeStatus(srcInfo.box.status)==='failed'){
+      st='hidden';
+    }else{
+      const src=sourcePartFromLookup(lk,c);
+      if(src && src.id!==c.id){
+        const srcState=stateOf(src);
+        if(srcState==='ghost' || srcState==='hidden') st='hidden';
+        else if(normalizeStatus(src.status)==='failed') st='hidden';
+        else if(normalizeStatus(src.status)==='todo') st='ghost';
+      }
     }
     memo.set(c.id,st);
     return st;
@@ -4038,7 +4222,7 @@ function cyclePartStatus(cid){
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
   const next=nextStatus(c.status);
-  c.status=next;
+  setPartStatusWithPassThrough(pg,c,next);
   if(next==='in-progress' && info && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
 }
@@ -4392,7 +4576,7 @@ function saveSpaceForm(e){
     c.fileLocked=false;
     delete c.lockedFile;
   }
-  if(spaceStatusEl && !ghost) c.status=nextStatus;
+  if(spaceStatusEl && !ghost) setPartStatusWithPassThrough(pg,c,nextStatus);
   if(!ghost) c.score=nextScore;
   c.notes=document.getElementById('spaceNotes').value;
   enforceStatusConstraints(pg);
@@ -5776,7 +5960,8 @@ function setWorkStatus(kind,id,status){
   if(!target) return false;
   const wasFailed=normalizeStatus(target.status)==='failed';
   const wasDone=normalizeStatus(target.status)==='done';
-  target.status=normalizeStatus(status);
+  if(kind==='conn') setPartStatusWithPassThrough(pg, target, status);
+  else target.status=normalizeStatus(status);
   if(kind==='conn' && target.status==='in-progress' && parentBox && normalizeStatus(parentBox.status)==='todo'){
     parentBox.status='in-progress';
   }
