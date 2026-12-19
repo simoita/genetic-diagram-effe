@@ -2448,7 +2448,6 @@ function boxSpaces(pg, boxId){
 // Ogni parte è un'uscita verso la zona successiva; una modifica radice vale 1 uscita
 function outletIndexes(pg, boxId){
   const info=buildBoxIndex(pg).get(boxId);
-  if(info && isObligationBox(info.box)) return [0];
   if(info && isSingleModificationLevel(info.level)){
     const last=singleZoneLastBox(info.level);
     if(last && last.id!==boxId) return [];
@@ -2456,7 +2455,7 @@ function outletIndexes(pg, boxId){
   const spaces=boxSpaces(pg, boxId);
   const failed=failedBoxIds(pg);
   if(failed.has(boxId)) return [];
-  if(!spaces.length) return isRootBox(pg, boxId) ? [0] : [];
+  if(!spaces.length) return (!info || !isObligationBox(info.box)) && isRootBox(pg, boxId) ? [0] : [];
   const idx=[];
   spaces.forEach((c,i)=>{ if(normalizeStatus(c.status)!=='failed' && !c.disconnected && !failed.has(c.srcBoxId)) idx.push(i); });
   return idx;
@@ -2481,13 +2480,20 @@ function buildConnectionLookup(pg){
   });
   return {index, bySrc, byTarget, sortedByTarget};
 }
-function sourcePartFromLookup(lookup, part){
+function sourcePartFromLookup(lookup, part, depth){
   if(!part || !lookup) return null;
-  const srcInfo=lookup.index.get(part.srcBoxId);
-  if(srcInfo && isObligationBox(srcInfo.box)) return null;
   const parts=lookup.sortedByTarget.get(part.srcBoxId)||[];
   if(!parts.length) return null;
-  return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+  const srcPart=parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+  if(!srcPart) return null;
+  const srcInfo=lookup.index.get(part.srcBoxId);
+  if(srcInfo && isObligationBox(srcInfo.box)){
+    // L'obbligazione e' trasparente: la parte che esce prosegue la stessa
+    // parte che entra, come se la fermata obbligatoria non esistesse.
+    if((depth||0)>=20) return null;
+    return sourcePartFromLookup(lookup, srcPart, (depth||0)+1);
+  }
+  return srcPart;
 }
 function buildFlowIndex(pg){
   const lookup=buildConnectionLookup(pg);
@@ -2510,7 +2516,6 @@ function buildFlowIndex(pg){
   const inactive=inactivePartIds(pg, lookup);
   const outlets=new Map();
   index.forEach((info,bid)=>{
-    if(isObligationBox(info.box)){ outlets.set(bid,[0]); return; }
     if(failedBoxes.has(bid)){ outlets.set(bid,[]); return; }
     // Zona a modifica singola: le modifiche sono versioni successive delle
     // stesse parti, quindi solo l'ultima prosegue verso la zona seguente.
@@ -2519,10 +2524,20 @@ function buildFlowIndex(pg){
       if(last && last.id!==bid){ outlets.set(bid,[]); return; }
     }
     const spaces=lookup.sortedByTarget.get(bid)||[];
-    if(!spaces.length){ outlets.set(bid, rootIds.has(bid)?[0]:[]); return; }
+    const obligation=isObligationBox(info.box);
+    if(!spaces.length){
+      // Un'obbligazione senza parti in ingresso non crea un passaggio:
+      // prosegue solo cio' che arriva davvero.
+      outlets.set(bid, (!obligation && rootIds.has(bid))?[0]:[]);
+      return;
+    }
     const idx=[];
     spaces.forEach((c,i)=>{
-      if(normalizeStatus(c.status)!=='failed' && !failedBoxes.has(c.srcBoxId) && !inactive.has(c.id)) idx.push(i);
+      if(normalizeStatus(c.status)==='failed' || failedBoxes.has(c.srcBoxId)) return;
+      // L'obbligazione e' trasparente: ogni parte in ingresso prosegue anche
+      // se in stato di fantasma, perche' il passaggio non aggiunge un salto.
+      if(!obligation && inactive.has(c.id)) return;
+      idx.push(i);
     });
     outlets.set(bid,idx);
   });
@@ -2590,11 +2605,31 @@ function buildPartNameContext(pg, lookup, inactiveOverride){
   }));
   return {partsByBox, sourceByBox, boxIndex, ordinal, levelNumber, boxSuffix, inactive};
 }
-function sourcePartFromPartsByBox(partsByBox, conn){
+function sourcePartFromPartsByBox(partsByBox, conn, boxIndex, depth){
   if(!conn || !partsByBox) return null;
   const parts=partsByBox.get(conn.srcBoxId)||[];
   if(!parts.length) return null;
-  return parts[(Number(conn.srcSpaceIndex)||0)%parts.length]||null;
+  const srcPart=parts[(Number(conn.srcSpaceIndex)||0)%parts.length]||null;
+  if(!srcPart) return null;
+  const srcInfo=boxIndex ? boxIndex.get(conn.srcBoxId) : null;
+  if(srcInfo && isObligationBox(srcInfo.box)){
+    if((depth||0)>=20) return null;
+    return sourcePartFromPartsByBox(partsByBox, srcPart, boxIndex, (depth||0)+1);
+  }
+  return srcPart;
+}
+// Modifica da cui parte davvero una strada: se la sorgente e' un'obbligazione
+// si risale alla modifica prima dell'obbligazione, come se non esistesse.
+function effectiveSourceBoxInfo(boxIndex, sortedByTarget, conn, depth){
+  if(!conn || !boxIndex) return null;
+  const info=boxIndex.get(conn.srcBoxId)||null;
+  if(!info || !isObligationBox(info.box)) return info;
+  if((depth||0)>=20) return info;
+  const parts=(sortedByTarget && sortedByTarget.get(conn.srcBoxId))||[];
+  if(!parts.length) return info;
+  const inPart=parts[(Number(conn.srcSpaceIndex)||0)%parts.length]||null;
+  if(!inPart) return info;
+  return effectiveSourceBoxInfo(boxIndex, sortedByTarget, inPart, (depth||0)+1);
 }
 // ===== ZONA A MODIFICA SINGOLA =====
 // In una zona segnata "modifica singola" la prima modifica prosegue le parti
@@ -2858,7 +2893,7 @@ function isPassThroughPart(pg, conn, ctx){
   if(!tInfo) return false;
   const firstBox=singleZoneFirstBox(tInfo.level);
   if(!firstBox || firstBox.id!==tInfo.box.id) return false;
-  const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn) : sourcePartOf(pg, conn);
+  const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn,ctx.boxIndex) : sourcePartOf(pg, conn);
   return !!src;
 }
 // Due nomi uguali sono ammessi solo quando una delle due parti è la copia
@@ -2871,9 +2906,9 @@ function samePartNameAllowed(pg,a,b){
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
-  const srcPart=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn) : sourcePartOf(pg, conn);
+  const srcPart=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn,ctx.boxIndex) : sourcePartOf(pg, conn);
   const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
-  const sInfo=ctx.boxIndex.get(conn.srcBoxId);
+  const sInfo=effectiveSourceBoxInfo(ctx.boxIndex, ctx.sourceByBox, conn) || ctx.boxIndex.get(conn.srcBoxId);
   if(isSingleModificationLevel(tInfo.level)){
     // La zona singola non apre un nuovo livello: aggiunge solo una lettera
     // al nome che arriva dalla parte collegata a monte (anche da un'altra
@@ -2921,6 +2956,13 @@ function ensurePartFileNames(options){
   let changed=false;
   const contexts=new Map();
   const inactiveByPage=new Map();
+  // Le parti che entrano in un'obbligazione sono passaggi interni, non parti
+  // visibili: non ricevono nome e non riservano nomi della zona successiva.
+  const isObligationTargetConn=(ctx,c)=>{
+    if(!ctx || !ctx.boxIndex) return false;
+    const t=ctx.boxIndex.get(c.targetBoxId);
+    return !!(t && isObligationBox(t.box));
+  };
 
   // Prima fase: il nome delle parti già avviate diventa definitivo.
   appState.pages.forEach(pg=>{
@@ -2944,6 +2986,8 @@ function ensurePartFileNames(options){
       if(inactive.has(c.id)) return;
       // Un nome scelto a mano vince sempre e non viene mai bloccato.
       if(c.fileManual===true) return;
+      // Il passaggio dentro l'obbligazione non è una parte visibile.
+      if(isObligationTargetConn(ctx,c)) return;
       // La prima modifica di una zona singola segue sempre la parte a monte.
       if(isPassThroughPart(pg,c,ctx)) return;
       if(normalizeStatus(c.status)!=='todo' && c.fileLocked!==true){
@@ -2973,6 +3017,7 @@ function ensurePartFileNames(options){
     pg.connections.forEach(c=>{
       if(inactive.has(c.id)) return;
       if(c.fileManual!==true) return;
+      if(isObligationTargetConn(ctx,c)) return;
       const base=cleanPartFileName(c.manualFile)||cleanPartFileName(c.file);
       const next=uniquePartFileName(base, used);
       if(c.manualFile!==next){ c.manualFile=next; changed=true; }
@@ -2989,6 +3034,7 @@ function ensurePartFileNames(options){
     pg.connections.forEach(c=>{
       if(inactive.has(c.id)) return;
       if(c.fileManual===true || c.fileLocked!==true) return;
+      if(isObligationTargetConn(ctx,c)) return;
       const next=uniquePartFileName(cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file)||autoPartFileName(pg,c,ctx,null), used);
       if(c.lockedFile!==next){ c.lockedFile=next; changed=true; }
       if(c.file!==next){ c.file=next; changed=true; }
@@ -3003,6 +3049,15 @@ function ensurePartFileNames(options){
     if(!ctx) return;
     const inactive=inactiveByPage.get(pg)||new Set();
     pg.phases.forEach(ph=>ph.levels.forEach(lv=>lv.boxes.forEach(box=>{
+      if(isObligationBox(box)){
+        (ctx.partsByBox.get(box.id)||[]).forEach(c=>{
+          if(c.fileManual===true) return;
+          if(c.file){ c.file=''; changed=true; }
+          if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+          if(c.fileLocked){ c.fileLocked=false; changed=true; }
+        });
+        return;
+      }
       (ctx.partsByBox.get(box.id)||[]).forEach(c=>{
         if(inactive.has(c.id)){
           if(c.fileManual!==true){
@@ -3015,7 +3070,7 @@ function ensurePartFileNames(options){
         if(c.fileManual===true || c.fileLocked===true) return;
         if(isPassThroughPart(pg,c,ctx)){
           // Zona singola, prima modifica: nome identico alla parte a monte.
-          const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,c) : sourcePartOf(pg,c);
+          const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,c,ctx.boxIndex) : sourcePartOf(pg,c);
           const srcName=src ? (resolved.get(src.id)||cleanPartFileName(src.file)) : '';
           if(srcName){
             if(c.file!==srcName){ c.file=srcName; changed=true; }
@@ -3463,11 +3518,6 @@ function reindexAllBoxParts(pg){
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>(lv.boxes||[]).forEach(box=>{
     const parts=lookup.sortedByTarget.get(box.id)||[];
     if(!parts.length) return;
-    if(isObligationBox(box)){
-      parts.forEach((c,i)=>{ c._multiIndex=i; });
-      (lookup.bySrc.get(box.id)||[]).forEach(c=>{ if(c.srcSpaceIndex) c.srcSpaceIndex=0; });
-      return;
-    }
     const ordered=parts.slice().sort(cmp);
     const newIndex=new Map(ordered.map((c,i)=>[c.id,i]));
     const outgoing=lookup.bySrc.get(box.id)||[];
@@ -3817,14 +3867,19 @@ function enforceStatusConstraints(pg){
   pg.connections.forEach(c=>force(c));
   return changed;
 }
-function sourcePartOf(pg, part, lookup){
+function sourcePartOf(pg, part, lookup, depth){
   if(!part) return null;
   if(lookup && lookup.sortedByTarget) return sourcePartFromLookup(lookup, part);
-  const srcInfo=buildBoxIndex(pg).get(part.srcBoxId);
-  if(srcInfo && isObligationBox(srcInfo.box)) return null;
   const parts=boxSpaces(pg, part.srcBoxId);
   if(!parts.length) return null;
-  return parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+  const srcPart=parts[(Number(part.srcSpaceIndex)||0)%parts.length]||null;
+  if(!srcPart) return null;
+  const srcInfo=buildBoxIndex(pg).get(part.srcBoxId);
+  if(srcInfo && isObligationBox(srcInfo.box)){
+    if((depth||0)>=20) return null;
+    return sourcePartOf(pg, srcPart, null, (depth||0)+1);
+  }
+  return srcPart;
 }
 // ===== PARTI FANTASMA =====
 // Una parte e' fantasma quando la parte che la precede e' "Da fare".
@@ -3841,20 +3896,6 @@ function ghostPartState(pg, lookup){
     if(!c) return 'normal';
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
-    const srcInfo=lk.index.get(c.srcBoxId);
-    if(srcInfo && isObligationBox(srcInfo.box)){
-      const incoming=(lk.byTarget.get(c.srcBoxId)||[]).filter(x=>!x.disconnected && x.id!==c.id);
-      if(!incoming.length) return 'normal';
-      let allGhost=true, allInactive=true;
-      incoming.forEach(x=>{
-        const s=stateOf(x);
-        if(s!=='ghost') allGhost=false;
-        if(s!=='ghost' && s!=='hidden') allInactive=false;
-      });
-      const st=allInactive ? (allGhost?'ghost':'hidden') : 'normal';
-      memo.set(c.id,st);
-      return st;
-    }
     const src=sourcePartFromLookup(lk,c);
     let st='normal';
     if(src && src.id!==c.id){
@@ -6674,7 +6715,12 @@ function traceNextParts(cid,pg,lookup,connById){
   const lk=lookup||buildConnectionLookup(pg);
   const tgtInfo=lk.index.get(cur.targetBoxId);
   if(tgtInfo && isObligationBox(tgtInfo.box)){
-    return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected).map(c=>c.id);
+    // L'obbligazione prosegue ogni parte in ingresso sulla stessa uscita:
+    // illumina solo le strade che continuano questa parte.
+    const inParts=lk.sortedByTarget.get(cur.targetBoxId)||[];
+    const index=inParts.findIndex(c=>c.id===cid);
+    if(index<0) return [];
+    return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && ((Number(c.srcSpaceIndex)||0)===index)).map(c=>c.id);
   }
   return (lk.byTarget.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && sourcePartFromLookup(lk,c)===cur).map(c=>c.id);
 }
