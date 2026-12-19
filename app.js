@@ -2721,13 +2721,53 @@ function panToLevel(lid){
     if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
+// Un'obbligazione aggiunta in fondo a una fase si inserisce tra l'ultima
+// modifica della fase e la prima zona della fase successiva. Le parti che
+// attraversano quel confine sono le stesse di prima: cambia solo la strada,
+// che passa dall'obbligazione. Spostiamo le loro sorgenti sui passaggi
+// interni dell'obbligazione senza toccare stato, nome, punteggio e note.
+function preservePartsAcrossNewObligation(pg, prevLevel, obligationLevel, nextLevel){
+  const obBox=obligationBoxOfLevel(obligationLevel);
+  if(!obBox || !prevLevel || !Array.isArray(prevLevel.boxes)) return;
+  if(!nextLevel || !Array.isArray(nextLevel.boxes) || !nextLevel.boxes.length) return;
+  const prevIds=new Set(prevLevel.boxes.map(b=>b.id));
+  const nextIds=new Set(nextLevel.boxes.map(b=>b.id));
+  const oldParts=(pg.connections||[]).filter(c=>prevIds.has(c.srcBoxId) && nextIds.has(c.targetBoxId));
+  if(!oldParts.length) return;
+  const flow=buildFlowIndex(pg);
+  const existingByKey=buildExistingPartKeys(pg);
+  const counts=new Map(flow.spaceCounts);
+  prevLevel.boxes.forEach(srcBox=>{
+    if(normalizeStatus(srcBox.status)==='failed') return;
+    (flow.outlets.get(srcBox.id)||[]).forEach(outlet=>{
+      connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, obBox);
+    });
+  });
+  const lookup=reindexAllBoxParts(pg)||buildConnectionLookup(pg);
+  const obParts=lookup.sortedByTarget.get(obBox.id)||[];
+  const innerIndex=new Map();
+  obParts.forEach((c,i)=>innerIndex.set(c.srcBoxId+'|'+(Number(c.srcSpaceIndex)||0), i));
+  oldParts.forEach(c=>{
+    const idx=innerIndex.get(c.srcBoxId+'|'+(Number(c.srcSpaceIndex)||0));
+    if(idx==null) return;
+    c.srcBoxId=obBox.id;
+    c.srcSpaceIndex=idx;
+  });
+}
 function addObligationToPhase(pid, fromZoneRequest){
   const pg=getCurrentPage();
   const ph=pg && pg.phases.find(p=>p.id===pid);
   if(!ph) return;
   const levels=ph.levels||(ph.levels=[]);
   const lvId=uid('level'), boxId=uid('box');
-  levels.push({id:lvId,name:'Obbligazione',obligation:true,boxes:[{id:boxId,title:'Obbligazione',description:'',obligation:true}]});
+  const pi=pg.phases.indexOf(ph);
+  const prevLevel=levels.length ? levels[levels.length-1]
+    : (pi>0 && pg.phases[pi-1].levels.length ? pg.phases[pi-1].levels[pg.phases[pi-1].levels.length-1] : null);
+  const nextPhase=pg.phases[pi+1];
+  const nextLevel=nextPhase && nextPhase.levels && nextPhase.levels.length ? nextPhase.levels[0] : null;
+  const newLevel={id:lvId,name:'Obbligazione',obligation:true,boxes:[{id:boxId,title:'Obbligazione',description:'',obligation:true}]};
+  levels.push(newLevel);
+  preservePartsAcrossNewObligation(pg, prevLevel, newLevel, nextLevel);
   saveAppState();
   renderDiagram();
   showToast(fromZoneRequest ? 'In questa fase una nuova zona diventa un\'obbligazione: tutte le strade passano di qui' : 'Obbligazione creata: tutte le strade passano di qui','success');
