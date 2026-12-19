@@ -1,0 +1,33 @@
+{
+  "type": "architecture",
+  "title": "Architettura di Diagramma Cascata",
+  "subtitle": "Dall'interfaccia alle regole di flusso, al salvataggio locale e cloud",
+  "skin": "light",
+  "size": "wide",
+  "motion": "trace",
+  "nodes": [
+    { "id": "ui", "label": "Interfaccia", "sub": "runme.html + CSS", "kind": "input", "row": 0, "col": 0 },
+    { "id": "flow", "label": "Motore diagramma", "sub": "app.js", "kind": "backend", "focal": true, "row": 0, "col": 1 },
+    { "id": "state", "label": "Stato diagramma", "sub": "appState", "kind": "store", "row": 1, "col": 1 },
+    { "id": "storage", "label": "Salvataggio locale", "sub": "localStorage", "kind": "store", "row": 2, "col": 1 },
+    { "id": "cloud", "label": "Supabase", "sub": "diagrams + realtime", "kind": "store", "row": 0, "col": 2 },
+    { "id": "fusion", "label": "Fusion 360", "sub": "CascadeBridge.py", "kind": "external", "row": 1, "col": 2 }
+  ],
+  "edges": [
+    ["ui", "flow", "comandi", "primary"],
+    ["flow", "state", "legge · aggiorna", "primary"],
+    ["flow", "ui", "render DOM/SVG", "return"],
+    ["state", "storage", "salva bozza", "async"],
+    ["flow", "cloud", "merge incrementale", "async"],
+    ["cloud", "flow", "realtime", "return"],
+    { "from": "cloud", "to": "fusion", "label": "stesso documento", "both": true }
+  ],
+  "evidence": [
+    { "id": "flow", "file": "app.js", "line": 2129, "note": "preparePageForPersist e motore del diagramma" },
+    { "id": "flow", "file": "app.js", "line": 6472, "note": "renderDiagram" },
+    { "id": "state", "file": "app.js", "line": 1807, "note": "sezione STATE" },
+    { "id": "storage", "file": "app.js", "line": 2146, "note": "salvataggio locale differito" },
+    { "id": "cloud", "file": "supabase_setup.sql", "line": 8, "note": "tabella diagrams" },
+    { "id": "fusion", "file": "fusion360/README.md", "line": 1, "note": "add-in Cascade Bridge" }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "type": "sequence",
+  "title": "Salvataggio e sincronizzazione",
+  "subtitle": "Dalla modifica dell'utente al cloud condiviso",
+  "skin": "light",
+  "motion": "trace",
+  "numbered": true,
+  "participants": [
+    { "id": "user", "label": "Utente", "sub": "browser", "kind": "external" },
+    { "id": "app", "label": "app.js", "sub": "motore diagramma", "focal": true },
+    { "id": "storage", "label": "localStorage", "sub": "bozza locale", "kind": "store" },
+    { "id": "cloud", "label": "Supabase", "sub": "diagrams", "kind": "store" },
+    { "id": "fusion", "label": "Fusion 360", "sub": "CascadeBridge", "kind": "external" }
+  ],
+  "messages": [
+    ["user", "app", "modifica una parte"],
+    ["app", "app", "preparePageForPersist"],
+    ["app", "app", "priorità · nomi · ghost"],
+    ["app", "app", "renderDiagram + SVG"],
+    ["app", "storage", "salva bozza (300 ms)", "async"],
+    ["app", "cloud", "merge incrementale", "async"],
+    ["cloud", "app", "revisione salvata", "reply"],
+    ["cloud", "app", "postgres_changes", "async"],
+    ["app", "app", "merge + nuovo render"],
+    ["fusion", "cloud", "legge e scrive lo stesso diagramma"],
+    ["cloud", "fusion", "aggiornamenti", "reply"]
+  ],
+  "fragments": [
+    { "kind": "opt", "label": "cloud configurato", "from": 5, "to": 8 }
+  ],
+  "evidence": [
+    { "id": "app", "file": "app.js", "line": 2129, "note": "preparePageForPersist" },
+    { "id": "storage", "file": "app.js", "line": 2146, "note": "salvataggio locale differito" },
+    { "id": "cloud", "file": "app.js", "line": 1574, "note": "scheduleCloudSave" },
+    { "id": "fusion", "file": "fusion360/README.md", "line": 1, "note": "Cascade Bridge" }
+  ]
+}

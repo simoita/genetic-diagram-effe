@@ -1,0 +1,12 @@
+{
+  "repo": ".",
+  "title": "Diagramma Cascata",
+  "subtitle": "APP STATICA · DIAGRAMMI A CASCATA · MAPPA DEL CODICE",
+  "out": "codebase-map.html",
+  "branch": "main",
+  "topKinds": ["app"],
+  "excludeRel": ["^(docs|diagrams|\\.seecode)\\b"],
+  "modules": [
+    { "id": "app", "path": ".", "kind": "app", "name": "Diagramma Cascata", "deps": [] }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "runtimeStory": "Il browser apre runme.html, che carica styles.css, la configurazione Supabase e app.js. app.js tiene tutto lo stato del diagramma in appState (pagine, fasi, zone, modifiche e collegamenti) e lo prepara con preparePageForPersist prima di salvare o disegnare. Le regole di flusso in AUTO CONNECTIONS, MAPPA DEI COLLEGAMENTI e OBBLIGAZIONE calcolano quali parti esistono, i loro nomi, priorità e stati fantasma. renderDiagram costruisce il DOM delle fasi e drawSVGConnections disegna le strade nell'SVG. Le modifiche vengono salvate in localStorage e sincronizzate su Supabase in tempo reale; l'add-in Fusion 360 esporta lo stato del diagramma in un file JSON letto dall'app.",
+  "flow": [
+    ["browser → runme.html", "Carica pagina, stili, Supabase e app.js"],
+    ["app.js → appState", "Stato locale del diagramma e cronologia modifiche"],
+    ["app.js → preparePageForPersist", "Normalizza obbligazioni, collega parti e ricalcola priorità"],
+    ["app.js → renderDiagram + SVG", "Costruisce schede, zone e strade visibili"],
+    ["app.js ↔ Supabase + localStorage", "Merge incrementale, salvataggio locale e cloud"],
+    ["Fusion 360 → CascadeBridge.py", "Esporta il diagramma per la lettura nell'add-in"]
+  ],
+  "modules": {
+    "app": {
+      "purpose": "Applicazione web statica a pagina singola per costruire e seguire un diagramma a cascata di fasi, zone, modifiche e parti collegate, con salvataggio locale/cloud e anteprima Fusion 360.",
+      "keyAreas": [
+        "app.js — logica completa: stato, merge cloud, regole di collegamento, priorità, render e interazioni",
+        "runme.html + styles.css — struttura DOM, modali, toolbar e layout del diagramma",
+        "supabase_setup.sql + supabase-config.js — tabella condivisa diagrams, utenti attivi e realtime",
+        "fusion360/CascadeBridge — add-in Python per esportare e leggere il diagramma in Fusion 360",
+        "index.html + avvia.bat/.ps1 — redirect alla versione in cache e avvio locale"
+      ],
+      "runtime": "Gira interamente nel browser come sito statico pubblicato da GitHub Pages; parla con Supabase via chiave publishable.",
+      "testOnly": false
+    }
+  }
+}

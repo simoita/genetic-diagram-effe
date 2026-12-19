@@ -1,0 +1,30 @@
+{
+  "type": "flowchart",
+  "title": "Come nasce una parte a destra",
+  "subtitle": "Regole di uscita, stato fantasma e passaggio dall'obbligazione",
+  "skin": "light",
+  "motion": "trace",
+  "nodes": [
+    { "id": "start", "label": "Parte nella modifica a monte", "sub": "uscita valida", "shape": "terminal", "row": 0, "col": 1 },
+    { "id": "active", "label": "La parte a monte è attiva?", "shape": "decision", "row": 1, "col": 1 },
+    { "id": "ghost", "label": "Parte fantasma", "sub": "visibile ma senza uscite", "kind": "muted", "row": 1, "col": 0 },
+    { "id": "obligation", "label": "Passa da un'obbligazione?", "shape": "decision", "row": 2, "col": 1 },
+    { "id": "direct", "label": "Strada diretta", "sub": "stessa sorgente", "row": 2, "col": 0 },
+    { "id": "through", "label": "Deviazione trasparente", "sub": "stessa parte a valle", "row": 2, "col": 2 },
+    { "id": "next", "label": "Parte nella zona dopo", "sub": "nome · stato · priorità", "focal": true, "row": 3, "col": 1 }
+  ],
+  "edges": [
+    ["start", "active", "", "primary"],
+    ["active", "ghost", "no: Da fare"],
+    ["active", "obligation", "sì: In corso o Fatto", "primary"],
+    ["obligation", "direct", "no"],
+    ["obligation", "through", "sì"],
+    ["direct", "next", "", "primary"],
+    ["through", "next", "", "primary"]
+  ],
+  "evidence": [
+    { "id": "active", "file": "app.js", "line": 2545, "note": "buildFlowIndex filtra uscite fallite e inattive" },
+    { "id": "ghost", "file": "app.js", "line": 3963, "note": "ghostPartState" },
+    { "id": "through", "file": "app.js", "line": 2780, "note": "preservePartsAcrossNewObligation" }
+  ]
+}

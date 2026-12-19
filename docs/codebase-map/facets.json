@@ -1,0 +1,347 @@
+{
+  "facets": [
+    {
+      "id": "sezioni",
+      "nav": "Sezioni app.js",
+      "title": "Dentro app.js",
+      "headline": "43 sezioni · 7596 righe",
+      "sub": "app.js · file unico",
+      "hero": {
+        "v": "444",
+        "l": "funzioni",
+        "s": "7596 righe in app.js"
+      },
+      "sections": [
+        {
+          "kind": "tiles",
+          "tiles": [
+            {
+              "v": "7596",
+              "l": "righe app.js",
+              "s": "applicazione e regole di flusso"
+            },
+            {
+              "v": "444",
+              "l": "funzioni",
+              "s": "dichiarazioni di primo livello"
+            },
+            {
+              "v": "43",
+              "l": "sezioni",
+              "s": "blocchi // ===== … ====="
+            },
+            {
+              "v": "21",
+              "l": "finestre modali",
+              "s": "in runme.html"
+            }
+          ]
+        },
+        {
+          "kind": "barlist",
+          "title": "Le sezioni più grandi",
+          "note": "ordinamento per righe della sezione",
+          "series": [
+            {
+              "k": "loc",
+              "label": "righe"
+            }
+          ],
+          "rows": [
+            {
+              "label": "OBBLIGAZIONE",
+              "meta": "946 righe · 53 funzioni · da riga 2681",
+              "values": {
+                "loc": 946
+              }
+            },
+            {
+              "label": "ANTEPRIMA (CATENA SCOLLEGATA)",
+              "meta": "627 righe · 25 funzioni · da riga 5818",
+              "values": {
+                "loc": 627
+              }
+            },
+            {
+              "label": "OROLOGIO LOGICO E PERCORSI",
+              "meta": "428 righe · 24 funzioni · da riga 556",
+              "values": {
+                "loc": 428
+              }
+            },
+            {
+              "label": "CLOUD: CONNESSIONE E SCRITTURA",
+              "meta": "390 righe · 14 funzioni · da riga 1271",
+              "values": {
+                "loc": 390
+              }
+            },
+            {
+              "label": "ZOOM & PAN",
+              "meta": "355 righe · 19 funzioni · da riga 6906",
+              "values": {
+                "loc": 355
+              }
+            },
+            {
+              "label": "TABELLA DI MARCIA",
+              "meta": "329 righe · 25 funzioni · da riga 5489",
+              "values": {
+                "loc": 329
+              }
+            },
+            {
+              "label": "SPACE MODAL",
+              "meta": "321 righe · 20 funzioni · da riga 4183",
+              "values": {
+                "loc": 321
+              }
+            },
+            {
+              "label": "CRONOLOGIA MODIFICHE",
+              "meta": "289 righe · 16 funzioni · da riga 1910",
+              "values": {
+                "loc": 289
+              }
+            },
+            {
+              "label": "MENU A TENDINA PERSONALIZZATI",
+              "meta": "263 righe · 10 funzioni · da riga 7334",
+              "values": {
+                "loc": 263
+              }
+            },
+            {
+              "label": "PHASE/LEVEL/BOX CRUD",
+              "meta": "258 righe · 18 funzioni · da riga 2417",
+              "values": {
+                "loc": 258
+              }
+            },
+            {
+              "label": "MERGE PER CAMPO",
+              "meta": "245 righe · 12 funzioni · da riga 984",
+              "values": {
+                "loc": 245
+              }
+            },
+            {
+              "label": "SETTINGS MODAL",
+              "meta": "238 righe · 19 funzioni · da riga 4600",
+              "values": {
+                "loc": 238
+              }
+            },
+            {
+              "label": "RENDER DIAGRAM (HORIZONTAL)",
+              "meta": "237 righe · 6 funzioni · da riga 6445",
+              "values": {
+                "loc": 237
+              }
+            },
+            {
+              "label": "UTENTI AUTORIZZATI",
+              "meta": "224 righe · 21 funzioni · da riga 79",
+              "values": {
+                "loc": 224
+              }
+            },
+            {
+              "label": "SVG CONNECTIONS (HORIZONTAL)",
+              "meta": "224 righe · 8 funzioni · da riga 6682",
+              "values": {
+                "loc": 224
+              }
+            },
+            {
+              "label": "PUNTEGGIO E PRIORITÀ EFFETTIVA",
+              "meta": "215 righe · 15 funzioni · da riga 3645",
+              "values": {
+                "loc": 215
+              }
+            },
+            {
+              "label": "CATENA DEL FOCUS",
+              "meta": "215 righe · 12 funzioni · da riga 5274",
+              "values": {
+                "loc": 215
+              }
+            },
+            {
+              "label": "AUTO CONNECTIONS",
+              "meta": "161 righe · 9 funzioni · da riga 2256",
+              "values": {
+                "loc": 161
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dati",
+      "nav": "Dati e sync",
+      "title": "Dati, storage e sincronizzazione",
+      "headline": "2 tabelle · 7 chiavi locali",
+      "sub": "supabase_setup.sql · app.js · runme.html",
+      "sections": [
+        {
+          "kind": "tiles",
+          "tiles": [
+            {
+              "v": "2",
+              "l": "tabelle Supabase",
+              "s": "diagrams · active_users"
+            },
+            {
+              "v": "10",
+              "l": "chiavi browser",
+              "s": "localStorage / sessionStorage"
+            },
+            {
+              "v": "21",
+              "l": "finestre modali",
+              "s": "runme.html"
+            },
+            {
+              "v": "realtime",
+              "l": "canale cloud",
+              "s": "postgres_changes su diagrams"
+            }
+          ]
+        },
+        {
+          "kind": "groups",
+          "title": "Tabelle e canali Supabase",
+          "groups": [
+            {
+              "title": "diagrams",
+              "accent": true,
+              "chips": [
+                "id uuid PK",
+                "name text",
+                "state jsonb",
+                "updated_at timestamptz",
+                "realtime"
+              ]
+            },
+            {
+              "title": "active_users",
+              "chips": [
+                "id uuid PK",
+                "user_id text unique",
+                "display_name text",
+                "updated_at timestamptz",
+                "realtime"
+              ]
+            },
+            {
+              "title": "RLS / permessi",
+              "chips": [
+                "anon + authenticated",
+                "policy diagrams_all",
+                "policy active_users_all",
+                "publishable key"
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "groups",
+          "title": "Chiavi nel browser",
+          "groups": [
+            {
+              "title": "Salvataggio locale",
+              "chips": [
+                "cascade_diagram_app",
+                "cascade_focus",
+                "cascade_local_updated_at",
+                "cascade_user_id",
+                "supabase_key",
+                "supabase_url",
+                "user_display_name"
+              ]
+            },
+            {
+              "title": "Stato e sincronizzazione",
+              "chips": [
+                "cascade_access_user_id",
+                "cascade_focus_history",
+                "cascade_table_param_names"
+              ]
+            },
+            {
+              "title": "Entità del diagramma",
+              "chips": [
+                "pages (pagine)",
+                "phases (fasi)",
+                "levels (zone)",
+                "boxes (modifiche)",
+                "connections (parti)",
+                "tableParamNames",
+                "accessUsers",
+                "focusState",
+                "editHistory"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "modali",
+      "nav": "Modali",
+      "title": "Finestre modali",
+      "headline": "21 finestre in runme.html",
+      "sub": "id delle finestre e degli overlay",
+      "sections": [
+        {
+          "kind": "groups",
+          "title": "Per area dell'app",
+          "groups": [
+            {
+              "title": "Diagramma e modifiche",
+              "chips": [
+                "spaceModal",
+                "spaceModalSrc",
+                "spaceModalTarget",
+                "boxModal",
+                "obligationModal",
+                "manageConnModal",
+                "reorderModal",
+                "previewBoxModal",
+                "previewBoxModalTitle",
+                "previewLevelModal",
+                "previewLevelModalTitle"
+              ]
+            },
+            {
+              "title": "Revisione e processo",
+              "chips": [
+                "failReasonModal",
+                "previewAttachModal",
+                "previewBoxModal",
+                "previewBoxModalTitle",
+                "previewLevelModal",
+                "previewLevelModalTitle",
+                "historyModal",
+                "historyModalTitle"
+              ]
+            },
+            {
+              "title": "App e integrazioni",
+              "chips": [
+                "zoneModal",
+                "singleZoneModal",
+                "settingsModal",
+                "collaborationModal",
+                "nameModal",
+                "fusionModal"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
