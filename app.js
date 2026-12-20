@@ -7038,21 +7038,46 @@ function scheduleHoverHighlight(){
   if(hoverFrame) return;
   hoverFrame=requestAnimationFrame(()=>{ hoverFrame=0; applyHoverHighlight(); });
 }
-// Parte successiva: tutte le parti che derivano direttamente da quella indicata.
+// Strada a destra: tutte le parti che derivano da quella indicata e, a catena,
+// le successive. Stessa regola della catena del focus, così l'illuminazione
+// al passaggio del mouse segue solo la strada corretta.
 function traceNextParts(cid,pg,lookup,connById){
   const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
   if(!cur) return [];
   const lk=lookup||buildConnectionLookup(pg);
-  const tgtInfo=lk.index.get(cur.targetBoxId);
-  if(tgtInfo && isObligationBox(tgtInfo.box)){
-    // L'obbligazione prosegue ogni parte in ingresso sulla stessa uscita:
-    // illumina solo le strade che continuano questa parte.
-    const inParts=lk.sortedByTarget.get(cur.targetBoxId)||[];
-    const index=inParts.findIndex(c=>c.id===cid);
-    if(index<0) return [];
-    return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && ((Number(c.srcSpaceIndex)||0)===index)).map(c=>c.id);
-  }
-  return (lk.byTarget.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && sourcePartFromLookup(lk,c)===cur).map(c=>c.id);
+  const childrenBySource=new Map();
+  (pg.connections||[]).forEach(next=>{
+    if(next.disconnected) return;
+    const source=sourcePartFromLookup(lk,next);
+    if(source){
+      let arr=childrenBySource.get(source.id);
+      if(!arr){ arr=[]; childrenBySource.set(source.id,arr); }
+      arr.push(next);
+      return;
+    }
+    // Dopo un'obbligazione tutte le strade entranti proseguono insieme.
+    const srcInfo=lk.index?lk.index.get(next.srcBoxId):null;
+    if(srcInfo && isObligationBox(srcInfo.box)){
+      (lk.byTarget.get(next.srcBoxId)||[]).forEach(inConn=>{
+        if(inConn.disconnected) return;
+        let arr=childrenBySource.get(inConn.id);
+        if(!arr){ arr=[]; childrenBySource.set(inConn.id,arr); }
+        arr.push(next);
+      });
+    }
+  });
+  const out=[];
+  const seen=new Set([cid]);
+  const walk=id=>{
+    (childrenBySource.get(id)||[]).forEach(next=>{
+      if(seen.has(next.id)) return;
+      seen.add(next.id);
+      out.push(next.id);
+      walk(next.id);
+    });
+  };
+  walk(cid);
+  return out;
 }
 function hoverConn(cid){
   const pg=getCurrentPage();
