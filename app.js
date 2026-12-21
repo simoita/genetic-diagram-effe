@@ -4051,7 +4051,9 @@ function statusSelectMarkup(status, kind, id, titlePrefix){
     options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
     STATUS_OPTIONS_CACHE[s]=options;
   }
-  return `<select class="status-select status-${s}" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
+  // Il menu a discesa personalizzato si apre con delega globale (vedi in fondo
+  // al file): niente involucro, freccia e pulsante trasparente per ogni select.
+  return `<select class="status-select status-${s}" data-select-shell="1" aria-haspopup="listbox" aria-expanded="false" onclick="event.stopPropagation()" onchange="event.stopPropagation();setStatusFromSelect('${kind}','${id}',this.value)" title="${titlePrefix||'Cambia stato'}: ${statusLabel(s)}">${options}</select>`;
 }
 // Segnare "Fatto" completa una volta i discendenti ancora aperti; dopo,
 // ognuno resta libero di tornare a "Da fare" o "In corso".
@@ -4243,7 +4245,7 @@ function toggleSpaceTable(btn,id){
   btn.textContent=nowHidden?'Mostra altro':'Nascondi';
   btn.classList.toggle('expanded',!nowHidden);
   // La scheda e' cambiata fuori dal render: la firma va riallineata.
-  if(card) card.__renderOuter=card.outerHTML;
+  if(card) card.__renderSig=card.outerHTML;
 }
 
 // ===== MOTIVO FALLIMENTO =====
@@ -4512,7 +4514,7 @@ function editPartScore(el,cid){
   // La scheda viene modificata a mano (input al posto del punteggio):
   // la firma va invalidata, così il prossimo render la rimette a posto.
   const scoreCard=el.closest('.space-card');
-  if(scoreCard) scoreCard.__renderOuter=undefined;
+  if(scoreCard) scoreCard.__renderSig=undefined;
   el.replaceWith(input);
   input.focus();
   input.select();
@@ -6732,7 +6734,7 @@ function syncCompareCard(cid){
   }
   // La firma deve restare allineata al DOM toccato a mano, altrimenti un
   // aggiornamento incrementale successivo potrebbe saltare questa scheda.
-  el.__renderOuter=el.outerHTML;
+  el.__renderSig=el.outerHTML;
 }
 function toggleComparePart(cid){
   const pg=getCurrentPage();
@@ -7063,6 +7065,31 @@ function renderDiagram(){
   // Lo SVG delle strade resta dentro il contenitore e il vecchio albero del
   // diagramma puo' essere riusato: si aggiornano solo i nodi che cambiano.
   const reuseRoot=(renderCache && renderCache.pg===pg && renderCache.phasesEl && renderCache.phasesEl.isConnected) ? renderCache.phasesEl : null;
+  // Struttura del diagramma (fasi, zone, modifiche e loro ordine): se resta
+  // uguale si aggiorna il DOM vivo in loco, senza ricostruire l'albero.
+  let layoutKey='';
+  let hasObligationLayout=false;
+  pg.phases.forEach(ph=>{
+    layoutKey+='P'+(ph.id||'');
+    if(ph.levels.length===0) layoutKey+='E';
+    ph.levels.forEach(lv=>{
+      const obl=isObligationLevel(lv);
+      if(obl) hasObligationLayout=true;
+      layoutKey+='L'+(lv.id||'')+(obl?'O':'N');
+      if(obl){
+        layoutKey+=(lv.boxes||[]).map(b=>b.id).join(',')+';';
+      } else {
+        const ordered=[...lv.boxes].sort((a,b)=>(normalizeStatus(a.status)==='failed'?1:0)-(normalizeStatus(b.status)==='failed'?1:0));
+        layoutKey+=ordered.map(b=>b.id).join(',')+';';
+      }
+    });
+  });
+  const fast=!!(!hasObligationLayout && reuseRoot && renderCache && renderCache.topologyKey===layoutKey && renderCache.phaseEls && renderCache.levelEls && renderCache.boxEls && renderCache.boxKeys && renderCache.boxFocusKeys);
+  const prevPhaseEls=fast?renderCache.phaseEls:null;
+  const prevLevelEls=fast?renderCache.levelEls:null;
+  const prevBoxEls=fast?renderCache.boxEls:null;
+  const prevBoxKeys=fast?renderCache.boxKeys:null;
+  const prevBoxFocusKeys=fast?renderCache.boxFocusKeys:null;
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
   // build level order for connections
@@ -7074,17 +7101,45 @@ function renderDiagram(){
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
   const inactiveParts=baseCache ? baseCache.inactiveIds : new Set([...ghostParts,...hiddenParts]);
-  renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null, connById:null, hoverChildren:null, hoverPaths:new Map(), svgPathEls:null};
+  renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null, connById:null, hoverChildren:null, hoverPaths:new Map(), svgPathEls:null, topologyKey:layoutKey, phaseEls:fast?prevPhaseEls:new Map(), levelEls:fast?prevLevelEls:new Map(), boxEls:fast?prevBoxEls:new Map(), boxKeys:fast?prevBoxKeys:new Map(), boxFocusKeys:fast?prevBoxFocusKeys:new Map()};
+  // Cambiare solo il focus non deve ricostruire le schede: si aggiornano
+  // classi e pulsanti di focus direttamente sul DOM gia' presente.
+  const setFocusBtnState=(btn,active)=>{
+    if(!btn) return;
+    btn.classList.toggle('active',active);
+    const label=active?'Togli il focus':'Segna dove stai lavorando';
+    if(btn.title!==label) btn.title=label;
+    if(btn.getAttribute('aria-label')!==label) btn.setAttribute('aria-label',label);
+    btn.setAttribute('aria-pressed',active?'true':'false');
+  };
+  const applyBoxFocus=(boxEl,bx,ph,lv)=>{
+    boxEl.classList.remove('focus-target','focus-ancestor','focus-dim');
+    const bfc=focusBoxClass(focus,ph,lv,bx,focusSet);
+    if(bfc) bfc.trim().split(/\s+/).forEach(c=>{ if(c) boxEl.classList.add(c); });
+    setFocusBtnState(boxEl.querySelector(':scope > .box-header .focus-btn'), isFocused('box',bx.id));
+    boxEl.querySelectorAll('.space-card').forEach(cardEl=>{
+      const cid=cardEl.dataset.connId; if(!cid) return;
+      cardEl.classList.remove('focus-target','focus-ancestor','focus-dim');
+      if(focus){
+        let cf='focus-dim';
+        if(focus.kind==='conn' && focus.conn && focus.conn.id===cid) cf='focus-target';
+        else if(focusSet.conns.has(cid)) cf='focus-ancestor';
+        cardEl.classList.add(cf);
+      }
+      setFocusBtnState(cardEl.querySelector('.focus-btn'), isFocused('conn',cid));
+    });
+  };
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container'+(focus?' focus-active':'')+(focus&&focus.kind==='conn'?' focus-on-conn':'');
   pg.phases.forEach((ph,pi)=>{
     const phaseDone=isDoneStatus(ph.status);
-    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph,focusSet); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6');
+    const phBlock=document.createElement('div'); phBlock.className='phase-block phase-status-'+normalizeStatus(ph.status)+focusPhaseClass(focus,ph,focusSet); phBlock.dataset.phaseId=ph.id; phBlock.style.setProperty('--phase-color', ph.color||'#3b82f6'); if(!fast) renderCache.phaseEls.set(ph.id, phBlock);
     const sb=statusSelectMarkup(ph.status,'phase',ph.id,'Stato fase');
 
     // phase header
     const phHeader=document.createElement('div'); phHeader.className='phase-header';
     phHeader.innerHTML=`<div class="phase-header-top"><div class="flex items-center gap-2"><span class="phase-color-dot" style="background:${ph.color||'#22c55e'}"></span><input type="text" value="${escapeHtml(ph.name)}" onchange="updatePhaseName('${ph.id}',this.value)" class="phase-name-input">${sb}<span class="phase-meta" title="Zone e modifiche completate">${phaseProgressMeta(ph)}</span>${focusButtonMarkup('phase',ph.id)}${pi===pg.phases.length-1?`<button type="button" class="btn btn-secondary btn-sm add-phase-btn" onclick="addNewPhase()" title="Crea una nuova fase dopo l'ultima"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg> Nuova fase</button>`:''}</div>${pi===0?`<div class="phase-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button></div>`:`<div class="phase-actions"><div class="relative" title="Cambia colore"><button class="icon-btn" onclick="toggleColorMenu('${ph.id}')" style="width:1.8rem;height:1.8rem;background:${ph.color||'#22c55e'};border:none;border-radius:.5rem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg></button><div id="color-menu-${ph.id}" class="color-menu hidden">${['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'].map(c=>`<button class="color-btn${c===(ph.color||'#22c55e')?' active':''}" onclick="updatePhaseColor('${ph.id}','${c}');toggleColorMenu('${ph.id}')" style="background:${c}" title="${c}"></button>`).join('')}</div></div><button class="btn btn-secondary btn-sm" onclick="addObligationToPhase('${ph.id}')" title="Aggiungi una modifica di obbligazione: tutte le strade passano di qui">◆ Obbligazione</button><button class="btn btn-secondary btn-sm" onclick="addLevelToPhase('${ph.id}')" title="${pi<pg.phases.length-1?'In questa fase una zona diventa automaticamente un\'obbligazione: tutte le strade passano di qui':'Aggiungi una zona'}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Zona</button><button class="btn btn-danger btn-sm" onclick="deletePhase('${ph.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Elimina</button></div>`}</div>`;
+    phHeader.__renderSig='phh|'+phHeader.className+'|'+phHeader.innerHTML;
     phBlock.appendChild(phHeader);
 
     // levels container
@@ -7104,11 +7159,16 @@ function renderDiagram(){
       const levelDone=isDoneStatus(lv.status);
       const canMoveUp=pi!==0 && li>0 && !isObligationLevel(lv) && !isObligationLevel(ph.levels[li-1]) && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li-1].status)==='todo';
       const canMoveDown=pi!==0 && li<ph.levels.length-1 && !isObligationLevel(lv) && !isObligationLevel(ph.levels[li+1]) && normalizeStatus(lv.status)==='todo' && normalizeStatus(ph.levels[li+1].status)==='todo';
-      const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id;
+      const lvBlock=document.createElement('div'); lvBlock.className='level-block level-status-'+normalizeStatus(lv.status)+focusLevelClass(focus,ph,lv,focusSet); lvBlock.dataset.levelId=lv.id; lvBlock.dataset.phaseId=ph.id; if(!fast) renderCache.levelEls.set(lv.id, lvBlock);
       lvBlock.innerHTML=`<div class="level-header"><div class="level-head-left"><button type="button" class="level-title" onclick="event.stopPropagation();openLevelModal('${ph.id}','${lv.id}')" title="Dettagli zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> ${escapeHtml(lv.name)}</button>${pi!==0?singleBadge:''}${statusSelectMarkup(lv.status,'level',lv.id,'Stato zona',phaseDone)}${focusButtonMarkup('level',lv.id)}</div>${pi!==0?`<div class="flex items-center gap-1"><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',-1)" ${canMoveUp?'':'disabled'} title="Sposta la zona su: solo tra zone ancora Da fare" aria-label="Sposta zona su">↑</button><button type="button" class="btn btn-ghost btn-sm level-move-btn" onclick="moveLevelInPhase('${ph.id}','${lv.id}',1)" ${canMoveDown?'':'disabled'} title="Sposta la zona giù: solo tra zone ancora Da fare" aria-label="Sposta zona giù">↓</button><button class="btn btn-secondary btn-sm" onclick="addBoxToLevel('${ph.id}','${lv.id}')"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> Modifica</button><button class="btn btn-ghost btn-sm" onclick="deleteLevel('${ph.id}','${lv.id}')" title="Elimina Zona"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`:''}</div>`;
+      const lvHeadHTML=lvBlock.innerHTML;
+      lvBlock.firstElementChild.__renderSig='lvh|'+lvBlock.firstElementChild.className+'|'+lvHeadHTML;
       const levelPartCount=lv.boxes.reduce((n,b)=>n+spacesOf(b.id).length,0);
-      lvBlock.insertAdjacentHTML('beforeend', `<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`);
-      if(lv.description) lvBlock.insertAdjacentHTML('beforeend', `<div class="level-desc">${escapeHtml(lv.description)}</div>`);
+      const lvMetaHTML=`<div class="level-meta">${lv.boxes.length} ${lv.boxes.length===1?'modifica':'modifiche'} · ${levelPartCount} ${levelPartCount===1?'parte':'parti'}</div>`;
+      lvBlock.insertAdjacentHTML('beforeend', lvMetaHTML);
+      lvBlock.lastElementChild.__renderSig=lvMetaHTML;
+      const lvDescHTML=lv.description?`<div class="level-desc">${escapeHtml(lv.description)}</div>`:'';
+      if(lv.description){ lvBlock.insertAdjacentHTML('beforeend', lvDescHTML); lvBlock.lastElementChild.__renderSig=lvDescHTML; }
       const boxesDiv=document.createElement('div'); boxesDiv.className='boxes-container';
       const orderedBoxes=[...lv.boxes].sort((a,b)=>(normalizeStatus(a.status)==='failed'?1:0)-(normalizeStatus(b.status)==='failed'?1:0));
       // Le parti fantasma si numerano in modo progressivo in tutta la zona,
@@ -7120,6 +7180,7 @@ function renderDiagram(){
           if(ghostParts.has(cn.id)) ghostZoneNumber.set(cn.id, ++ghostZoneCount);
         });
       });
+      const changedBoxes=fast?new Map():null;
       orderedBoxes.forEach(bx=>{
         totalBoxes++;
         const inc=spacesOf(bx.id);
@@ -7130,8 +7191,52 @@ function renderDiagram(){
         const boxRank=failedBox?null:(Number(bx.priority)||null);
         const bc=failedBox?'#ef4444':priorityColorForRank(boxRank||1);
         const boxFade=failedBox?.58:priorityAttenuation(boxRank||1);
+        // Chiave leggera della modifica: se non e' cambiato nulla che possa
+        // cambiarne l'aspetto, si riusa direttamente il suo nodo gia' pronto
+        // (niente stringhe HTML, niente parsing, niente riconciliazione).
+        const isFirstPhase=pi===0;
+        let partsKey='',partsFocus='';
+        if(!isFirstPhase && act.length){
+          const pkeys=[], pfkeys=[];
+          act.forEach((cn,si)=>{
+            const kcst=normalizeStatus(cn.status);
+            const kLocked=boxParentLocked||bst==='done';
+            const kFail=kcst==='failed';
+            const kGhost=!kFail && ghostParts.has(cn.id);
+            pfkeys.push(cn.id+'\u001f'+focusConnClass(focus,ph,lv,bx,cn,focusSet)+'\u001f'+(isFocused('conn',cn.id)?1:0));
+            if(kGhost){
+              pkeys.push(['g',cn.id,si,ghostZoneNumber.get(cn.id)||(si+1)].join('\u001f'));
+            } else {
+              const kVal=Number(cn.priority);
+              const kBand=kFail?0:priorityBandValue(kVal, priorityData.maxByLevel.get(lv.id));
+              const kPbc=kFail?'#ef4444':priorityBandColor(kBand);
+              const kFade=kFail?.58:priorityAttenuation(kBand||1);
+              const kScore=normalizePartScore(cn.score);
+              const kTitle=kFail?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(kVal)?'Priorità calcolata: '+kVal+' · punteggio '+kScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo');
+              const kTv=cn.tableValues&&cn.tableValues.length?cn.tableValues.map(t=>t.name+'\u001d'+t.value).join('\u001e'):'';
+              pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
+            }
+          });
+          partsKey=pkeys.join('\u001e');
+          partsFocus=pfkeys.join('\u001e');
+        }
+        const boxKey=['b',bx.id,bx.title,bx.description||'',bx.failReason||'',bst,boxParentLocked?1:0,isFirstPhase?1:0,ph.id,lv.id,boxRank,bc,boxFade,partsKey].join('\u001f');
+        const boxFocusKey=['f',focusBoxClass(focus,ph,lv,bx,focusSet),isFocused('box',bx.id)?1:0,partsFocus].join('\u001f');
+        if(fast){
+          const cachedBox=(prevBoxKeys.get(bx.id)===boxKey) ? prevBoxEls.get(bx.id) : null;
+          if(cachedBox && cachedBox.isConnected){
+            renderCache.boxKeys.set(bx.id,boxKey);
+            renderCache.boxEls.set(bx.id,cachedBox);
+            if(prevBoxFocusKeys.get(bx.id)!==boxFocusKey) applyBoxFocus(cachedBox,bx,ph,lv);
+            renderCache.boxFocusKeys.set(bx.id,boxFocusKey);
+            return;
+          }
+        }
 
         let spHTML='';
+        // Firma di ogni scheda: e' l'HTML gia' costruito, cosi' il confronto
+        // tra vecchio e nuovo non deve serializzare il DOM con outerHTML.
+        const partSigs=new Map();
         if(act.length===0){
           spHTML=`<div class="conn-message">Partenza · nessuna connessione attiva</div>`;
         }
@@ -7143,7 +7248,9 @@ function renderDiagram(){
             const failedPart=cst==='failed';
             const ghostPart=!failedPart && ghostParts.has(cn.id);
             if(ghostPart){
-              spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
+              const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
+              spHTML+=ghostHTML;
+              partSigs.set(cn.id,ghostHTML);
               return;
             }
             const partValue=Number(cn.priority);
@@ -7165,7 +7272,9 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=cardHTML;
+            partSigs.set(cn.id,cardHTML);
           });
         }
         const iz=pi===0;
@@ -7174,12 +7283,40 @@ function renderDiagram(){
         const fr=(failedBox&&bx.failReason)?`<div class="box-fail-reason"><b>Motivo:</b> ${escapeHtml(bx.failReason)}</div>`:'';
         // Parti visibili su tutte le fasi; azioni di modifica su tutte tranne la Fase 0
         const ss=iz ? '' : `<div class="spaces-section"><div class="spaces-header">${act.length} ${act.length===1?'parte':'parti'}</div><div class="spaces-grid">${spHTML}</div></div>`;
-        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx,focusSet); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.setProperty('--prio-fade',String(boxFade)); boxDiv.style.borderTopColor=bc; boxDiv.innerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id,undefined,boxParentLocked)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`;
+        const boxDiv=document.createElement('div'); boxDiv.className='box-card box-prio-auto box-status-'+bst+focusBoxClass(focus,ph,lv,bx,focusSet); boxDiv.id='card-'+bx.id; boxDiv.dataset.boxId=bx.id;         boxDiv.style.setProperty('--prio-color',bc); boxDiv.style.setProperty('--prio-fade',String(boxFade)); boxDiv.style.borderTopColor=bc; const boxInnerHTML=`<div class="box-header"><div class="box-title-row" onclick="openBoxTitleModal('${bx.id}')"><span class="box-title">${escapeHtml(bx.title)}</span><div class="box-prio-wrap"><span class="prio-btn prio-readonly" style="color:${bc};border-color:${bc};background:${failedBox?'rgba(239,68,68,.14)':'rgba(0,0,0,.2)'}" title="Priorità automatica${failedBox?': nessuna (fallita)':': '+boxRank+' nella zona'}">${failedBox?'FAIL':'P'+boxRank}</span></div>${statusSelectMarkup(bst,'box',bx.id,undefined,boxParentLocked)}${focusButtonMarkup('box',bx.id)}</div>${hb}</div>${dh}${fr}${ss}`; boxDiv.innerHTML=boxInnerHTML; const headCut=boxInnerHTML.indexOf('<div class="spaces-section">'); boxDiv.__renderSig=boxDiv.className+'|'+bc+'|'+boxFade+'|'+(headCut>=0?boxInnerHTML.slice(0,headCut):boxInnerHTML); boxDiv.querySelectorAll('.space-card').forEach(el=>{ const sig=partSigs.get(el.dataset.connId); if(sig!==undefined) el.__renderSig=sig; });
+        renderCache.boxKeys.set(bx.id,boxKey);
+        renderCache.boxFocusKeys.set(bx.id,boxFocusKey);
+        if(fast) changedBoxes.set(bx.id,boxDiv);
+        else renderCache.boxEls.set(bx.id,boxDiv);
         boxesDiv.appendChild(boxDiv);
       });
       if(lv.boxes.length===0) boxesDiv.innerHTML='<div class="conn-message">Nessuna modifica in questa zona</div>';
       lvBlock.appendChild(boxesDiv);
       lvCont.appendChild(lvBlock);
+      if(fast){
+        const oldLv=prevLevelEls.get(lv.id);
+        if(oldLv){
+          // Aggiorna solo intestazione e modifiche cambiate nel DOM vivo:
+          // le schede invariate restano al loro posto, senza staccarle.
+          syncElementAttributes(oldLv, lvBlock);
+          const oh=oldLv.querySelector(':scope > .level-header'), nh=lvBlock.querySelector(':scope > .level-header');
+          if(oh && nh && oh.__renderSig!==nh.__renderSig) oh.replaceWith(nh);
+          const om=oldLv.querySelector(':scope > .level-meta'), nm=lvBlock.querySelector(':scope > .level-meta');
+          if(om && nm && om.__renderSig!==nm.__renderSig) om.replaceWith(nm);
+          const od=oldLv.querySelector(':scope > .level-desc'), nd=lvBlock.querySelector(':scope > .level-desc');
+          if(od && nd){ if(od.__renderSig!==nd.__renderSig) od.replaceWith(nd); }
+          else if(od){ od.remove(); }
+          else if(nd){ oldLv.insertBefore(nd, oldLv.querySelector(':scope > .boxes-container')); }
+          changedBoxes.forEach((newBox,bid)=>{
+            const oldBox=prevBoxEls.get(bid);
+            if(!oldBox || !oldBox.parentNode) return;
+            syncElementAttributes(oldBox,newBox);
+            reconcileChildren(oldBox,newBox);
+            oldBox.__renderSig=newBox.__renderSig;
+            renderCache.boxEls.set(bid,oldBox);
+          });
+        }
+      }
     });
     if(ph.levels.length===0){
       const empty=document.createElement('div');
@@ -7189,6 +7326,14 @@ function renderDiagram(){
     }
     phBlock.appendChild(lvCont);
     phasesDiv.appendChild(phBlock);
+    if(fast){
+      const oldPh=prevPhaseEls.get(ph.id);
+      if(oldPh){
+        syncElementAttributes(oldPh, phBlock);
+        const oh=oldPh.querySelector(':scope > .phase-header'), nh=phBlock.querySelector(':scope > .phase-header');
+        if(oh && nh && oh.__renderSig!==nh.__renderSig) oh.replaceWith(nh);
+      }
+    }
   });
   renderPreviewSection(phasesDiv, pg);
   // I menu personalizzati vengono creati sull'albero ancora staccato: evita
@@ -7196,7 +7341,14 @@ function renderDiagram(){
   if(typeof enhanceAllCustomSelects==='function') enhanceAllCustomSelects(phasesDiv);
   phasesDiv.dataset.selectsReady='1';
   if(cont){
-    if(reuseRoot && reuseRoot.parentNode===cont){
+    if(fast){
+      // Fasi, zone e modifiche sono gia' state aggiornate in loco: qui si
+      // allinea solo la classe del contenitore e la sezione anteprima.
+      reuseRoot.className=phasesDiv.className;
+      [...reuseRoot.children].forEach(el=>{ if(!el.classList.contains('phase-block')) el.remove(); });
+      [...phasesDiv.children].forEach(el=>{ if(!el.classList.contains('phase-block')) reuseRoot.appendChild(el); });
+      renderCache.phasesEl=reuseRoot;
+    } else if(reuseRoot && reuseRoot.parentNode===cont){
       // Aggiornamento incrementale: le schede identiche restano quelle di
       // prima (nessun nuovo layout) e si toccano solo le parti cambiate.
       const kept=reconcileNode(reuseRoot, phasesDiv);
@@ -7319,22 +7471,17 @@ function syncElementAttributes(oldEl, newEl){
 // se anche il nuovo è identico non si scende proprio nel sottoalbero. È il
 // caso di quasi tutte le schede in una modifica locale.
 const DIAGRAM_SIG_SELECTOR='.box-card, .space-card';
+// Distanza in pixel (a scala 1) dei pallini disegnati con ::before/::after
+// dal bordo della scheda: servono per collegare le strade senza elementi extra.
+const IN_DOT_OFFSET=3.5, OUT_DOT_OFFSET=5.5;
 function primeDiagramNode(node){
   if(!node || node.nodeType!==1) return;
-  if(node.matches && node.matches(DIAGRAM_SIG_SELECTOR)) node.__renderOuter=node.outerHTML;
-  if(node.querySelectorAll) node.querySelectorAll(DIAGRAM_SIG_SELECTOR).forEach(el=>{ el.__renderOuter=el.outerHTML; });
+  if(node.matches && node.matches(DIAGRAM_SIG_SELECTOR) && node.__renderSig===undefined) node.__renderSig=node.outerHTML;
+  if(node.querySelectorAll) node.querySelectorAll(DIAGRAM_SIG_SELECTOR).forEach(el=>{ if(el.__renderSig===undefined) el.__renderSig=el.outerHTML; });
 }
-let sigPrimeIdle=0, sigPrimeTimeout=0;
 function schedulePrimeDiagram(root){
-  if(sigPrimeIdle && typeof cancelIdleCallback==='function'){ cancelIdleCallback(sigPrimeIdle); sigPrimeIdle=0; }
-  if(sigPrimeTimeout){ clearTimeout(sigPrimeTimeout); sigPrimeTimeout=0; }
-  const run=()=>{
-    sigPrimeIdle=0; sigPrimeTimeout=0;
-    if(!root || !root.isConnected || !root.querySelectorAll) return;
-    root.querySelectorAll(DIAGRAM_SIG_SELECTOR).forEach(el=>{ el.__renderOuter=el.outerHTML; });
-  };
-  if(typeof requestIdleCallback==='function') sigPrimeIdle=requestIdleCallback(run,{timeout:1500});
-  else sigPrimeTimeout=setTimeout(run,200);
+  // Le firme delle schede sono gia' assegnate quando vengono create:
+  // non serve piu' serializzare tutto il diagramma in idle.
 }
 function reconcileNode(oldNode, newNode){
   if(oldNode===newNode) return oldNode;
@@ -7345,16 +7492,26 @@ function reconcileNode(oldNode, newNode){
   }
   if(oldNode.nodeType!==1) return oldNode;
   if(oldNode.tagName!==newNode.tagName) return newNode;
-  const tracked=oldNode.__renderOuter!==undefined || (oldNode.matches && oldNode.matches(DIAGRAM_SIG_SELECTOR));
+  const tracked=oldNode.__renderSig!==undefined || (oldNode.matches && oldNode.matches(DIAGRAM_SIG_SELECTOR));
   let sig=null;
   if(tracked){
-    sig=newNode.outerHTML;
-    if(oldNode.__renderOuter!==undefined && sig===oldNode.__renderOuter) return oldNode;
+    // La firma del nuovo nodo e' gia' pronta (HTML costruito nel render);
+    // solo se manca si serializza, caso raro dei nodi non tracciati.
+    sig = newNode.__renderSig!==undefined ? newNode.__renderSig : newNode.outerHTML;
+    let oldSig = oldNode.__renderSig;
+    if(oldSig===undefined){ oldSig=oldNode.outerHTML; oldNode.__renderSig=oldSig; }
+    if(sig===oldSig) return oldNode;
+    if(oldNode.matches && oldNode.matches('.space-card, .box-card')){
+      // Scheda parte o modifica cambiata: si sostituisce in blocco con il
+      // nuovo nodo gia' costruito, senza scendere tra figli, input e tabelle.
+      newNode.__renderSig=sig;
+      return newNode;
+    }
   }
   syncElementAttributes(oldNode, newNode);
   reconcileChildren(oldNode, newNode);
   if(oldNode.tagName==='SELECT' && oldNode.value!==newNode.value) oldNode.value=newNode.value;
-  if(tracked) oldNode.__renderOuter=sig;
+  if(tracked) oldNode.__renderSig=sig;
   return oldNode;
 }
 function reconcileChildren(oldParent, newParent){
@@ -7487,11 +7644,24 @@ function drawSVGConnections(){
       const fallbackMax = priorityData.maxByLevel.get(info.level.id) || sourcePriority || 1;
       sourceBand = outPart ? (priorityData.bandByPart.get(outPart.id)||0) : priorityBandValue(sourcePriority,fallbackMax);
     }
-    const outRect=srcObligation ? rectOf('dot-out-obl-'+cn.srcBoxId) : (outPart ? rectOf('dot-out-'+outPart.id) : null);
+    // I pallini di ingresso/uscita sono disegnati con ::before e ::after sulla
+    // scheda: la loro posizione si ricava dal rettangolo della scheda, senza
+    // elementi dedicati nel DOM e senza due letture di layout in piu' a parte.
     let x1,y1;
-    if(outRect){
+    if(srcObligation){
+      const outRect=rectOf('dot-out-obl-'+cn.srcBoxId);
+      if(!outRect) return;
       x1=outRect.left+outRect.width/2;
       y1=outRect.top+outRect.height/2;
+    } else if(outPart){
+      const oc=rectOf('space-'+outPart.id);
+      if(oc){
+        x1=oc.right+OUT_DOT_OFFSET/sc;
+        y1=oc.top+oc.height/2;
+      } else {
+        x1=srcCard.right;
+        y1=srcCard.top+srcCard.height/2;
+      }
     } else {
       x1=srcCard.right;
       y1=srcCard.top+srcCard.height/2;
@@ -7499,16 +7669,23 @@ function drawSVGConnections(){
 
     const tgtInfo=index.get(cn.targetBoxId);
     const targetObligation=!!(tgtInfo && isObligationBox(tgtInfo.box));
-    const inRect=targetObligation ? rectOf('dot-in-obl-'+cn.targetBoxId) : rectOf('dot-in-'+cn.id);
     let x2,y2;
-    if(inRect){
+    if(targetObligation){
+      const inRect=rectOf('dot-in-obl-'+cn.targetBoxId);
+      if(!inRect) return;
       x2=inRect.left+inRect.width/2;
       y2=inRect.top+inRect.height/2;
     } else {
-      const tc=rectOf('card-'+cn.targetBoxId);
-      if(!tc) return;
-      x2=tc.left;
-      y2=tc.top+tc.height/2;
+      const ic=rectOf('space-'+cn.id);
+      if(ic){
+        x2=ic.left-IN_DOT_OFFSET/sc;
+        y2=ic.top+ic.height/2;
+      } else {
+        const tc=rectOf('card-'+cn.targetBoxId);
+        if(!tc) return;
+        x2=tc.left;
+        y2=tc.top+tc.height/2;
+      }
     }
     segs.push({id:cn.id,x1,y1,x2,y2,priority:Number.isFinite(sourcePriority)?sourcePriority:null,band:sourceBand||1,seq:segs.length});
   });
@@ -7560,6 +7737,13 @@ function updateSpaceHighlight(){
   const hoverOn=set.size>0;
   const prev=highlightedSpaceIds;
   const prevOn=prev.size>0;
+  if(!hoverOn && !prevOn){
+    // Nessuna strada era evidenziata e nessuna lo e' ora: le schede sono gia'
+    // pulite (le nuove nascono senza classi di hover), non serve toccarle.
+    spaceHighlightDirty=false;
+    highlightedSpaceIds=set;
+    return;
+  }
   // La classe va sulle singole schede (non sul contenitore), così il browser
   // non ricalcola gli stili di tutto il diagramma a ogni passaggio del mouse.
   if(spaceHighlightDirty || !prevOn || !hoverOn){
@@ -8164,7 +8348,7 @@ function getSelectMenu(){
   document.addEventListener('pointerdown', e=>{
     if(!selectMenuActive) return;
     if(menu.contains(e.target)) return;
-    if(e.target.closest && e.target.closest('.select-shell')) return;
+    if(e.target.closest && e.target.closest('.select-shell, select.status-select')) return;
     closeSelectMenu();
   }, true);
   document.addEventListener('scroll', e=>{
@@ -8307,7 +8491,7 @@ function chooseSelectMenuOption(index){
 }
 
 function onCustomSelectKeydown(e){
-  const select=e.currentTarget;
+  const select=(e.target && e.target.tagName==='SELECT') ? e.target : e.currentTarget;
   const open=selectMenuActive===select;
   if(e.key==='Tab'){
     if(open) closeSelectMenu();
@@ -8393,3 +8577,24 @@ const customSelectObserver=new MutationObserver(mutations=>{
   if(selectMenuActive && !selectMenuActive.isConnected) closeSelectMenu();
 });
 customSelectObserver.observe(document.body,{childList:true,subtree:true});
+
+// Le select di stato del diagramma non hanno piu' un involucro dedicato:
+// un solo ascoltatore globale apre il menu personalizzato, gestisce tastiera
+// e chiusura. Meno nodi e meno listener per ogni parte del diagramma.
+document.addEventListener('pointerdown', e=>{
+  const sel=e.target && e.target.closest ? e.target.closest('select.status-select:not([disabled])') : null;
+  if(!sel) return;
+  e.preventDefault();
+  e.stopPropagation();
+  try { sel.focus({preventScroll:true}); } catch(err) { sel.focus(); }
+  if(selectMenuActive===sel) closeSelectMenu();
+  else openSelectMenu(sel);
+}, true);
+document.addEventListener('keydown', e=>{
+  const sel=e.target;
+  if(sel && sel.tagName==='SELECT' && sel.classList.contains('status-select')) onCustomSelectKeydown(e);
+}, true);
+document.addEventListener('change', e=>{
+  const sel=e.target;
+  if(sel && sel.classList && sel.classList.contains('status-select') && selectMenuActive===sel) closeSelectMenu();
+}, true);

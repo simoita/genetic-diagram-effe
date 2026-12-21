@@ -543,6 +543,23 @@ select.input option { background: #0b1424; color: var(--ink); }
 }
 .connector-in { left: -11px; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
 .connector-out { right: -11px; background: #a855f7; box-shadow: 0 0 8px #a855f7; }
+/* I pallini delle parti sono pseudo-elementi: meno nodi nel DOM e stesse
+   posizioni (bordo sinistro 3px, destro 1px, pallino da 9px a -11px). */
+.space-card::before, .space-card::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 4;
+}
+.space-card::before { left: -11px; background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
+.space-card::after { right: -11px; background: #a855f7; box-shadow: 0 0 8px #a855f7; }
+.space-card.ghost-part::before, .space-card.ghost-part::after { display: none; }
+.space-card.failed-border::after { display: none; }
 
 .space-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; }
 .space-file {
@@ -1984,10 +2001,19 @@ html { color-scheme: dark; }
 .status-select:hover { filter: brightness(1.1); }
 .status-select:focus-visible { outline: 2px solid var(--focus, #38bdf8); outline-offset: 2px; }
 .status-select option { background: #0f1a2c; color: #e2ebfb; }
-.status-select.status-todo { color: #251b00; border-color: #ca8a04; background: linear-gradient(180deg, #fde047, #eab308); }
-.status-select.status-in-progress { color: #fff; border-color: #1d4ed8; background: linear-gradient(180deg, #60a5fa, #3b82f6); }
-.status-select.status-done { color: #04170c; border-color: #15803d; background: linear-gradient(180deg, #4ade80, #22c55e); }
-.status-select.status-failed { color: #fff; border-color: #b91c1c; background: linear-gradient(180deg, #f87171, #ef4444); }
+/* Freccia disegnata direttamente sulla select (stesso aspetto del vecchio
+   involucro), così ogni stato non crea nodi in più nel diagramma. */
+.status-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-repeat: no-repeat;
+  background-position: right .45rem center;
+  background-size: 7px 5px;
+}
+.status-select.status-todo { color: #251b00; border-color: #ca8a04; background-color: #eab308; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2307101f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #fde047, #eab308); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
+.status-select.status-in-progress { color: #fff; border-color: #1d4ed8; background-color: #3b82f6; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #60a5fa, #3b82f6); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
+.status-select.status-done { color: #04170c; border-color: #15803d; background-color: #22c55e; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2307101f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #4ade80, #22c55e); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
+.status-select.status-failed { color: #fff; border-color: #b91c1c; background-color: #ef4444; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #f87171, #ef4444); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
 .status-chip {
   display: inline-flex;
   align-items: center;
