@@ -510,6 +510,14 @@ select.input option { background: #0b1424; color: var(--ink); }
 .space-card.space-active .space-number {
   box-shadow: 0 0 0 2px #0b1220, 0 0 12px rgba(56,189,248,.85);
 }
+/* Al passaggio del mouse su una parte resta accesa solo la sua strada:
+   le altre parti vengono spente. */
+#diagramContainer.hover-active .space-card {
+  transition: opacity .15s ease, background .15s, border-color .15s, box-shadow .15s, transform .15s;
+}
+#diagramContainer.hover-active .space-card:not(.space-active) {
+  opacity: .2;
+}
 .space-card.failed-part { animation: failedShake .6s ease-in-out; }
 .space-card-modern { border-left-width: 3px; }
 .space-number {

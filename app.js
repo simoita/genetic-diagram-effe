@@ -7023,6 +7023,9 @@ function applyHoverHighlight(){
     });
     highlightedPathIds=next;
   }
+  // Segna il diagramma come "in hover": il CSS spegne le parti fuori strada.
+  const cont=document.getElementById('diagramContainer');
+  if(cont) cont.classList.toggle('hover-active', !!set);
   updateSpaceHighlight();
 }
 let hoverFrame=0;
