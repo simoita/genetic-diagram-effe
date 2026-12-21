@@ -2435,7 +2435,6 @@ function panToPhase(phaseId){
       : Math.round(vp.left+pad-r.left);
     panX += dx;
     updateTransform();
-    if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
 function addLevelToPhase(pid){
@@ -2793,7 +2792,6 @@ function panToLevel(lid){
       : Math.round(vp.left+pad-r.left);
     panX += dx;
     updateTransform();
-    if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
 // Un'obbligazione aggiunta in fondo a una fase si inserisce tra l'ultima
@@ -4227,7 +4225,26 @@ function cyclePartStatus(cid){
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
 }
 function toggleColorMenu(pid){ document.getElementById('color-menu-'+pid)?.classList.toggle('hidden'); }
-function toggleSpaceTable(btn,id){ const el=document.getElementById(id); if(!el||!btn) return; const nowHidden=el.classList.toggle('hidden'); btn.textContent=nowHidden?'Mostra altro':'Nascondi'; btn.classList.toggle('expanded',!nowHidden); }
+function spaceTableRowMarkup(cn,tv,idx){ return `<div class="space-table-row"><span class="space-table-name" title="${escapeHtml(tv.name)}">${escapeHtml(tv.name)}:</span><input type="text" class="space-table-value-input" value="${escapeHtml(tv.value)}" title="${escapeHtml(tv.value)}" oninput="updateTableFieldDirect('${cn.id}',${idx},'value',this.value)" onchange="flushTableFieldSave()" onclick="event.stopPropagation()"></div>`; }
+function toggleSpaceTable(btn,id){
+  const el=document.getElementById(id); if(!el||!btn) return;
+  const nowHidden=el.classList.toggle('hidden');
+  const card=btn.closest('.space-card');
+  if(!nowHidden && !el.childElementCount){
+    // Le righe oltre le prime due si creano solo quando servono: meno nodi
+    // e layout piu' leggero per ogni parte del diagramma.
+    const cid=card ? card.dataset.connId : '';
+    const pg=getCurrentPage();
+    const cn=cid && pg ? (pg.connections||[]).find(c=>c.id===cid) : null;
+    if(cn && cn.tableValues && cn.tableValues.length>2){
+      el.innerHTML=cn.tableValues.slice(2).map((tv,i)=>spaceTableRowMarkup(cn,tv,i+2)).join('');
+    }
+  }
+  btn.textContent=nowHidden?'Mostra altro':'Nascondi';
+  btn.classList.toggle('expanded',!nowHidden);
+  // La scheda e' cambiata fuori dal render: la firma va riallineata.
+  if(card) card.__renderOuter=card.outerHTML;
+}
 
 // ===== MOTIVO FALLIMENTO =====
 // Quando una modifica o una parte viene segnata come fallita si apre uno
@@ -4492,6 +4509,10 @@ function editPartScore(el,cid){
     saveAppState();
     renderDiagram();
   });
+  // La scheda viene modificata a mano (input al posto del punteggio):
+  // la firma va invalidata, così il prossimo render la rimette a posto.
+  const scoreCard=el.closest('.space-card');
+  if(scoreCard) scoreCard.__renderOuter=undefined;
   el.replaceWith(input);
   input.focus();
   input.select();
@@ -5137,11 +5158,14 @@ function applySearch(){
   levelEls.forEach(el=>el.classList.toggle('search-hit', levelHit.has(el.dataset.levelId)));
   setSearchCount(boxHit.size+levelHit.size, q);
 }
+let searchFrame=0;
 function handleSearch(q){
   searchQuery=q||'';
   searchJump=0;
   document.getElementById('searchClear').style.display=searchQuery.trim()?'block':'none';
-  applySearch();
+  // Una sola evidenziazione per frame anche digitando veloce su diagrammi grandi.
+  if(searchFrame) return;
+  searchFrame=requestAnimationFrame(()=>{ searchFrame=0; applySearch(); });
 }
 function clearSearch(){ const el=document.getElementById('searchInput'); if(el) el.value=''; searchQuery=''; document.getElementById('searchClear').style.display='none'; applySearch(); }
 function searchKeydown(e){
@@ -5165,7 +5189,6 @@ function centerOnElement(el){
   panX+=(vr.left+vr.width/2)-(r.left+r.width/2);
   panY+=(vr.top+vr.height/2)-(r.top+r.height/2);
   updateTransform();
-  scheduleConnectionsRedraw();
 }
 
 // ===== RIORDINO MODIFICHE NELLA ZONA =====
@@ -5589,17 +5612,17 @@ function renderFocusBar(pg) {
     ? `<div class="focus-history-menu" role="menu" aria-label="Cronologia delle concentrazioni">${focusHistoryMarkup()}</div>`
     : '';
   if (!f) {
-    if (!hasHistory) {
+        if(!hasHistory) {
       bar.classList.add('hidden');
       bar.classList.remove('has-focus');
       bar.innerHTML = '<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus: clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando.</span>';
-      updateMobileMenuContent();
+      if(mobileMenuOpen) updateMobileMenuContent();
       return;
     }
     bar.classList.remove('hidden');
     bar.classList.remove('has-focus');
     bar.innerHTML = `<span class="focus-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Nessun focus attivo: scegli una concentrazione dalla cronologia o clicca il mirino.</span><div class="focus-actions">${historyBtn}</div>${historyPanel}`;
-    updateMobileMenuContent();
+    if(mobileMenuOpen) updateMobileMenuContent();
     return;
   }
   bar.classList.remove('hidden');
@@ -5609,7 +5632,7 @@ function renderFocusBar(pg) {
   if (f.box) crumbs.push(focusCrumb('box', f.box.id, f.box.title, f.box.status));
   if (f.conn) crumbs.push(focusCrumb('conn', f.conn.id, f.conn.file || 'Parte', f.conn.status));
   const current = f.conn || f.box || f.level || f.phase;
-  updateMobileMenuContent();
+  if(mobileMenuOpen) updateMobileMenuContent();
   bar.innerHTML = `<span class="focus-tag"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Concentrato</span><div class="focus-path">${crumbs.join('<span class="focus-sep">›</span>')}</div><span class="focus-now status-${normalizeStatus(current.status)}">${statusLabel(current.status)}</span><div class="focus-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="openRoadmap()" title="Apri la tabella di marcia">Percorso</button><button type="button" class="btn btn-secondary btn-sm" onclick="goToFocus()">Vai al focus</button>${historyBtn}<button type="button" class="btn btn-ghost btn-sm" onclick="clearFocus()" title="Rimuovi il focus">Rimuovi</button></div>${historyPanel}`;
 }
 
@@ -5665,7 +5688,6 @@ function goToFocus(silent, accountRoadmap) {
   panX += Math.round(cx - (r.left + r.width / 2));
   panY += Math.round((vr.top + vr.height / 2) - (r.top + r.height / 2));
   updateTransform();
-  if (typeof drawSVGConnections === 'function') drawSVGConnections();
   el.classList.add('focus-pulse');
   setTimeout(() => el.classList.remove('focus-pulse'), 900);
 }
@@ -6058,7 +6080,6 @@ function panToPreviewPhase(id){
       : Math.round(vp.left+pad-r.left);
     panX += dx;
     updateTransform();
-    if(typeof drawSVGConnections==='function') drawSVGConnections();
   });
 }
 
@@ -6570,9 +6591,13 @@ function renderPreviewSection(container,pg){
   container.appendChild(section);
 }
 
-function drawPreviewConnections(svg,vr,pg){
+function drawPreviewConnections(svg,contRect,sc,pg){
   const list=(pg&&Array.isArray(pg.previewPhases))?pg.previewPhases:[];
   if(!list.length) return;
+  const localRect=el=>{
+    const r=el.getBoundingClientRect();
+    return {left:(r.left-contRect.left)/sc, top:(r.top-contRect.top)/sc, right:(r.right-contRect.left)/sc, bottom:(r.bottom-contRect.top)/sc, width:r.width/sc, height:r.height/sc};
+  };
   let defs=svg.querySelector('defs');
   if(!defs){ defs=document.createElementNS('http://www.w3.org/2000/svg','defs'); svg.appendChild(defs); }
   if(!svg.querySelector('#preview-arrow')){
@@ -6613,16 +6638,16 @@ function drawPreviewConnections(svg,vr,pg){
   if(lastReal&&firstEl){
     const realEl=document.querySelector(`.phase-block[data-phase-id="${lastReal.id}"]`);
     if(realEl){
-      const a=realEl.getBoundingClientRect(), b=firstEl.getBoundingClientRect();
-      addLink(a.right-vr.left,a.top+a.height/2-vr.top,b.left-vr.left,b.top+Math.min(40,b.height/2)-vr.top,'staccata',false);
+      const a=localRect(realEl), b=localRect(firstEl);
+      addLink(a.right,a.top+a.height/2,b.left,b.top+Math.min(40,b.height/2),'staccata',false);
     }
   }
   for(let i=0;i<list.length-1;i++){
     const aEl=document.querySelector(`[data-preview-phase-id="${list[i].id}"]`);
     const bEl=document.querySelector(`[data-preview-phase-id="${list[i+1].id}"]`);
     if(!aEl||!bEl) continue;
-    const a=aEl.getBoundingClientRect(), b=bEl.getBoundingClientRect();
-    addLink(a.right-vr.left,a.top+a.height/2-vr.top,b.left-vr.left,b.top+b.height/2-vr.top,'collegata in anteprima',false);
+    const a=localRect(aEl), b=localRect(bEl);
+    addLink(a.right,a.top+a.height/2,b.left,b.top+b.height/2,'collegata in anteprima',false);
   }
   svg.appendChild(group);
 }
@@ -6666,7 +6691,10 @@ function renderDiagram(){
   const hiddenParts=priorityData.hiddenIds||new Set();
   const focus=resolveFocus(pg, priorityData.lookup); if(focusState&&!focus){ focusState=null; persistFocus(); }
   const focusSet=focus?focusChain(pg,focus,priorityData.lookup):{boxes:new Set(),conns:new Set()};
-  const cont=document.getElementById('diagramContainer'); cont.innerHTML='';
+  const cont=document.getElementById('diagramContainer');
+  // Lo SVG delle strade resta dentro il contenitore e il vecchio albero del
+  // diagramma puo' essere riusato: si aggiornano solo i nodi che cambiano.
+  const reuseRoot=(renderCache && renderCache.pg===pg && renderCache.phasesEl && renderCache.phasesEl.isConnected) ? renderCache.phasesEl : null;
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
   // build level order for connections
@@ -6678,7 +6706,7 @@ function renderDiagram(){
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
   const inactiveParts=baseCache ? baseCache.inactiveIds : new Set([...ghostParts,...hiddenParts]);
-  renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null};
+  renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null, connById:null, hoverChildren:null, hoverPaths:new Map(), svgPathEls:null};
 
   const phasesDiv=document.createElement('div'); phasesDiv.className='phases-container'+(focus?' focus-active':'')+(focus&&focus.kind==='conn'?' focus-on-conn':'');
   pg.phases.forEach((ph,pi)=>{
@@ -6761,12 +6789,11 @@ function renderDiagram(){
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
               const visible=cn.tableValues.slice(0,2);
-              const hidden=cn.tableValues.slice(2);
-              const rowHTML=(tv,idx)=>`<div class="space-table-row"><span class="space-table-name" title="${escapeHtml(tv.name)}">${escapeHtml(tv.name)}:</span><input type="text" class="space-table-value-input" value="${escapeHtml(tv.value)}" title="${escapeHtml(tv.value)}" oninput="updateTableFieldDirect('${cn.id}',${idx},'value',this.value)" onchange="flushTableFieldSave()" onclick="event.stopPropagation()"></div>`;
-              tpv='<div class="space-table">'+visible.map(rowHTML).join('');
-              if(hidden.length>0){
-                const hid=uid('hid');
-                tpv+=`<button type="button" class="table-toggle-btn space-table-btn" onclick="event.stopPropagation();toggleSpaceTable(this,'${hid}')">Mostra altro</button><div id="${hid}" class="space-table-more hidden">`+hidden.map(rowHTML).join('')+'</div>';
+              tpv='<div class="space-table">'+visible.map((tv,idx)=>spaceTableRowMarkup(cn,tv,idx)).join('');
+              if(cn.tableValues.length>2){
+                // Id stabile e righe nascoste vuote: si riempiono al primo "Mostra altro".
+                const hid='space-more-'+cn.id;
+                tpv+=`<button type="button" class="table-toggle-btn space-table-btn" onclick="event.stopPropagation();toggleSpaceTable(this,'${hid}')">Mostra altro</button><div id="${hid}" class="space-table-more hidden"></div>`;
               }
               tpv+='</div>';
             }
@@ -6800,8 +6827,20 @@ function renderDiagram(){
   // di modificare il DOM vivo per ogni select quando il diagramma e' grande.
   if(typeof enhanceAllCustomSelects==='function') enhanceAllCustomSelects(phasesDiv);
   phasesDiv.dataset.selectsReady='1';
-  cont.innerHTML='';
-  cont.appendChild(phasesDiv);
+  if(cont){
+    if(reuseRoot && reuseRoot.parentNode===cont){
+      // Aggiornamento incrementale: le schede identiche restano quelle di
+      // prima (nessun nuovo layout) e si toccano solo le parti cambiate.
+      const kept=reconcileNode(reuseRoot, phasesDiv);
+      renderCache.phasesEl=kept;
+    } else {
+      const old=cont.querySelector('.phases-container');
+      if(old) old.remove();
+      cont.appendChild(phasesDiv);
+      renderCache.phasesEl=phasesDiv;
+      schedulePrimeDiagram(phasesDiv);
+    }
+  }
 
   // stats
   document.getElementById('statPhases').textContent=pg.phases.length;
@@ -6864,16 +6903,144 @@ function updateStatusCounts(pg, inactiveSet){
   });
 }
 
+// ===== AGGIORNAMENTO INCREMENTALE DEL DIAGRAMMA =====
+// Ricostruire tutto il DOM a ogni modifica costa molto sui diagrammi grandi:
+// parse di megabyte di HTML, migliaia di nodi nuovi e un layout completo.
+// Il nuovo albero viene confrontato con quello gia' a schermo e si aggiornano
+// solo i nodi che differiscono; le schede uguali restano quelle di prima.
+function diagramNodeKey(node){
+  if(node.nodeType===3) return '#text';
+  if(node.nodeType!==1) return '#'+node.nodeType;
+  const ds=node.dataset;
+  if(node.id) return 'id:'+node.id;
+  if(ds){
+    if(ds.levelId) return 'lv:'+ds.levelId;
+    if(ds.phaseId) return 'ph:'+ds.phaseId;
+    if(ds.previewPhaseId) return 'pph:'+ds.previewPhaseId;
+    if(ds.previewLevelId) return 'plv:'+ds.previewLevelId;
+    if(ds.previewBoxId) return 'pbx:'+ds.previewBoxId;
+    if(ds.boxId) return 'bx:'+ds.boxId;
+    if(ds.connId) return 'cn:'+ds.connId;
+  }
+  const firstClass=node.classList && node.classList.length ? node.classList[0] : '';
+  return node.tagName+'|'+firstClass;
+}
+function syncElementAttributes(oldEl, newEl){
+  const na=newEl.attributes, oa=oldEl.attributes;
+  for(let i=oa.length-1;i>=0;i--){
+    const name=oa[i].name;
+    if(!newEl.hasAttribute(name)) oldEl.removeAttribute(name);
+  }
+  for(let i=0;i<na.length;i++){
+    const name=na[i].name, val=na[i].value;
+    if(oldEl.getAttribute(name)!==val) oldEl.setAttribute(name,val);
+  }
+  const tag=oldEl.tagName;
+  if(tag==='INPUT'){
+    if(oldEl.type==='checkbox' || oldEl.type==='radio'){
+      if(oldEl.checked!==newEl.checked) oldEl.checked=newEl.checked;
+    } else if(oldEl.type!=='file' && oldEl.value!==newEl.value){
+      oldEl.value=newEl.value;
+    }
+  } else if(tag==='TEXTAREA'){
+    if(oldEl.value!==newEl.value) oldEl.value=newEl.value;
+  }
+}
+// Le schede (modifiche e parti) ricordano l'HTML con cui sono state create:
+// se anche il nuovo è identico non si scende proprio nel sottoalbero. È il
+// caso di quasi tutte le schede in una modifica locale.
+const DIAGRAM_SIG_SELECTOR='.box-card, .space-card';
+function primeDiagramNode(node){
+  if(!node || node.nodeType!==1) return;
+  if(node.matches && node.matches(DIAGRAM_SIG_SELECTOR)) node.__renderOuter=node.outerHTML;
+  if(node.querySelectorAll) node.querySelectorAll(DIAGRAM_SIG_SELECTOR).forEach(el=>{ el.__renderOuter=el.outerHTML; });
+}
+let sigPrimeIdle=0, sigPrimeTimeout=0;
+function schedulePrimeDiagram(root){
+  if(sigPrimeIdle && typeof cancelIdleCallback==='function'){ cancelIdleCallback(sigPrimeIdle); sigPrimeIdle=0; }
+  if(sigPrimeTimeout){ clearTimeout(sigPrimeTimeout); sigPrimeTimeout=0; }
+  const run=()=>{
+    sigPrimeIdle=0; sigPrimeTimeout=0;
+    if(!root || !root.isConnected || !root.querySelectorAll) return;
+    root.querySelectorAll(DIAGRAM_SIG_SELECTOR).forEach(el=>{ el.__renderOuter=el.outerHTML; });
+  };
+  if(typeof requestIdleCallback==='function') sigPrimeIdle=requestIdleCallback(run,{timeout:1500});
+  else sigPrimeTimeout=setTimeout(run,200);
+}
+function reconcileNode(oldNode, newNode){
+  if(oldNode===newNode) return oldNode;
+  if(oldNode.nodeType!==newNode.nodeType) return newNode;
+  if(oldNode.nodeType===3){
+    if(oldNode.nodeValue!==newNode.nodeValue) oldNode.nodeValue=newNode.nodeValue;
+    return oldNode;
+  }
+  if(oldNode.nodeType!==1) return oldNode;
+  if(oldNode.tagName!==newNode.tagName) return newNode;
+  const tracked=oldNode.__renderOuter!==undefined || (oldNode.matches && oldNode.matches(DIAGRAM_SIG_SELECTOR));
+  let sig=null;
+  if(tracked){
+    sig=newNode.outerHTML;
+    if(oldNode.__renderOuter!==undefined && sig===oldNode.__renderOuter) return oldNode;
+  }
+  syncElementAttributes(oldNode, newNode);
+  reconcileChildren(oldNode, newNode);
+  if(oldNode.tagName==='SELECT' && oldNode.value!==newNode.value) oldNode.value=newNode.value;
+  if(tracked) oldNode.__renderOuter=sig;
+  return oldNode;
+}
+function reconcileChildren(oldParent, newParent){
+  const oldKids=oldParent.childNodes, newKids=newParent.childNodes;
+  if(!oldKids.length){
+    if(newKids.length){
+      const frag=document.createDocumentFragment();
+      while(newKids.length) frag.appendChild(newKids[0]);
+      oldParent.appendChild(frag);
+    }
+    return;
+  }
+  const pools=new Map();
+  for(let i=0;i<oldKids.length;i++){
+    const key=diagramNodeKey(oldKids[i]);
+    let queue=pools.get(key);
+    if(!queue){ queue=[]; pools.set(key,queue); }
+    queue.push(oldKids[i]);
+  }
+  const result=new Array(newKids.length);
+  for(let i=0;i<newKids.length;i++){
+    const next=newKids[i];
+    const queue=pools.get(diagramNodeKey(next));
+    if(queue && queue.length) result[i]=reconcileNode(queue.shift(), next);
+    else {
+      result[i]=next;
+      primeDiagramNode(next);
+    }
+  }
+  // I vecchi nodi non abbinati spariscono.
+  pools.forEach(queue=>queue.forEach(node=>{ if(node.parentNode===oldParent) oldParent.removeChild(node); }));
+  // Si spostano solo i nodi fuori posto; se l'ordine e' lo stesso non si tocca nulla.
+  let cursor=oldParent.firstChild;
+  for(let i=0;i<result.length;i++){
+    const node=result[i];
+    if(node===cursor){ cursor=cursor.nextSibling; continue; }
+    oldParent.insertBefore(node, cursor);
+  }
+  while(cursor){
+    const next=cursor.nextSibling;
+    oldParent.removeChild(cursor);
+    cursor=next;
+  }
+}
+
 // ===== SVG CONNECTIONS (HORIZONTAL) =====
 function drawSVGConnections(){
-  const svg=document.getElementById('svg-canvas'), vp=document.getElementById('viewport');
-  if(!svg || !vp) return;
-  const vr=vp.getBoundingClientRect();
-
-  // Set SVG bounds to match viewport
+  const svg=document.getElementById('svg-canvas'), cont=document.getElementById('diagramContainer');
+  if(!svg || !cont) return;
+  // Lo SVG vive dentro il diagramma: le coordinate restano nello spazio del
+  // diagramma (non trasformato) e pan/zoom non devono ridisegnare le strade.
+  const contRect=cont.getBoundingClientRect();
+  const sc=isMobilePager() ? 1 : (scale || 1);
   svg.setAttribute('width', '100%');
   svg.setAttribute('height', '100%');
-  svg.innerHTML='';
 
   // Frecce direzionali: una per ciascuna delle 6 fasce di priorità della zona.
   const defsHTML='<defs>'+PRIORITY_PALETTE.slice(0,6).map((entry,i)=>`<marker id="arrow-band-${i+1}" viewBox="0 0 7 7" refX="6" refY="3.5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${entry.color}"/></marker>`).join('')+'</defs>';
@@ -6906,14 +7073,24 @@ function drawSVGConnections(){
     if(cache) cache.svgPartsByBox=partsByBox;
   }
 
-  // Letture di layout raggruppate: un solo reflow invece di uno per strada
+  // Letture di layout raggruppate: un solo reflow invece di uno per strada.
+  // Ogni rettangolo viene riportato nelle coordinate locali del diagramma:
+  // così le strade seguono pan e zoom con lo stesso transform del contenitore.
   const rectCache=new Map();
   const rectOf=id=>{
     if(rectCache.has(id)) return rectCache.get(id);
     const el=document.getElementById(id);
-    const r=el?el.getBoundingClientRect():null;
-    rectCache.set(id,r);
-    return r;
+    let res=null;
+    if(el){
+      const r=el.getBoundingClientRect();
+      const left=(r.left-contRect.left)/sc;
+      const top=(r.top-contRect.top)/sc;
+      const width=r.width/sc;
+      const height=r.height/sc;
+      res={left, top, width, height, right:left+width, bottom:top+height};
+    }
+    rectCache.set(id,res);
+    return res;
   };
 
   const segs=[];
@@ -6944,11 +7121,11 @@ function drawSVGConnections(){
     const outRect=srcObligation ? rectOf('dot-out-obl-'+cn.srcBoxId) : (outPart ? rectOf('dot-out-'+outPart.id) : null);
     let x1,y1;
     if(outRect){
-      x1=outRect.left+outRect.width/2-vr.left;
-      y1=outRect.top+outRect.height/2-vr.top;
+      x1=outRect.left+outRect.width/2;
+      y1=outRect.top+outRect.height/2;
     } else {
-      x1=srcCard.right-vr.left;
-      y1=srcCard.top+srcCard.height/2-vr.top;
+      x1=srcCard.right;
+      y1=srcCard.top+srcCard.height/2;
     }
 
     const tgtInfo=index.get(cn.targetBoxId);
@@ -6956,13 +7133,13 @@ function drawSVGConnections(){
     const inRect=targetObligation ? rectOf('dot-in-obl-'+cn.targetBoxId) : rectOf('dot-in-'+cn.id);
     let x2,y2;
     if(inRect){
-      x2=inRect.left+inRect.width/2-vr.left;
-      y2=inRect.top+inRect.height/2-vr.top;
+      x2=inRect.left+inRect.width/2;
+      y2=inRect.top+inRect.height/2;
     } else {
       const tc=rectOf('card-'+cn.targetBoxId);
       if(!tc) return;
-      x2=tc.left-vr.left;
-      y2=tc.top+tc.height/2-vr.top;
+      x2=tc.left;
+      y2=tc.top+tc.height/2;
     }
     segs.push({id:cn.id,x1,y1,x2,y2,priority:Number.isFinite(sourcePriority)?sourcePriority:null,band:sourceBand||1,seq:segs.length});
   });
@@ -6987,45 +7164,85 @@ function drawSVGConnections(){
   }).join('');
   svg.innerHTML=defsHTML+pathsHTML;
   highlightedPathIds=new Set(activeHoverPath||[]);
-  drawPreviewConnections(svg, vr, pg);
+  // Indice percorso -> elemento: l'hover accende/spegne solo le strade cambiate.
+  if(cache){
+    const els=new Map();
+    svg.querySelectorAll('path.connection-line').forEach(p=>{ if(p.dataset.connId) els.set(p.dataset.connId,p); });
+    cache.svgPathEls=els;
+  }
+  const hoverOn=!!(activeHoverPath && activeHoverPath.length);
+  svg.classList.toggle('hover-active', hoverOn);
+  cont.classList.toggle('hover-active', hoverOn);
+  drawPreviewConnections(svg, contRect, sc, pg);
 
   document.getElementById('statPaths').textContent=segs.length;
+  // Il DOM e' stato ridisegnato: le classi delle schede vanno riallineate.
+  spaceHighlightDirty=true;
   updateSpaceHighlight();
 }
 // Illumina strade e schede coinvolte: nessun ridisegno completo a ogni passaggio
 let highlightedSpaceIds=new Set();
 let highlightedPathIds=new Set();
+let spaceHighlightDirty=false;
 function updateSpaceHighlight(){
   const set=new Set(activeHoverPath||[]);
-  // Pulizia basata sul DOM: toglie la classe anche alle schede ricreate da un
-  // ridisegno mentre il mouse era fermo su una parte.
-  document.querySelectorAll('.space-card.space-active').forEach(el=>{
-    const id=(el.id && el.id.indexOf('space-')===0) ? el.id.slice(6) : '';
-    if(!id || !set.has(id)) el.classList.remove('space-active');
-  });
-  set.forEach(id=>{
-    const el=document.getElementById('space-'+id);
-    if(el) el.classList.add('space-active');
-  });
+  const cont=document.getElementById('diagramContainer');
+  if(!cont) return;
+  const hoverOn=set.size>0;
+  const prev=highlightedSpaceIds;
+  const prevOn=prev.size>0;
+  // La classe va sulle singole schede (non sul contenitore), così il browser
+  // non ricalcola gli stili di tutto il diagramma a ogni passaggio del mouse.
+  if(spaceHighlightDirty || !prevOn || !hoverOn){
+    // Ingresso/uscita dall'hover, o DOM appena ridisegnato: giro completo.
+    cont.querySelectorAll('.space-card').forEach(el=>{
+      const id=el.dataset ? el.dataset.connId : '';
+      if(!id) return;
+      const onPath=set.has(id);
+      el.classList.toggle('space-active', onPath);
+      el.classList.toggle('space-dim', hoverOn && !onPath);
+    });
+  }else{
+    // Da una strada all'altra: si toccano solo le schede che entrano o escono.
+    prev.forEach(id=>{
+      if(set.has(id)) return;
+      const el=document.getElementById('space-'+id);
+      if(!el) return;
+      el.classList.remove('space-active');
+      el.classList.add('space-dim');
+    });
+    set.forEach(id=>{
+      if(prev.has(id)) return;
+      const el=document.getElementById('space-'+id);
+      if(!el) return;
+      el.classList.add('space-active');
+      el.classList.remove('space-dim');
+    });
+  }
+  spaceHighlightDirty=false;
   highlightedSpaceIds=set;
 }
 function applyHoverHighlight(){
   const svg=document.getElementById('svg-canvas');
-  const set=(activeHoverPath&&activeHoverPath.length)?new Set(activeHoverPath):null;
+  const cont=document.getElementById('diagramContainer');
+  const active=!!(activeHoverPath && activeHoverPath.length);
+  const next=active ? new Set(activeHoverPath) : new Set();
   if(svg){
-    svg.classList.toggle('hover-active', !!set);
-    const next=set||new Set();
-    svg.querySelectorAll('path.connection-line.highlighted').forEach(p=>{
-      if(!next.has(p.dataset.connId)) p.classList.remove('highlighted');
-    });
-    next.forEach(id=>{
-      svg.querySelectorAll(`path[data-conn-id="${id}"]`).forEach(p=>p.classList.add('highlighted'));
-    });
+    svg.classList.toggle('hover-active', active);
+    const map=(renderCache && renderCache.svgPathEls) || null;
+    const prev=highlightedPathIds;
+    if(map){
+      next.forEach(id=>{ if(!prev.has(id)){ const el=map.get(id); if(el) el.classList.add('highlighted'); } });
+      prev.forEach(id=>{ if(!next.has(id)){ const el=map.get(id); if(el) el.classList.remove('highlighted'); } });
+    } else {
+      svg.querySelectorAll('path.connection-line').forEach(p=>{
+        const on=next.has(p.dataset.connId);
+        if(on !== p.classList.contains('highlighted')) p.classList.toggle('highlighted', on);
+      });
+    }
     highlightedPathIds=next;
   }
-  // Segna il diagramma come "in hover": il CSS spegne le parti fuori strada.
-  const cont=document.getElementById('diagramContainer');
-  if(cont) cont.classList.toggle('hover-active', !!set);
+  if(cont) cont.classList.toggle('hover-active', active);
   updateSpaceHighlight();
 }
 let hoverFrame=0;
@@ -7038,10 +7255,11 @@ function scheduleHoverHighlight(){
 // della modifica da cui parte; la stessa regola vale dentro le obbligazioni,
 // dove la parte in ingresso prosegue sulla propria uscita. Un insieme di parti
 // gia' viste ferma eventuali cicli, quindi si illumina solo la strada corretta.
-function traceNextParts(cid,pg,lookup,connById){
-  const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
-  if(!cur) return [];
-  const lk=lookup||buildConnectionLookup(pg);
+// Indice parte -> parti successive: si costruisce una volta per render,
+// non a ogni passaggio del mouse.
+function hoverChildrenIndex(pg, cache, lookup){
+  if(cache && cache.hoverChildren) return cache.hoverChildren;
+  const lk=lookup || (cache && cache.priorityData.lookup) || buildConnectionLookup(pg);
   const childrenByParent=new Map();
   (pg.connections||[]).forEach(next=>{
     if(next.disconnected) return;
@@ -7053,10 +7271,17 @@ function traceNextParts(cid,pg,lookup,connById){
     if(!arr){ arr=[]; childrenByParent.set(parent.id,arr); }
     arr.push(next.id);
   });
+  if(cache) cache.hoverChildren=childrenByParent;
+  return childrenByParent;
+}
+function traceNextParts(cid,pg,lookup,connById,childrenByParent){
+  const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
+  if(!cur) return [];
+  const children=childrenByParent || hoverChildrenIndex(pg, null, lookup);
   const out=[];
   const seen=new Set([cid]);
   const walk=id=>{
-    (childrenByParent.get(id)||[]).forEach(nextId=>{
+    (children.get(id)||[]).forEach(nextId=>{
       if(seen.has(nextId)) return;
       seen.add(nextId);
       out.push(nextId);
@@ -7069,9 +7294,14 @@ function traceNextParts(cid,pg,lookup,connById){
 function hoverConn(cid){
   const pg=getCurrentPage();
   const cache=renderCache && renderCache.pg===pg ? renderCache : null;
-  let lookup=null, connById=null;
+  if(cache && cache.hoverPaths.has(cid)){
+    activeHoverPath=cache.hoverPaths.get(cid);
+    scheduleHoverHighlight();
+    return;
+  }
+  const lookup=cache ? cache.priorityData.lookup : null;
+  let connById=null;
   if(cache){
-    lookup=cache.priorityData.lookup;
     if(!cache.connById){
       const m=new Map();
       (pg.connections||[]).forEach(c=>m.set(c.id,c));
@@ -7079,7 +7309,10 @@ function hoverConn(cid){
     }
     connById=cache.connById;
   }
-  activeHoverPath=tracePathToRoot(cid,pg,lookup,connById).concat(traceNextParts(cid,pg,lookup,connById));
+  const children=hoverChildrenIndex(pg, cache, lookup);
+  const path=tracePathToRoot(cid,pg,lookup,connById).concat(traceNextParts(cid,pg,lookup,connById,children));
+  if(cache) cache.hoverPaths.set(cid,path);
+  activeHoverPath=path;
   scheduleHoverHighlight();
 }
 function leaveConn(){ activeHoverPath=[]; scheduleHoverHighlight(); }
@@ -7308,11 +7541,8 @@ function zoomAt(newScale, clientX, clientY){
   panX = mouseX - (mouseX - panX) * factor;
   panY = mouseY - (mouseY - panY) * factor;
   scale = target;
-  const svg = document.getElementById('svg-canvas');
-  if(svg) svg.style.transform = '';
   panDeltaX = 0; panDeltaY = 0;
   updateTransform();
-  scheduleConnectionsRedraw();
 }
 
 function resetZoom(){
@@ -7320,10 +7550,7 @@ function resetZoom(){
   panX = 0;
   panY = 0;
   panDeltaX = 0; panDeltaY = 0;
-  const svgReset = document.getElementById('svg-canvas');
-  if(svgReset) svgReset.style.transform = '';
   updateTransform();
-  scheduleConnectionsRedraw();
 }
 
 function startPan(e){
@@ -7340,8 +7567,6 @@ function startPan(e){
   panPointerY = e.clientY;
   panDeltaX = 0;
   panDeltaY = 0;
-  const svg = document.getElementById('svg-canvas');
-  if(svg) svg.style.transform = 'translate3d(0px, 0px, 0)';
   document.getElementById('viewport').classList.add('panning');
 }
 
@@ -7361,10 +7586,9 @@ function flushPan(){
   panY = panY + dy;
   panDeltaX += dx;
   panDeltaY += dy;
+  // Le strade stanno dentro il diagramma: seguono il puntatore da sole,
+  // senza alcun ridisegno per frame.
   updateTransform();
-  // Le strade seguono il puntatore con la stessa traslazione: nessun ridisegno per frame
-  const svg = document.getElementById('svg-canvas');
-  if(svg) svg.style.transform = `translate3d(${panDeltaX}px, ${panDeltaY}px, 0)`;
 }
 function doPan(e){
   if(!isPanning) return;
@@ -7380,18 +7604,26 @@ function endPan(){
   flushPan();
   isPanning = false;
   document.getElementById('viewport').classList.remove('panning');
-  const svg = document.getElementById('svg-canvas');
-  if(svg) svg.style.transform = '';
-  drawSVGConnections();
 }
 
-// Lo zoom avviene con la rotella del mouse (e col pinch del trackpad)
+// Lo zoom avviene con la rotella del mouse (e col pinch del trackpad).
+// Gli eventi della rotella arrivano più volte per frame: si accumula il nuovo
+// livello e si applica una sola volta per frame, senza ridisegnare le strade.
+let pendingWheelZoom=null, wheelZoomFrame=0;
+function flushWheelZoom(){
+  wheelZoomFrame=0;
+  const z=pendingWheelZoom;
+  pendingWheelZoom=null;
+  if(z) zoomAt(z.scale, z.x, z.y);
+}
 document.getElementById('viewport').addEventListener('wheel', function(e){
   if(isMobilePager()) return;
   e.preventDefault();
   closeAllPriorityMenus();
   const factor = e.deltaY > 0 ? 1 / ZOOM_FACTOR : ZOOM_FACTOR;
-  zoomAt(scale * factor, e.clientX, e.clientY);
+  const base = pendingWheelZoom ? pendingWheelZoom.scale : scale;
+  pendingWheelZoom = { scale: clampScale(base * factor), x: e.clientX, y: e.clientY };
+  if(!wheelZoomFrame) wheelZoomFrame=requestAnimationFrame(flushWheelZoom);
 }, {passive:false});
 
 // Pan con Pointer Events + cattura: il movimento resta agganciato al cursore
@@ -7467,7 +7699,7 @@ function syncStickyOffsets(){
 }
 
 // ===== EVENTS =====
-window.addEventListener('resize', ()=>{ syncMobilePagerMode(); updateMobileChrome(); updateProgressBar(getCurrentPage()); drawSVGConnections(); syncStickyOffsets(); });
+window.addEventListener('resize', ()=>{ syncMobilePagerMode(); updateMobileChrome(); updateProgressBar(getCurrentPage()); scheduleConnectionsRedraw(); syncStickyOffsets(); });
 document.addEventListener('DOMContentLoaded', ()=>{
   prefillSupabaseBar();
   initAppState();
@@ -7781,6 +8013,8 @@ function enhanceAllCustomSelects(root=document){
 enhanceAllCustomSelects(document);
 const customSelectObserver=new MutationObserver(mutations=>{
   mutations.forEach(mutation=>{
+    // Le strade SVG non contengono menu a discesa: si salta tutto il livello.
+    if(mutation.target && mutation.target.id==='svg-canvas') return;
     mutation.addedNodes.forEach(node=>{
       if(node.nodeType!==1) return;
       if(node.dataset && node.dataset.selectsReady==='1') return;

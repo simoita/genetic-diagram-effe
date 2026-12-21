@@ -28,6 +28,13 @@
       "source": "fadhlirahim/codebase-map",
       "sourceType": "github"
     },
+    "core-web-vitals": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "de50c203aa9dafa8dee9dd8c06782e3fc610704b83c1c408e4c5ee2337c4cd2a",
+      "skillPath": "skills/core-web-vitals/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
     "design-taste-frontend": {
       "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
       "computedHash": "b10eab0a9684cd09cf34c31ef04a3bf530a5f4404422f9c520d42372d670c7fc",
@@ -70,6 +77,13 @@
       "source": "wshobson/agents",
       "sourceType": "github"
     },
+    "performance": {
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "computedHash": "06902ebc4a8b91bfb8d1a99a03f186f0535b03d1a776ef751206104ef9b86c4c",
+      "skillPath": "skills/performance/SKILL.md",
+      "source": "addyosmani/web-quality-skills",
+      "sourceType": "github"
+    },
     "refactoring-patterns": {
       "commit": "436074a61568d7805e94607bdedec4a73784a6da",
       "computedHash": "d6b31d50feaf66929da92cb5f8da61af60daf76b6f1e30860d46810a674bdf98",
@@ -89,6 +103,20 @@
       "computedHash": "34a73f510bacec9a3eaf6d30583862ce71e18998446228b8188450c82ac60dca",
       "skillPath": ".agents/skills/web-design-guidelines/SKILL.md",
       "source": "vercel/examples",
+      "sourceType": "github"
+    },
+    "web-perf": {
+      "commit": "632f781b4a1f889050af7dbf70e83375135ba1ad",
+      "computedHash": "2716bf9bfafe4d8407b55c5213a143aea248686c4af92f8b43fc35327eaae41d",
+      "skillPath": "skills/web-perf/SKILL.md",
+      "source": "cloudflare/skills",
+      "sourceType": "github"
+    },
+    "webperf-interaction": {
+      "commit": "9857caea61e773c87c314875d64301b1cc928652",
+      "computedHash": "f49cde4d07fdeb465f847761a2faca25e4308850cbd74c20e036a1b47017b0f4",
+      "skillPath": "skills/webperf-interaction/SKILL.md",
+      "source": "nucliweb/webperf-snippets",
       "sourceType": "github"
     }
   },

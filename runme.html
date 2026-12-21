@@ -6,9 +6,10 @@
 <title>Diagramma Cascata Genetico</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="theme-color" content="#0f172a">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261219d">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script defer src="supabase-config.js"></script>
+<link rel="stylesheet" href="styles.css?v=20261221a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -188,8 +189,7 @@
 
 <!-- ===== MAIN VIEWPORT ===== -->
 <main class="viewport" id="viewport">
-<svg id="svg-canvas"></svg>
-<div id="diagramContainer"></div>
+<div id="diagramContainer"><svg id="svg-canvas" aria-hidden="true"></svg></div>
 </main>
 
 <!-- ===== MODALS ===== -->
@@ -567,6 +567,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script src="app.js?v=20261219d"></script>
+<script defer src="app.js?v=20261221a"></script>
 </body>
 </html>
