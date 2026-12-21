@@ -7704,7 +7704,7 @@ function drawSVGConnections(){
     const dx=Math.max(Math.abs(s.x2-s.x1)*.4,40);
     const pcolor=priorityBandColor(s.band);
     const pwidth=priorityStrokeWidth(s.band);
-    const focusDimmed=!!(focusSet && !focusSet.conns.has(s.id));
+    const focusDimmed=!!(focusInfo && focusSet && !focusSet.conns.has(s.id));
     const cls='connection-line'+(activeSet&&activeSet.has(s.id)?' highlighted':'')+(focusDimmed?' focus-conn-dim':'');
     return `<path d="M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}" class="${cls}" style="stroke:${pcolor};stroke-width:${pwidth}px;opacity:${focusDimmed?'.06':'.8'}" marker-end="url(#arrow-band-${s.band})" data-conn-id="${s.id}" data-priority="${s.priority==null?'':String(s.priority)}" data-band="${s.band}"/>`;
   }).join('');
