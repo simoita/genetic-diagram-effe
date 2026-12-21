@@ -6847,14 +6847,18 @@ function compareDiagramSvg(lanes, prefix){
   const gap=colW-nodeW;
   const width=left*2+(cols-1)*colW+nodeW;
   const height=top+laneCount*laneH+8;
+  // Due strade che arrivano alla stessa modifica (anche con parti diverse)
+  // si riuniscono in un unico nodo, così il disegno mostra la riunione.
+  const nodeKey=n=>n.box&&n.box.id?('box:'+n.box.id):('conn:'+n.id);
   const groupsByDepth=[];
   for(let d=0; d<cols; d++){
     const map=new Map();
     lanes.forEach((lane,li)=>{
       const n=lane.nodes[d];
       if(!n) return;
-      let g=map.get(n.id);
-      if(!g){ g={node:n, lanes:[], depth:d}; map.set(n.id,g); }
+      const key=nodeKey(n);
+      let g=map.get(key);
+      if(!g){ g={key, node:n, lanes:[], depth:d}; map.set(key,g); }
       g.lanes.push(li);
     });
     groupsByDepth.push(map);
@@ -6870,23 +6874,30 @@ function compareDiagramSvg(lanes, prefix){
   });
   const out=[];
   out.push(`<svg class="compare-diagram" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Mini diagramma delle strade percorse">`);
-  const edges=new Set();
+  // Un solo collegamento per ogni coppia di nodi riuniti: se più strade
+  // percorrono lo stesso tratto, resta una linea sola (verde se comune a tutte).
+  const edgeMap=new Map();
   for(let d=1; d<cols; d++){
     lanes.forEach((lane,li)=>{
       const cur=lane.nodes[d], prev=lane.nodes[d-1];
       if(!cur || !prev) return;
-      const key=prev.id+'>'+cur.id;
-      if(edges.has(key)) return;
-      edges.add(key);
-      const a=pos.get((d-1)+'|'+prev.id), b=pos.get(d+'|'+cur.id);
-      if(!a || !b) return;
-      const x1=a.x+a.w, y1=a.cy, x2=b.x, y2=b.cy;
-      const shared=b.g.lanes.length===laneCount;
-      const color=shared?'#4ade80':COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
-      const t=Math.max(22,gap*0.75);
-      out.push(`<path d="M ${x1} ${y1} C ${x1+t} ${y1}, ${x2-t} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${shared?2.4:2}" stroke-linecap="round" opacity="${shared?0.85:0.8}"/>`);
+      const pk=nodeKey(prev), ck=nodeKey(cur);
+      const key=d+'|'+pk+'>'+ck;
+      let e=edgeMap.get(key);
+      if(!e){ e={d, pk, ck, lanes:[]}; edgeMap.set(key,e); }
+      if(!e.lanes.includes(li)) e.lanes.push(li);
     });
   }
+  edgeMap.forEach(e=>{
+    const a=pos.get((e.d-1)+'|'+e.pk), b=pos.get(e.d+'|'+e.ck);
+    if(!a || !b) return;
+    const x1=a.x+a.w, y1=a.cy, x2=b.x, y2=b.cy;
+    const shared=e.lanes.length===laneCount;
+    const common=e.lanes.length>1;
+    const color=(shared||common)?'#4ade80':COMPARE_LANE_COLORS[e.lanes[0]%COMPARE_LANE_COLORS.length];
+    const t=Math.max(22,gap*0.75);
+    out.push(`<path d="M ${x1} ${y1} C ${x1+t} ${y1}, ${x2-t} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${shared?2.4:2}" stroke-linecap="round" opacity="${shared?0.85:0.8}"/>`);
+  });
   if(prefix<cols){
     const markerX = prefix===0 ? left+nodeW+gap/2 : left+(prefix-1)*colW+nodeW+gap/2;
     out.push(`<line x1="${markerX}" y1="${top-20}" x2="${markerX}" y2="${height-6}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.65"/>`);
