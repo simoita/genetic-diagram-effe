@@ -6018,6 +6018,7 @@ function roadmapEdit(kind,id){
   }
 }
 document.addEventListener('keydown',(ev)=>{
+  if(ev.key==='Escape' && compareModalOpen){ closeCompareModal(); return; }
   if(ev.key==='Escape' && mobileMenuOpen){ closeMobileMenu(); return; }
   if(ev.key==='Escape' && roadmapOpen && !document.querySelector('.modal-overlay.open')) closeRoadmap();
 });
@@ -6678,10 +6679,377 @@ function renderObligationLevel(container, pg, ph, lv, li){
   lvBlock.appendChild(boxesDiv);
   container.appendChild(lvBlock);
 }
+// ===== CONFRONTO PARTI (SEGNO MENO) =====
+// Il segno "−" sulle parti Fatte le aggiunge o le toglie dal confronto.
+// Si confrontano solo parti Fatte della stessa zona: la barra in basso apre
+// un riquadro con il mini diagramma delle strade, il punto di separazione,
+// le modifiche diverse e la tabella di tutti i parametri.
+let compareSelection=[];
+let compareModalOpen=false;
+const COMPARE_MAX=8;
+const COMPARE_LANE_COLORS=['#38bdf8','#f472b6','#facc15','#a78bfa','#34d399','#fb923c','#22d3ee','#e879f9'];
+function compareClip(text,max){
+  const s=String(text==null?'':text);
+  return s.length>max ? s.slice(0,max-1)+'…' : s;
+}
+function pruneCompareSelection(pg){
+  if(!compareSelection.length) return false;
+  const conns=(pg && Array.isArray(pg.connections))?pg.connections:[];
+  const byId=new Map(conns.map(c=>[c.id,c]));
+  const index=buildBoxIndex(pg);
+  let zoneId=null;
+  const kept=[];
+  compareSelection.forEach(id=>{
+    const c=byId.get(id);
+    if(!c || normalizeStatus(c.status)!=='done') return;
+    const info=index.get(c.targetBoxId);
+    if(!info || !info.level) return;
+    if(zoneId==null) zoneId=info.level.id;
+    if(info.level.id!==zoneId) return;
+    kept.push(id);
+  });
+  const changed=kept.length!==compareSelection.length;
+  compareSelection=kept;
+  return changed;
+}
+function comparePartButtonMarkup(cn){
+  if(normalizeStatus(cn && cn.status)!=='done') return '';
+  const active=compareSelection.includes(cn.id);
+  const label=active?'Togli dal confronto':'Aggiungi al confronto (segno meno)';
+  return `<button type="button" class="compare-btn${active?' active':''}" onclick="event.stopPropagation();toggleComparePart('${cn.id}')" title="${label}" aria-label="${label}" aria-pressed="${active}">−</button>`;
+}
+function syncCompareCard(cid){
+  const el=document.getElementById('space-'+cid);
+  if(!el) return;
+  const active=compareSelection.includes(cid);
+  el.classList.toggle('compare-selected',active);
+  const btn=el.querySelector('.compare-btn');
+  if(btn){
+    btn.classList.toggle('active',active);
+    btn.setAttribute('aria-pressed',active?'true':'false');
+    const label=active?'Togli dal confronto':'Aggiungi al confronto (segno meno)';
+    btn.title=label; btn.setAttribute('aria-label',label);
+  }
+  // La firma deve restare allineata al DOM toccato a mano, altrimenti un
+  // aggiornamento incrementale successivo potrebbe saltare questa scheda.
+  el.__renderOuter=el.outerHTML;
+}
+function toggleComparePart(cid){
+  const pg=getCurrentPage();
+  const conns=(pg && Array.isArray(pg.connections))?pg.connections:[];
+  const c=conns.find(x=>x.id===cid);
+  if(!c || normalizeStatus(c.status)!=='done'){ showToast('Puoi confrontare solo parti Fatte','info'); return; }
+  const index=buildBoxIndex(pg);
+  const info=index.get(c.targetBoxId);
+  if(!info || !info.level) return;
+  const pos=compareSelection.indexOf(cid);
+  if(pos>=0){
+    compareSelection.splice(pos,1);
+  }else{
+    if(compareSelection.length>=COMPARE_MAX){
+      showToast('Puoi confrontare al massimo '+COMPARE_MAX+' parti alla volta','info');
+      return;
+    }
+    if(compareSelection.length){
+      const first=conns.find(x=>x.id===compareSelection[0]);
+      const firstInfo=first?index.get(first.targetBoxId):null;
+      if(firstInfo && firstInfo.level.id!==info.level.id){
+        showToast('Scegli parti Fatte della stessa zona: '+firstInfo.level.name,'error');
+        return;
+      }
+    }
+    compareSelection.push(cid);
+  }
+  syncCompareCard(cid);
+  updateCompareBar();
+  if(compareModalOpen) renderCompareModal();
+}
+function clearCompareSelection(){
+  if(!compareSelection.length) return;
+  const ids=compareSelection.slice();
+  compareSelection=[];
+  ids.forEach(syncCompareCard);
+  updateCompareBar();
+  if(compareModalOpen) closeCompareModal();
+}
+function updateCompareBar(){
+  const bar=document.getElementById('compareBar');
+  if(!bar) return;
+  const n=compareSelection.length;
+  bar.classList.toggle('hidden', n===0);
+  const count=document.getElementById('compareCount');
+  if(count) count.textContent=String(n);
+  const hint=document.getElementById('compareHint');
+  if(hint){
+    let zoneName='';
+    if(n>0){
+      const pg=getCurrentPage();
+      const first=((pg && pg.connections)||[]).find(x=>x.id===compareSelection[0]);
+      const info=first?buildBoxIndex(pg).get(first.targetBoxId):null;
+      zoneName=info&&info.level?info.level.name:'';
+    }
+    hint.textContent = n===0 ? '' : (' · '+(zoneName?zoneName+' · ':'')+(n===1?'scegli almeno un\'altra parte Fatta':'pronte da confrontare'));
+  }
+  const openBtn=document.getElementById('compareOpenBtn');
+  if(openBtn) openBtn.disabled=n<2;
+}
+function openCompareModal(){
+  pruneCompareSelection(getCurrentPage());
+  updateCompareBar();
+  if(compareSelection.length<2){ showToast('Seleziona almeno due parti Fatte della stessa zona con il segno −','info'); return; }
+  const m=document.getElementById('compareModal');
+  if(!m) return;
+  closeAllPriorityMenus();
+  compareModalOpen=true;
+  renderCompareModal();
+  m.classList.remove('hidden');
+  m.classList.add('open');
+}
+function closeCompareModal(){
+  compareModalOpen=false;
+  const m=document.getElementById('compareModal');
+  if(!m) return;
+  m.classList.remove('open');
+  setTimeout(()=>{ if(!compareModalOpen) m.classList.add('hidden'); }, 220);
+}
+// Catena della parte dalla radice fino alla parte scelta, senza le soste
+// obbligatorie (che sono uguali per tutte le strade e sporcherebbero il disegno).
+function compareChainFor(pg, cid, lookup){
+  if(!lookup.connById) lookup.connById=new Map((pg.connections||[]).map(c=>[c.id,c]));
+  const connById=lookup.connById;
+  const raw=tracePathToRoot(cid,pg,lookup,connById).slice().reverse();
+  const nodes=[];
+  raw.forEach(id=>{
+    const c=connById.get(id);
+    if(!c) return;
+    const info=lookup.index.get(c.targetBoxId)||null;
+    if(info && (isObligationBox(info.box) || isObligationLevel(info.level))) return;
+    nodes.push({id, conn:c, info, box:info?info.box:null, level:info?info.level:null, phase:info?info.phase:null, file:c.file||'script.py', status:normalizeStatus(c.status)});
+  });
+  if(!nodes.length){
+    const c=connById.get(cid);
+    if(c){
+      const info=lookup.index.get(c.targetBoxId)||null;
+      nodes.push({id:cid, conn:c, info, box:info?info.box:null, level:info?info.level:null, phase:info?info.phase:null, file:c.file||'script.py', status:normalizeStatus(c.status)});
+    }
+  }
+  return nodes;
+}
+// Mini diagramma: una colonna per passo, una corsia per strada. I nodi uguali
+// in tutte le corsie sono il tratto comune (verde); da dove le strade si
+// separano ogni corsia prende il proprio colore.
+function compareDiagramSvg(lanes, prefix){
+  const laneCount=lanes.length;
+  const cols=Math.max(...lanes.map(l=>l.nodes.length),1);
+  const laneH=84, nodeW=164, nodeH=54, colW=208, left=26, top=58;
+  const gap=colW-nodeW;
+  const width=left*2+(cols-1)*colW+nodeW;
+  const height=top+laneCount*laneH+8;
+  const groupsByDepth=[];
+  for(let d=0; d<cols; d++){
+    const map=new Map();
+    lanes.forEach((lane,li)=>{
+      const n=lane.nodes[d];
+      if(!n) return;
+      let g=map.get(n.id);
+      if(!g){ g={node:n, lanes:[], depth:d}; map.set(n.id,g); }
+      g.lanes.push(li);
+    });
+    groupsByDepth.push(map);
+  }
+  const pos=new Map();
+  groupsByDepth.forEach((map,d)=>{
+    map.forEach((g,id)=>{
+      const min=Math.min(...g.lanes), max=Math.max(...g.lanes);
+      const x=left+d*colW;
+      const y=top+((min+max)/2)*laneH+(laneH-nodeH)/2;
+      pos.set(d+'|'+id,{x,y,w:nodeW,h:nodeH,cy:y+nodeH/2,g});
+    });
+  });
+  const out=[];
+  out.push(`<svg class="compare-diagram" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Mini diagramma delle strade percorse">`);
+  const edges=new Set();
+  for(let d=1; d<cols; d++){
+    lanes.forEach((lane,li)=>{
+      const cur=lane.nodes[d], prev=lane.nodes[d-1];
+      if(!cur || !prev) return;
+      const key=prev.id+'>'+cur.id;
+      if(edges.has(key)) return;
+      edges.add(key);
+      const a=pos.get((d-1)+'|'+prev.id), b=pos.get(d+'|'+cur.id);
+      if(!a || !b) return;
+      const x1=a.x+a.w, y1=a.cy, x2=b.x, y2=b.cy;
+      const shared=b.g.lanes.length===laneCount;
+      const color=shared?'#4ade80':COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+      const t=Math.max(22,gap*0.75);
+      out.push(`<path d="M ${x1} ${y1} C ${x1+t} ${y1}, ${x2-t} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${shared?2.4:2}" stroke-linecap="round" opacity="${shared?0.85:0.8}"/>`);
+    });
+  }
+  if(prefix<cols){
+    const markerX = prefix===0 ? left+nodeW+gap/2 : left+(prefix-1)*colW+nodeW+gap/2;
+    out.push(`<line x1="${markerX}" y1="${top-20}" x2="${markerX}" y2="${height-6}" stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.65"/>`);
+    out.push(`<text x="${markerX}" y="${top-28}" text-anchor="middle" font-size="10" font-weight="700" fill="#fbbf24">${prefix===0?'Diverse dall\'inizio':'Qui si separano'}</text>`);
+  }
+  for(let d=0; d<cols; d++){
+    groupsByDepth[d].forEach((g,id)=>{
+      const p=pos.get(d+'|'+id), n=g.node;
+      const shared=g.lanes.length===laneCount;
+      const laneColor=COMPARE_LANE_COLORS[g.lanes[0]%COMPARE_LANE_COLORS.length];
+      const stroke=shared?'#4ade80':laneColor;
+      const isSelected=g.lanes.some(li=>lanes[li].nodes.length===d+1);
+      const zoneName=n.level?n.level.name:'';
+      const phaseName=n.phase?n.phase.name:'';
+      const boxTitle=n.box?n.box.title:'—';
+      const statusColor=n.status==='done'?'#22c55e':n.status==='in-progress'?'#3b82f6':n.status==='failed'?'#ef4444':'#eab308';
+      const tip=[boxTitle,n.file,phaseName,zoneName,statusLabel(n.status)].filter(Boolean).join(' · ');
+      const badge=!shared ? `<circle cx="${p.x+p.w-9}" cy="${p.y+9}" r="8" fill="${laneColor}"/><text x="${p.x+p.w-9}" y="${p.y+12.2}" text-anchor="middle" font-size="9" font-weight="800" fill="#06101f">${g.lanes.map(li=>li+1).join(',')}</text>` : '';
+      out.push(`<g><title>${escapeHtml(tip)}</title><rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="9" fill="${shared?'rgba(34,197,94,.10)':'rgba(15,23,42,.96)'}" stroke="${isSelected?'#38bdf8':stroke}" stroke-width="${isSelected?2.4:1.4}"/>${isSelected?`<rect x="${p.x-2.5}" y="${p.y-2.5}" width="${p.w+5}" height="${p.h+5}" rx="11" fill="none" stroke="rgba(56,189,248,.35)" stroke-width="1.2"/>`:''}<circle cx="${p.x+13}" cy="${p.y+15}" r="3.2" fill="${statusColor}"/><text x="${p.x+21}" y="${p.y+18.5}" font-size="10.2" font-weight="700" fill="#e8f0fb">${escapeHtml(compareClip(boxTitle,19))}</text><text x="${p.x+11}" y="${p.y+33.5}" font-size="8.6" fill="#9fb2cf" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">${escapeHtml(compareClip(n.file,25))}</text><text x="${p.x+11}" y="${p.y+45.5}" font-size="7.8" fill="#7f92b0">${escapeHtml(compareClip((phaseName?phaseName+' · ':'')+zoneName,29))}</text>${badge}</g>`);
+    });
+  }
+  out.push('</svg>');
+  return out.join('');
+}
+// Elenco delle modifiche fatte su ogni strada, con evidenziate quelle diverse.
+function compareBranchesHtml(lanes, prefix){
+  const commonTitles=[];
+  for(let d=0; d<prefix; d++){
+    const n=lanes[0].nodes[d];
+    const t=n.box?n.box.title:'—';
+    if(commonTitles[commonTitles.length-1]!==t) commonTitles.push(t);
+  }
+  const lastCommon=prefix>0?lanes[0].nodes[prefix-1]:null;
+  let html='';
+  if(prefix>0){
+    const zone=lastCommon&&lastCommon.level?` <span class="compare-common-zone">fino a ${escapeHtml((lastCommon.phase?lastCommon.phase.name+' · ':'')+(lastCommon.level.name||''))}</span>`:'';
+    html+=`<div class="compare-common"><b>Tratto in comune (${prefix} ${prefix===1?'passo':'passi'}):</b> ${escapeHtml(commonTitles.join(' → ')||'—')}${zone}</div>`;
+  }else{
+    html+='<div class="compare-common"><b>Nessun tratto in comune:</b> le strade partono da modifiche diverse.</div>';
+  }
+  html+='<div class="compare-branch-list">';
+  lanes.forEach((lane,li)=>{
+    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+    const tail=lane.nodes.slice(prefix);
+    const chips=tail.map((n,d)=>{
+      const depth=prefix+d;
+      const boxId=n.box?n.box.id:'';
+      const sameBox=lanes.every(other=>{
+        const on=other.nodes[depth];
+        return on && on.box && on.box.id===boxId;
+      });
+      const cls=sameBox?'compare-chip shared':'compare-chip diff';
+      const zone=n.level?n.level.name:'';
+      const phase=n.phase?n.phase.name:'';
+      const tip=[phase,zone,n.box?n.box.title:'',n.file].filter(Boolean).join(' · ');
+      return `<span class="${cls}" title="${escapeHtml(tip)}">${escapeHtml((zone?zone+' · ':'')+(n.box?n.box.title:'—'))}<em>${escapeHtml(n.file)}</em></span>`;
+    }).join('<span class="compare-arrow">→</span>');
+    const last=lane.nodes[lane.nodes.length-1];
+    const boxTitle=last&&last.box?last.box.title:'';
+    html+=`<div class="compare-branch"><span class="compare-branch-dot" style="background:${color}">${li+1}</span><div class="compare-branch-body"><div class="compare-branch-title"><b>${escapeHtml(last?last.file:'—')}</b>${boxTitle?`<span>nella modifica ${escapeHtml(boxTitle)}</span>`:''}${tail.length===0?'<span class="compare-chip shared">stesso percorso delle altre</span>':''}</div><div class="compare-branch-chips">${chips||'<span class="compare-chip shared">Nessuna modifica dopo la separazione</span>'}</div></div></div>`;
+  });
+  html+='</div>';
+  return html;
+}
+// Tabella con tutti i parametri: dati della parte, della modifica, del
+// percorso e tutte le voci della tabella parametri. Le righe con valori
+// diversi tra le parti sono evidenziate.
+function comparePartsTableHtml(parts, lookup){
+  const names=getGlobalNames().slice();
+  let maxParams=names.length;
+  parts.forEach(p=>{ if(Array.isArray(p.conn.tableValues)) maxParams=Math.max(maxParams,p.conn.tableValues.length); });
+  const rows=[];
+  const addRow=(label, vals, extraClass)=>{
+    const texts=vals.map(v=>(v==null||v==='')?'—':String(v));
+    rows.push({label, texts, diff:new Set(texts).size>1, extraClass:extraClass||''});
+  };
+  addRow('Nome file', parts.map(p=>p.conn.file||'script.py'));
+  addRow('Nome manuale', parts.map(p=>p.conn.fileManual ? ('Sì'+(p.conn.manualFile?' · '+p.conn.manualFile:'')) : 'No'));
+  addRow('Stato', parts.map(p=>statusLabel(p.conn.status)));
+  addRow('Priorità calcolata', parts.map(p=>(p.conn.priority==null||p.conn.priority==='')?'—':String(p.conn.priority)));
+  addRow('Punteggio', parts.map(p=>p.conn.score==null?'—':normalizePartScore(p.conn.score)+' / 100'));
+  addRow('Zona', parts.map(p=>p.info?[p.info.phase&&p.info.phase.name,p.info.level&&p.info.level.name].filter(Boolean).join(' · '):'—'));
+  addRow('Modifica', parts.map(p=>p.info&&p.info.box?p.info.box.title:'—'));
+  addRow('Modifica sorgente', parts.map(p=>{ const src=p.conn.srcBoxId?lookup.index.get(p.conn.srcBoxId):null; return src&&src.box?src.box.title:'—'; }));
+  addRow('Parte sorgente', parts.map(p=>{ const sp=sourcePartFromLookup(lookup,p.conn); if(!sp) return 'Nessuna (inizio)'; const si=lookup.index.get(sp.targetBoxId); return (sp.file||'script.py')+(si&&si.box?' · '+si.box.title:''); }));
+  addRow('Percorso (modifiche)', parts.map(p=>{ const arr=[]; (p.nodes||[]).forEach(n=>{ const t=n.box?n.box.title:'—'; if(arr[arr.length-1]!==t) arr.push(t); }); return arr.join(' → ')||'—'; }),'wide');
+  addRow('Note', parts.map(p=>p.conn.notes||''));
+  addRow('Motivo fallimento', parts.map(p=>p.conn.failReason||''));
+  for(let i=0;i<maxParams;i++){
+    let label=names[i];
+    if(!label){
+      const found=parts.map(p=>(p.conn.tableValues&&p.conn.tableValues[i])||null).find(Boolean);
+      label=(found&&found.name)?found.name:('Parametro '+(i+1));
+    }
+    addRow(label, parts.map(p=>{
+      const tv=(p.conn.tableValues&&p.conn.tableValues[i])||null;
+      return tv && tv.value!=null ? String(tv.value) : '';
+    }));
+  }
+  const diffCount=rows.filter(r=>r.diff).length;
+  let html='<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th class="compare-param-col">Parametro</th>';
+  html+=parts.map((p,li)=>{
+    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+    const boxTitle=p.info&&p.info.box?p.info.box.title:'';
+    return `<th><span class="compare-col-head"><span class="compare-col-dot" style="background:${color}">${li+1}</span><span class="compare-col-name" title="${escapeHtml(p.conn.file||'script.py')}">${escapeHtml(p.conn.file||'script.py')}</span>${boxTitle?`<small title="${escapeHtml(boxTitle)}">${escapeHtml(boxTitle)}</small>`:''}</span></th>`;
+  }).join('');
+  html+='</tr></thead><tbody>';
+  html+=rows.map(r=>`<tr class="${r.diff?'row-diff':''}${r.extraClass?' '+r.extraClass:''}"><th scope="row">${escapeHtml(r.label)}${r.diff?'<span class="compare-diff-dot" title="Valori diversi tra le parti">●</span>':''}</th>${r.texts.map(t=>`<td${r.diff?' class="diff"':''}>${escapeHtml(t)}</td>`).join('')}</tr>`).join('');
+  html+='</tbody></table></div>';
+  return {html, diffCount, rowCount:rows.length};
+}
+function renderCompareModal(){
+  if(!compareModalOpen) return;
+  const body=document.getElementById('compareBody');
+  if(!body) return;
+  const pg=getCurrentPage();
+  pruneCompareSelection(pg);
+  updateCompareBar();
+  const conns=(pg && Array.isArray(pg.connections))?pg.connections:[];
+  const connById=new Map(conns.map(c=>[c.id,c]));
+  const lookup=buildConnectionLookup(pg);
+  lookup.connById=connById;
+  const parts=[];
+  compareSelection.forEach(cid=>{
+    const conn=connById.get(cid);
+    if(!conn) return;
+    parts.push({cid, conn, info:lookup.index.get(conn.targetBoxId)||null, nodes:compareChainFor(pg,cid,lookup)});
+  });
+  if(parts.length<2){
+    body.innerHTML='<p class="compare-empty">Seleziona almeno due parti Fatte della stessa zona per vederne il confronto.</p>';
+    return;
+  }
+  const chains=parts.map(p=>p.nodes.map(n=>n.id));
+  const cols=Math.max(...chains.map(c=>c.length),0);
+  let prefix=0;
+  while(prefix<cols){
+    const id0=chains[0][prefix];
+    if(!id0 || !chains.every(ch=>ch[prefix]===id0)) break;
+    prefix++;
+  }
+  const svg=compareDiagramSvg(parts, prefix);
+  const branches=compareBranchesHtml(parts, prefix);
+  const table=comparePartsTableHtml(parts, lookup);
+  const legend=parts.map((p,li)=>{
+    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+    const boxTitle=p.info&&p.info.box?p.info.box.title:'';
+    return `<span class="compare-legend-item"><span class="compare-col-dot" style="background:${color}">${li+1}</span><b>${escapeHtml(p.conn.file||'script.py')}</b>${boxTitle?`<span>· ${escapeHtml(boxTitle)}</span>`:''}</span>`;
+  }).join('');
+  body.innerHTML=`
+    <div class="compare-legend">${legend}<span class="compare-legend-item"><span class="compare-legend-line common"></span>Tratto comune</span><span class="compare-legend-item"><span class="compare-legend-line split"></span>Strade separate</span></div>
+    <section class="compare-section">
+      <h4 class="compare-section-title">Strade percorse e dove si separano</h4>
+      <div class="compare-diagram-wrap">${svg}</div>
+      ${branches}
+    </section>
+    <section class="compare-section">
+      <h4 class="compare-section-title">Confronto di tutti i parametri <span class="compare-diff-count">${table.diffCount} ${table.diffCount===1?'parametro diverso':'parametri diversi'} su ${table.rowCount}</span></h4>
+      ${table.html}
+    </section>`;
+}
 let renderCache=null;
 function renderDiagram(){
   const pg=getCurrentPage();
   if(preparedPageRef!==pg) preparePageForPersist(pg);
+  pruneCompareSelection(pg);
   // Indici precalcolati: evita una ricerca su tutte le modifiche per ogni parte
   const baseCache=(lastRecalcCache && lastRecalcCache.pg===pg && preparedPageRef===pg) ? lastRecalcCache : null;
   const priorityData=priorityMaps(pg, baseCache&&baseCache.lookup, baseCache&&baseCache.ghostState);
@@ -6797,7 +7165,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            spHTML+=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div id="dot-in-${cn.id}" class="connector-dot connector-in" title="Ingresso"></div><div id="dot-out-${cn.id}" class="connector-dot connector-out" title="Uscita"></div><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
           });
         }
         const iz=pi===0;
@@ -6847,6 +7215,7 @@ function renderDiagram(){
   document.getElementById('statLevels').textContent=totalLevels;
   document.getElementById('statBoxes').textContent=totalBoxes;
   updateProgressBar(pg, inactiveParts); updateStatusCounts(pg, inactiveParts); renderFocusBar(pg);
+  updateCompareBar(); if(compareModalOpen) renderCompareModal();
   if(roadmapOpen) renderRoadmap();
   if(searchQuery) applySearch();
   requestAnimationFrame(drawSVGConnections);

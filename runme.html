@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261221a">
+<link rel="stylesheet" href="styles.css?v=20261221c">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -561,12 +561,31 @@
 </div>
 </div>
 
+<!-- Confronto parti: barra di selezione e riquadro con mini diagramma e parametri -->
+<div id="compareBar" class="compare-bar hidden" role="region" aria-label="Confronto parti">
+<span class="compare-bar-icon" aria-hidden="true">−</span>
+<span class="compare-bar-text"><b id="compareCount">0</b> parti selezionate<span class="compare-bar-hint" id="compareHint"></span></span>
+<button type="button" class="btn btn-primary btn-sm" id="compareOpenBtn" onclick="openCompareModal()" disabled>Confronta</button>
+<button type="button" class="btn btn-secondary btn-sm" onclick="clearCompareSelection()">Annulla</button>
+</div>
+
+<div class="modal-overlay hidden" id="compareModal" role="dialog" aria-modal="true" aria-labelledby="compareModalTitle">
+<div class="modal compare-modal">
+<div class="modal-header">
+<h3 class="modal-title" id="compareModalTitle">Confronto tra parti</h3>
+<button type="button" class="modal-close" onclick="closeCompareModal()" aria-label="Chiudi">✕</button>
+</div>
+<div class="modal-content" id="compareBody"></div>
+<div class="modal-actions modal-actions-end"><button type="button" class="btn btn-primary" onclick="closeCompareModal()">Chiudi</button></div>
+</div>
+</div>
+
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
 <!-- Toast -->
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20261221a"></script>
+<script defer src="app.js?v=20261221c"></script>
 </body>
 </html>
