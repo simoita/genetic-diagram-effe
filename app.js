@@ -6997,17 +6997,15 @@ let highlightedSpaceIds=new Set();
 let highlightedPathIds=new Set();
 function updateSpaceHighlight(){
   const set=new Set(activeHoverPath||[]);
-  highlightedSpaceIds.forEach(id=>{
-    if(!set.has(id)){
-      const el=document.getElementById('space-'+id);
-      if(el) el.classList.remove('space-active');
-    }
+  // Pulizia basata sul DOM: toglie la classe anche alle schede ricreate da un
+  // ridisegno mentre il mouse era fermo su una parte.
+  document.querySelectorAll('.space-card.space-active').forEach(el=>{
+    const id=(el.id && el.id.indexOf('space-')===0) ? el.id.slice(6) : '';
+    if(!id || !set.has(id)) el.classList.remove('space-active');
   });
   set.forEach(id=>{
-    if(!highlightedSpaceIds.has(id)){
-      const el=document.getElementById('space-'+id);
-      if(el) el.classList.add('space-active');
-    }
+    const el=document.getElementById('space-'+id);
+    if(el) el.classList.add('space-active');
   });
   highlightedSpaceIds=set;
 }
@@ -7017,17 +7015,11 @@ function applyHoverHighlight(){
   if(svg){
     svg.classList.toggle('hover-active', !!set);
     const next=set||new Set();
-    highlightedPathIds.forEach(id=>{
-      if(!next.has(id)){
-        const p=svg.querySelector(`path[data-conn-id="${id}"]`);
-        if(p) p.classList.remove('highlighted');
-      }
+    svg.querySelectorAll('path.connection-line.highlighted').forEach(p=>{
+      if(!next.has(p.dataset.connId)) p.classList.remove('highlighted');
     });
     next.forEach(id=>{
-      if(!highlightedPathIds.has(id)){
-        const p=svg.querySelector(`path[data-conn-id="${id}"]`);
-        if(p) p.classList.add('highlighted');
-      }
+      svg.querySelectorAll(`path[data-conn-id="${id}"]`).forEach(p=>p.classList.add('highlighted'));
     });
     highlightedPathIds=next;
   }
@@ -7038,23 +7030,38 @@ function scheduleHoverHighlight(){
   if(hoverFrame) return;
   hoverFrame=requestAnimationFrame(()=>{ hoverFrame=0; applyHoverHighlight(); });
 }
-// Strada a destra: solo le parti direttamente collegate a quella indicata,
-// cioè le parti che partono dalla sua uscita. Non si prosegue a catena,
-// altrimenti si illumina tutto ciò che sta a valle del diagramma.
+// Strada a destra: tutte le parti che derivano da quella indicata, a catena,
+// fino alla fine del diagramma. Ogni parte successiva esce dalla stessa uscita
+// della modifica da cui parte; la stessa regola vale dentro le obbligazioni,
+// dove la parte in ingresso prosegue sulla propria uscita. Un insieme di parti
+// gia' viste ferma eventuali cicli, quindi si illumina solo la strada corretta.
 function traceNextParts(cid,pg,lookup,connById){
   const cur=connById?connById.get(cid):(pg.connections||[]).find(c=>c.id===cid);
   if(!cur) return [];
   const lk=lookup||buildConnectionLookup(pg);
-  const tgtInfo=lk.index.get(cur.targetBoxId);
-  if(tgtInfo && isObligationBox(tgtInfo.box)){
-    // L'obbligazione prosegue ogni parte in ingresso sulla stessa uscita:
-    // illumina solo le strade che continuano questa parte.
-    const inParts=lk.sortedByTarget.get(cur.targetBoxId)||[];
-    const index=inParts.findIndex(c=>c.id===cid);
-    if(index<0) return [];
-    return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && ((Number(c.srcSpaceIndex)||0)===index)).map(c=>c.id);
-  }
-  return (lk.bySrc.get(cur.targetBoxId)||[]).filter(c=>!c.disconnected && sourcePartFromLookup(lk,c)===cur).map(c=>c.id);
+  const childrenByParent=new Map();
+  (pg.connections||[]).forEach(next=>{
+    if(next.disconnected) return;
+    const parents=lk.sortedByTarget.get(next.srcBoxId)||[];
+    if(!parents.length) return;
+    const parent=parents[(Number(next.srcSpaceIndex)||0)%parents.length];
+    if(!parent || parent.id===next.id) return;
+    let arr=childrenByParent.get(parent.id);
+    if(!arr){ arr=[]; childrenByParent.set(parent.id,arr); }
+    arr.push(next.id);
+  });
+  const out=[];
+  const seen=new Set([cid]);
+  const walk=id=>{
+    (childrenByParent.get(id)||[]).forEach(nextId=>{
+      if(seen.has(nextId)) return;
+      seen.add(nextId);
+      out.push(nextId);
+      walk(nextId);
+    });
+  };
+  walk(cid);
+  return out;
 }
 function hoverConn(cid){
   const pg=getCurrentPage();
