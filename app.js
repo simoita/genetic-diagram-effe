@@ -4624,6 +4624,8 @@ function getPriorityLayer(){
 }
 function closeAllPriorityMenus(){
   const layer=document.getElementById('prioMenuLayer');
+  // Nessun menu aperto: niente scansioni di tutto il documento a ogni gesto.
+  if(!prioMenuAnchor && (!layer || layer.classList.contains('hidden'))) return;
   if(layer){ layer.classList.add('hidden'); layer.innerHTML=''; }
   prioMenuAnchor=null;
   document.querySelectorAll('.prio-menu.open').forEach(m=>m.classList.remove('open','drop-up'));
@@ -7729,7 +7731,6 @@ function drawSVGConnections(){
   }
   const hoverOn=!!(activeHoverPath && activeHoverPath.length);
   svg.classList.toggle('hover-active', hoverOn);
-  cont.classList.toggle('hover-active', hoverOn);
   drawPreviewConnections(svg, contRect, sc, pg);
 
   document.getElementById('statPaths').textContent=segs.length;
@@ -7741,46 +7742,37 @@ function drawSVGConnections(){
 let highlightedSpaceIds=new Set();
 let highlightedPathIds=new Set();
 let spaceHighlightDirty=false;
+let highlightedSpaceOn=false;
 function updateSpaceHighlight(){
   const set=new Set(activeHoverPath||[]);
   const cont=document.getElementById('diagramContainer');
   if(!cont) return;
   const hoverOn=set.size>0;
   const prev=highlightedSpaceIds;
-  const prevOn=prev.size>0;
-  if(!hoverOn && !prevOn){
-    // Nessuna strada era evidenziata e nessuna lo e' ora: le schede sono gia'
-    // pulite (le nuove nascono senza classi di hover), non serve toccarle.
-    spaceHighlightDirty=false;
-    highlightedSpaceIds=set;
-    return;
+  // Una sola classe sul contenitore spegne tutte le schede fuori strada:
+  // niente giro su migliaia di schede a ogni ingresso/uscita del mouse.
+  if(hoverOn !== highlightedSpaceOn || spaceHighlightDirty){
+    cont.classList.toggle('hover-active', hoverOn);
+    highlightedSpaceOn=hoverOn;
   }
-  // La classe va sulle singole schede (non sul contenitore), così il browser
-  // non ricalcola gli stili di tutto il diagramma a ogni passaggio del mouse.
-  if(spaceHighlightDirty || !prevOn || !hoverOn){
-    // Ingresso/uscita dall'hover, o DOM appena ridisegnato: giro completo.
+  if(spaceHighlightDirty){
+    // DOM appena ridisegnato: si riallineano solo le classi delle schede.
     cont.querySelectorAll('.space-card').forEach(el=>{
       const id=el.dataset ? el.dataset.connId : '';
-      if(!id) return;
-      const onPath=set.has(id);
-      el.classList.toggle('space-active', onPath);
-      el.classList.toggle('space-dim', hoverOn && !onPath);
+      el.classList.toggle('space-active', !!id && set.has(id));
+      el.classList.remove('space-dim');
     });
   }else{
-    // Da una strada all'altra: si toccano solo le schede che entrano o escono.
+    // Da una strada all'altra si toccano solo le schede che entrano o escono.
     prev.forEach(id=>{
       if(set.has(id)) return;
       const el=document.getElementById('space-'+id);
-      if(!el) return;
-      el.classList.remove('space-active');
-      el.classList.add('space-dim');
+      if(el) el.classList.remove('space-active');
     });
     set.forEach(id=>{
       if(prev.has(id)) return;
       const el=document.getElementById('space-'+id);
-      if(!el) return;
-      el.classList.add('space-active');
-      el.classList.remove('space-dim');
+      if(el) el.classList.add('space-active');
     });
   }
   spaceHighlightDirty=false;
@@ -7788,7 +7780,6 @@ function updateSpaceHighlight(){
 }
 function applyHoverHighlight(){
   const svg=document.getElementById('svg-canvas');
-  const cont=document.getElementById('diagramContainer');
   const active=!!(activeHoverPath && activeHoverPath.length);
   const next=active ? new Set(activeHoverPath) : new Set();
   if(svg){
@@ -7806,7 +7797,6 @@ function applyHoverHighlight(){
     }
     highlightedPathIds=next;
   }
-  if(cont) cont.classList.toggle('hover-active', active);
   updateSpaceHighlight();
 }
 let hoverFrame=0;
@@ -7856,6 +7846,12 @@ function traceNextParts(cid,pg,lookup,connById,childrenByParent){
   return out;
 }
 function hoverConn(cid){
+  // Diagramma lontano: le parti sono tante e piccole, accendere una strada a
+  // ogni passaggio del mouse costerebbe un ricalcolo di tutto il diagramma.
+  if(scale < FAR_ZOOM_SCALE){
+    if(activeHoverPath.length) leaveConn();
+    return;
+  }
   const pg=getCurrentPage();
   const cache=renderCache && renderCache.pg===pg ? renderCache : null;
   if(cache && cache.hoverPaths.has(cid)){
@@ -7879,7 +7875,7 @@ function hoverConn(cid){
   activeHoverPath=path;
   scheduleHoverHighlight();
 }
-function leaveConn(){ activeHoverPath=[]; scheduleHoverHighlight(); }
+function leaveConn(){ if(!activeHoverPath.length) return; activeHoverPath=[]; scheduleHoverHighlight(); }
 
 function tracePathToRoot(start,pg,lookup,connById){
   const path=[start];
@@ -8076,14 +8072,20 @@ function syncMobilePagerMode(){
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 3.0;
 const ZOOM_FACTOR = 1.12;
+// Sotto questa scala il diagramma è lontano: le schede sono tante e piccole,
+// quindi hover, ombre e transizioni si spengono per restare fluidi.
+const FAR_ZOOM_SCALE = 0.6;
 
 function clampScale(value){ return Math.min(Math.max(MIN_SCALE, value), MAX_SCALE); }
 
 function updateTransform(){
   const cont = document.getElementById('diagramContainer');
   if(!cont) return;
-  if(isMobilePager()){ cont.style.transform = 'none'; return; }
+  if(isMobilePager()){ cont.style.transform = 'none'; cont.classList.remove('zoom-far'); return; }
   cont.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
+  const far = scale < FAR_ZOOM_SCALE;
+  cont.classList.toggle('zoom-far', far);
+  if(far && activeHoverPath.length) leaveConn();
 }
 
 // Ridisegna le strade al massimo una volta per frame (pan e zoom fluidi)
@@ -8173,12 +8175,22 @@ function endPan(){
 // Lo zoom avviene con la rotella del mouse (e col pinch del trackpad).
 // Gli eventi della rotella arrivano più volte per frame: si accumula il nuovo
 // livello e si applica una sola volta per frame, senza ridisegnare le strade.
-let pendingWheelZoom=null, wheelZoomFrame=0;
+let pendingWheelZoom=null, wheelZoomFrame=0, zoomingTimer=0;
 function flushWheelZoom(){
   wheelZoomFrame=0;
   const z=pendingWheelZoom;
   pendingWheelZoom=null;
-  if(z) zoomAt(z.scale, z.x, z.y);
+  if(!z) return;
+  // Durante lo zoom si sospendono hover e transizioni del diagramma, come
+  // nel pan: il puntatore non accende schede che gli scorrono sotto.
+  const vp=document.getElementById('viewport');
+  if(vp) vp.classList.add('zooming');
+  zoomAt(z.scale, z.x, z.y);
+  clearTimeout(zoomingTimer);
+  zoomingTimer=setTimeout(()=>{
+    const el=document.getElementById('viewport');
+    if(el) el.classList.remove('zooming');
+  }, 160);
 }
 document.getElementById('viewport').addEventListener('wheel', function(e){
   if(isMobilePager()) return;

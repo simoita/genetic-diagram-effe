@@ -511,7 +511,8 @@ select.input option { background: #0b1424; color: var(--ink); }
 }
 /* Al passaggio del mouse su una parte resta accesa solo la sua strada:
    le altre parti vengono spente direttamente, senza animare ogni scheda. */
-.space-card.space-dim { opacity: .2; }
+/* Una sola classe sul contenitore spegne tutte le schede fuori strada. */
+#diagramContainer.hover-active .space-card:not(.space-active) { opacity: .2; }
 .space-card.failed-part { animation: failedShake .6s ease-in-out; }
 .space-card-modern { border-left-width: 3px; }
 .space-number {
@@ -1261,7 +1262,9 @@ select.input option { background: #0b1424; color: var(--ink); }
   stroke: #22c55e;
   opacity: .8;
   stroke-linecap: round;
-  transition: stroke .15s, stroke-width .15s, opacity .15s;
+  /* Solo lo spessore della strada accesa è animato: l'opacità cambia subito,
+     così accendere una strada non ricalcola migliaia di percorsi. */
+  transition: stroke-width .15s;
 }
 .connection-line.highlighted {
   stroke-width: 5px !important;
@@ -1973,12 +1976,50 @@ html { color-scheme: dark; }
 /* ---------------------------------------------------------------- PAN FLUIDO */
 /* Durante il trascinamento si disattivano hover e transizioni del contenuto:
    il browser sposta solo il layer composto, senza ricalcolare le schede. */
-.viewport.panning .phases-container { pointer-events: none; }
+.viewport.panning .phases-container,
+.viewport.zooming .phases-container { pointer-events: none; }
 .viewport.panning #diagramContainer,
-.viewport.panning #svg-canvas { will-change: transform; }
+.viewport.panning #svg-canvas,
+.viewport.zooming #diagramContainer,
+.viewport.zooming #svg-canvas { will-change: transform; }
 .viewport.panning .box-card,
-.viewport.panning .space-card { transition: none !important; }
-.viewport.panning .box-card:hover { transform: none; }
+.viewport.panning .space-card,
+.viewport.zooming .box-card,
+.viewport.zooming .space-card { transition: none !important; }
+.viewport.panning .box-card:hover,
+.viewport.zooming .box-card:hover { transform: none; }
+
+/* ---------------------------------------------------------------- ZOOM LONTANO */
+/* Con il diagramma tutto in vista le schede sono tante e piccole: si spengono
+   ombre, bagliori, filtri e transizioni. Testi, colori e strade restano uguali. */
+#diagramContainer.zoom-far .box-card,
+#diagramContainer.zoom-far .space-card,
+#diagramContainer.zoom-far .phase-block,
+#diagramContainer.zoom-far .level-block,
+#diagramContainer.zoom-far .phase-header,
+#diagramContainer.zoom-far .space-number,
+#diagramContainer.zoom-far .prio-btn.prio-p1,
+#diagramContainer.zoom-far .prio-btn-small.prio-p1,
+#diagramContainer.zoom-far .box-card:hover,
+#diagramContainer.zoom-far .space-card:hover {
+  box-shadow: none !important;
+  transition: none !important;
+}
+#diagramContainer.zoom-far .box-card:hover,
+#diagramContainer.zoom-far .space-card:hover { transform: none; }
+#diagramContainer.zoom-far .space-card::before,
+#diagramContainer.zoom-far .space-card::after { box-shadow: none; }
+#diagramContainer.zoom-far .space-card .space-file,
+#diagramContainer.zoom-far .space-card .space-source,
+#diagramContainer.zoom-far .space-card .space-notes,
+#diagramContainer.zoom-far .space-card .space-table,
+#diagramContainer.zoom-far .box-card .box-title,
+#diagramContainer.zoom-far .box-card .box-desc,
+#diagramContainer.zoom-far .connection-line { transition: none !important; }
+#diagramContainer.zoom-far .phases-container.focus-active .focus-dim,
+#diagramContainer.zoom-far .focus-dim,
+#diagramContainer.zoom-far .space-card.ghost-part,
+#diagramContainer.zoom-far .box-card.search-miss { filter: none; }
 
 /* ---------------------------------------------------------------- STATI */
 .status-select {
@@ -5070,7 +5111,7 @@ body {
   border-color: #fbbf24 !important;
   box-shadow: 0 0 0 1px rgba(251,191,36,.55), 0 0 16px rgba(245,158,11,.28) !important;
 }
-.space-card.space-dim.compare-selected { opacity: .75; }
+#diagramContainer.hover-active .space-card:not(.space-active).compare-selected { opacity: .75; }
 
 .compare-bar {
   position: fixed;
