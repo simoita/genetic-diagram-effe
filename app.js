@@ -7846,12 +7846,6 @@ function traceNextParts(cid,pg,lookup,connById,childrenByParent){
   return out;
 }
 function hoverConn(cid){
-  // Diagramma lontano: le parti sono tante e piccole, accendere una strada a
-  // ogni passaggio del mouse costerebbe un ricalcolo di tutto il diagramma.
-  if(scale < FAR_ZOOM_SCALE){
-    if(activeHoverPath.length) leaveConn();
-    return;
-  }
   const pg=getCurrentPage();
   const cache=renderCache && renderCache.pg===pg ? renderCache : null;
   if(cache && cache.hoverPaths.has(cid)){
@@ -8073,7 +8067,8 @@ const MIN_SCALE = 0.2;
 const MAX_SCALE = 3.0;
 const ZOOM_FACTOR = 1.12;
 // Sotto questa scala il diagramma è lontano: le schede sono tante e piccole,
-// quindi hover, ombre e transizioni si spengono per restare fluidi.
+// quindi ombre, filtri e transizioni si spengono per restare fluidi.
+// Hover e focus restano attivi a ogni livello di zoom.
 const FAR_ZOOM_SCALE = 0.6;
 
 function clampScale(value){ return Math.min(Math.max(MIN_SCALE, value), MAX_SCALE); }
@@ -8083,9 +8078,7 @@ function updateTransform(){
   if(!cont) return;
   if(isMobilePager()){ cont.style.transform = 'none'; cont.classList.remove('zoom-far'); return; }
   cont.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
-  const far = scale < FAR_ZOOM_SCALE;
-  cont.classList.toggle('zoom-far', far);
-  if(far && activeHoverPath.length) leaveConn();
+  cont.classList.toggle('zoom-far', scale < FAR_ZOOM_SCALE);
 }
 
 // Ridisegna le strade al massimo una volta per frame (pan e zoom fluidi)

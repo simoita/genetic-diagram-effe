@@ -2009,6 +2009,22 @@ html { color-scheme: dark; }
 #diagramContainer.zoom-far .space-card:hover { transform: none; }
 #diagramContainer.zoom-far .space-card::before,
 #diagramContainer.zoom-far .space-card::after { box-shadow: none; }
+/* L'evidenziazione al passaggio del mouse resta accesa anche da lontano:
+   poche schede per volta, quindi il bagliore costa poco. */
+#diagramContainer.zoom-far .space-card.space-active {
+  background: #16283f !important;
+  outline: 1.5px solid #38bdf8;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px rgba(56,189,248,.75), 0 0 16px -4px rgba(56,189,248,.75) !important;
+}
+#diagramContainer.zoom-far .space-card.space-active .space-number {
+  box-shadow: 0 0 0 1.5px #0b1220, 0 0 10px rgba(56,189,248,.9);
+}
+#diagramContainer.zoom-far .connection-line.highlighted {
+  stroke-width: 5px !important;
+  opacity: 1 !important;
+}
+#diagramContainer.zoom-far .focus-target { outline-width: 2px; }
 #diagramContainer.zoom-far .space-card .space-file,
 #diagramContainer.zoom-far .space-card .space-source,
 #diagramContainer.zoom-far .space-card .space-notes,
