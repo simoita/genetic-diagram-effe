@@ -7073,6 +7073,9 @@ function renderDiagram(){
   const ghostParts=priorityData.ghostIds;
   const hiddenParts=priorityData.hiddenIds||new Set();
   const focus=resolveFocus(pg, priorityData.lookup); if(focusState&&!focus){ focusState=null; persistFocus(); }
+  // Il mirino sostituisce l'evidenziazione del mouse: l'eventuale strada
+  // accesa dall'hover si spegne appena il focus diventa attivo.
+  if(focus && activeHoverPath.length) activeHoverPath=[];
   const focusSet=focus?focusChain(pg,focus,priorityData.lookup):{boxes:new Set(),conns:new Set()};
   const cont=document.getElementById('diagramContainer');
   // Lo SVG delle strade resta dentro il contenitore e il vecchio albero del
@@ -7846,6 +7849,9 @@ function traceNextParts(cid,pg,lookup,connById,childrenByParent){
   return out;
 }
 function hoverConn(cid){
+  // Con il mirino attivo il mouse non accende nulla: resta evidenziato solo
+  // il percorso del focus.
+  if(focusState){ leaveConn(); return; }
   const pg=getCurrentPage();
   const cache=renderCache && renderCache.pg===pg ? renderCache : null;
   if(cache && cache.hoverPaths.has(cid)){
