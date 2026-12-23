@@ -1148,6 +1148,12 @@ function mergeObject(localObj, remoteObj, path, ctx) {
   return out;
 }
 
+// Una pagina protetta non si elimina con il merge: un tombstone (remoto o
+// locale, per esempio di un client vecchio) non può toglierla dallo stato.
+function isProtectedPageEntity(path, entity) {
+  return path === 'pages' && !!entity && entity.protected === true;
+}
+
 function mergeEntityArray(localArr, remoteArr, path, ctx) {
   const localList = Array.isArray(localArr) ? localArr.filter(isEntityRecord) : [];
   const remoteList = Array.isArray(remoteArr) ? remoteArr.filter(isEntityRecord) : [];
@@ -1171,14 +1177,16 @@ function mergeEntityArray(localArr, remoteArr, path, ctx) {
       return;
     }
     if (localEntity) {
+      const locked = isProtectedPageEntity(path, localEntity);
       const tomb = ctx.remoteTombs[entityPath];
-      if (tomb && compareStamps(tomb, ctx.localEntityClock(entityPath)) > 0) return;
+      if (!locked && tomb && compareStamps(tomb, ctx.localEntityClock(entityPath)) > 0) return;
       out.push(safeClone(localEntity));
       return;
     }
     if (remoteEntity) {
+      const locked = isProtectedPageEntity(path, remoteEntity);
       const tomb = ctx.localTombs[entityPath];
-      if (tomb && compareStamps(tomb, ctx.remoteEntityClock(entityPath)) > 0) return;
+      if (!locked && tomb && compareStamps(tomb, ctx.remoteEntityClock(entityPath)) > 0) return;
       out.push(safeClone(remoteEntity));
     }
   });
@@ -2247,11 +2255,20 @@ function renderTabs(){
     btn.onclick=()=>switchPage(i);
     bar.appendChild(btn);
   });
+  const locked=!!(getCurrentPage()&&getCurrentPage().protected===true);
+  ['deletePageBtn','mobileDeletePageBtn'].forEach(id=>{
+    const btn=document.getElementById(id);
+    if(!btn) return;
+    btn.disabled=locked;
+    const label=locked?'Pagina protetta: non può essere eliminata':'Elimina pagina';
+    btn.title=label;
+    btn.setAttribute('aria-label',label);
+  });
 }
 function switchPage(i){ if(i>=0&&i<appState.pages.length){ appState.activePageIndex=i; saveAppState(); renderTabs(); renderDiagram(); } }
 function addNewPage(){ const n=appState.pages.length; const dn='Diagramma '+(n+1); const pn=prompt('Nome nuova pagina:',dn); const fn=(pn&&pn.trim())?pn.trim():dn; appState.pages.push(createDefaultPage(fn)); appState.activePageIndex=n; saveAppState(); renderTabs(); renderDiagram(); }
 function renameCurrentPage(){ const pg=getCurrentPage(); const nn=prompt('Nuovo nome:',pg.name); if(nn&&nn.trim()){ pg.name=nn.trim(); saveAppState({skipPrepare:true}); renderTabs(); } }
-function deleteCurrentPage(){ if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Eliminare "'+getCurrentPage().name+'"?')){ appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); } }
+function deleteCurrentPage(){ const pg=getCurrentPage(); if(!pg) return; if(pg.protected===true){ alert('La pagina "'+pg.name+'" è protetta e non può essere eliminata.'); return } if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Eliminare "'+pg.name+'"?')){ appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); } }
 
 // ===== AUTO CONNECTIONS =====
 // Zona immediatamente precedente a una posizione: nella stessa fase oppure,
@@ -5101,6 +5118,12 @@ function tryLoad(txt){
     let imp=JSON.parse(txt);
     if(imp && imp.format==='cascade-fusion-bridge' && imp.state) imp=imp.state;
     if(imp&&Array.isArray(imp.pages)){
+      const lockedIds=new Set((appState&&Array.isArray(appState.pages)?appState.pages:[]).filter(p=>p&&p.protected===true).map(p=>p.id));
+      if(lockedIds.size){
+        const importedIds=new Set(imp.pages.filter(p=>p&&p.id).map(p=>p.id));
+        if([...lockedIds].some(id=>!importedIds.has(id))){ alert('Caricamento bloccato: il file non contiene la pagina protetta.'); return; }
+        imp.pages.forEach(p=>{ if(p&&lockedIds.has(p.id)) p.protected=true; });
+      }
       appState=imp;
       alignParamNamesAcrossParts(appState);
       ensureAccessUsers();
@@ -5111,7 +5134,7 @@ function tryLoad(txt){
     } else alert('JSON non valido');
   } catch(err){ alert('Errore: '+err.message); }
 }
-function clearAll(){ if(confirm('Reset pagina corrente?')){ appState.pages[appState.activePageIndex]=createDefaultPage(getCurrentPage().name); saveAppState(); renderDiagram(); } }
+function clearAll(){ const pg=getCurrentPage(); if(pg&&pg.protected===true){ alert('La pagina "'+pg.name+'" è protetta: il reset è disabilitato.'); return; } if(confirm('Reset pagina corrente?')){ const cur=getCurrentPage(); appState.pages[appState.activePageIndex]=createDefaultPage(cur.name); saveAppState(); renderDiagram(); } }
 
 // ===== SEARCH =====
 // Cerca in modifiche, zone (nome e descrizione), file delle parti, note e parametri.

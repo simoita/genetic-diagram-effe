@@ -3715,6 +3715,7 @@ body {
   }
   .mobile-menu-row svg { flex: none; color: #8296b4; }
   .mobile-menu-row:active { background: #1a2942; }
+  .mobile-menu-row:disabled { opacity: .4; cursor: not-allowed; }
   .mobile-menu-row.danger { color: #fca5a5; }
   .mobile-menu-row.danger svg { color: #f87171; }
   .mobile-menu-row em {
