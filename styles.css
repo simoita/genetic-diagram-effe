@@ -1524,6 +1524,15 @@ select.input option { background: #0b1424; color: var(--ink); }
   user-select: none;
 }
 .reorder-item.failed .reorder-handle { color: #ef4444; letter-spacing: 0; }
+/* Cestino pagine e cronologia versioni */
+.trash-list, .version-list { display: flex; flex-direction: column; gap: .45rem; max-height: 46vh; overflow: auto; }
+.trash-item, .version-item { display: flex; align-items: center; gap: .6rem; padding: .55rem .65rem; border: 1px solid #22304a; border-radius: .55rem; background: linear-gradient(180deg, #101b2e, #0c1524); }
+.trash-item-copy, .version-item-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.trash-item-copy b, .version-item-copy b { font-size: .76rem; font-weight: 650; color: #e2ebfb; }
+.trash-item-copy small, .version-item-copy small { font-size: .68rem; color: #8fa3c4; }
+.trash-item-actions { display: flex; align-items: center; gap: .3rem; }
+.trash-remove { color: #f87171; }
+.version-badge { display: inline-block; margin-left: .35rem; padding: .05rem .35rem; border-radius: .35rem; background: rgba(34,197,94,.16); color: #86efac; font-size: .6rem; font-weight: 700; }
 .reorder-title {
   flex: 1;
   min-width: 0;
@@ -1863,6 +1872,12 @@ select.input option { background: #0b1424; color: var(--ink); }
 }
 .fusion-settings .form-section-header { margin-bottom: .35rem; }
 .fusion-settings-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+/* Impostazioni: modalita' test */
+.test-mode-settings { margin-top: 1.05rem; padding-top: 1rem; border-top: 1px solid #263a5b; }
+.settings-check { display: flex; align-items: flex-start; gap: .45rem; margin: .35rem 0; font-size: .72rem; color: #cbd5e1; cursor: pointer; }
+.settings-check input { margin-top: .1rem; accent-color: #22c55e; }
+.settings-check input:disabled + span { opacity: .55; }
+#testModeHint { margin: .5rem 0 0; }
 
 /* ---------------------------------------------------------------- FINE */
 
@@ -2598,6 +2613,7 @@ body {
   color: #8fa3c4;
 }
 .tab-actions .btn:hover { color: #fff; }
+.tab-lock { width: .8rem; height: .8rem; flex: none; opacity: .9; }
 
 /* ---------------------------------------------------------------- AREA DI LAVORO */
 .viewport { flex: 1 1 auto; min-height: 0; padding: 14px; background: #090d16; }

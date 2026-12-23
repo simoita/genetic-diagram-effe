@@ -29,6 +29,44 @@ function hasSupabaseCredentials() {
     (localStorage.getItem('supabase_url') && localStorage.getItem('supabase_key')));
 }
 
+// ===== MODALITA' TEST =====
+// Da localhost o da file l'app e' sempre in modalita' test: non contatta mai
+// il diagramma condiviso. Sul sito pubblicato la modalita' test si accende
+// dalle Impostazioni (o con ?test=1) e spegne il Cloud.
+const TEST_CLOUD_DIAGRAM_ID = '00000000-0000-0000-0000-000000000001';
+const TEST_MODE_KEY = 'cascade_test_mode';
+const TEST_CLOUD_KEY = 'cascade_test_cloud';
+const TRASH_KEY = 'cascade_trash';
+const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const TRASH_MAX_ITEMS = 20;
+
+function isLocalHostOrigin() {
+  try {
+    const host = String(location.hostname || '').toLowerCase();
+    return location.protocol === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch (e) { return false; }
+}
+
+function isTestModeEnabled() {
+  if (isLocalHostOrigin()) return true;
+  try { if (new URLSearchParams(location.search).get('test') === '1') return true; } catch (e) {}
+  try { return localStorage.getItem(TEST_MODE_KEY) === '1'; } catch (e) { return false; }
+}
+
+function isTestCloudSyncEnabled() {
+  if (!isTestModeEnabled()) return false;
+  try { return localStorage.getItem(TEST_CLOUD_KEY) === '1'; } catch (e) { return false; }
+}
+
+// Riga cloud da usare: quella vera solo fuori dalla modalita' test. Una
+// stringa vuota significa Cloud spento (salvataggio solo locale).
+function cloudDiagramId() {
+  if (isTestModeEnabled()) return isTestCloudSyncEnabled() ? TEST_CLOUD_DIAGRAM_ID : '';
+  return CLOUD_DIAGRAM_ID;
+}
+
+function isCloudOffForTest() { return !cloudDiagramId(); }
+
 let supabaseClient = null;          // client Supabase (evita il globale "supabase" del CDN)
 let supabaseConfig = null;          // { url, key }
 let cloudChannel = null;
@@ -481,6 +519,11 @@ function setStartSyncBusy(busy) {
 async function syncUserSession(user, options) {
   const opts = options || {};
   setSyncStatus('syncing', 'Sincronizzazione...');
+  if (isCloudOffForTest()) {
+    setSyncStatus('local', 'Modalità test · Locale');
+    if (opts.announceSuccess) showToast('Ciao ' + user.name + '! Modalità test: salvataggio solo locale.', 'info', 4000);
+    return true;
+  }
   if (!supabaseClient) initSupabase();
   if (!supabaseClient) {
     setSyncStatus('error', 'Cloud non disponibile');
@@ -529,7 +572,8 @@ async function submitStartName(ev) {
     closeNameGate();
   }
   if (ok) {
-    showToast('Ciao ' + user.name + '! Diagramma sincronizzato con il Cloud.', 'success', 4000);
+    if (isCloudOffForTest()) showToast('Ciao ' + user.name + '! Modalità test: salvataggio solo locale.', 'info', 4000);
+    else showToast('Ciao ' + user.name + '! Diagramma sincronizzato con il Cloud.', 'success', 4000);
   }
 }
 
@@ -718,6 +762,72 @@ function compactSyncMetaMaps(clocks) {
 function compactSyncMeta(state) {
   if (!state || !state.__sync || !isPlainObject(state.__sync.clocks)) return 0;
   return compactSyncMetaMaps(state.__sync.clocks);
+}
+
+// Percorso dell'entita' che possiede un percorso di sincronizzazione, per
+// esempio pages/P/connections/C/status appartiene a pages/P/connections/C.
+function syncPathEntityPath(path) {
+  const seg = String(path || '').split('/');
+  if (seg[0] !== 'pages' || seg.length < 2) return '';
+  let entity = 'pages/' + seg[1];
+  let i = 2;
+  while (i + 1 < seg.length && CLOUD_ENTITY_KEYS.has(seg[i])) {
+    entity += '/' + seg[i] + '/' + seg[i + 1];
+    i += 2;
+  }
+  return entity;
+}
+
+function collectExistingEntityPaths(state) {
+  const out = new Set();
+  (function walk(val, path) {
+    if (!val || typeof val !== 'object') return;
+    if (Array.isArray(val)) {
+      val.forEach(item => { if (isEntityRecord(item)) walk(item, path + '/' + item.id); });
+      return;
+    }
+    Object.keys(val).forEach(k => {
+      if (k === '__sync' || k === 'id' || CLOUD_DERIVED_KEYS.has(k)) return;
+      const v = val[k];
+      if (v === undefined) return;
+      const p = path ? path + '/' + k : k;
+      if (Array.isArray(v) && CLOUD_ENTITY_KEYS.has(k)) {
+        v.forEach(item => {
+          if (!isEntityRecord(item)) return;
+          const ip = p + '/' + item.id;
+          out.add(ip);
+          walk(item, ip);
+        });
+      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        walk(v, p);
+      }
+    });
+  })(state, '');
+  return out;
+}
+
+// Pulizia dei metadati: via gli orologi di entita' che non esistono piu' (per
+// esempio pagine di test eliminate) e i tombstone di campo di entita' sparite.
+// I tombstone di entita' e di pagina restano: impediscono a copie vecchie di
+// far ricomparire elementi eliminati.
+function pruneSyncMetaForState(state) {
+  if (!state || !state.__sync) return 0;
+  const meta = state.__sync;
+  const clocks = isPlainObject(meta.clocks) ? meta.clocks : null;
+  const tombs = isPlainObject(meta.tombs) ? meta.tombs : null;
+  if (!clocks && !tombs) return 0;
+  const existing = collectExistingEntityPaths(state);
+  let removed = 0;
+  if (clocks) Object.keys(clocks).forEach(path => {
+    const owner = syncPathEntityPath(path);
+    if (owner && !existing.has(owner)) { delete clocks[path]; removed++; }
+  });
+  if (tombs) Object.keys(tombs).forEach(path => {
+    const owner = syncPathEntityPath(path);
+    if (!owner || owner === path) return;
+    if (!existing.has(owner)) { delete tombs[path]; removed++; }
+  });
+  return removed;
 }
 
 // Copia leggera per il confronto locale: esclude i derivati e riusa i
@@ -970,6 +1080,7 @@ function prepareLocalStateAfterLoad() {
     : [lastLocalChangeAt || Date.now(), 0, CLOUD_USER_ID];
   materializeMissingClocks(appState, defaultStamp);
   compactSyncMeta(appState);
+  pruneSyncMetaForState(appState);
   observeMetaClocks(meta);
   syncShadow = buildSyncShadow(appState);
   syncShadowDirty = false;
@@ -1082,6 +1193,7 @@ function mergeDiagrams(localState, localUpdatedAt, remoteState, remoteUpdatedAt)
     tombs: mergeClockMaps(localMeta.tombs, remoteMeta.tombs)
   };
   compactSyncMetaMaps(merged.__sync.clocks);
+  pruneSyncMetaForState(merged);
 
   return {
     state: merged,
@@ -1253,6 +1365,7 @@ function adoptLocalState(merged, options) {
     appState.tableParamNames = DEFAULT_TABLE_PARAM_NAMES.slice();
   }
 
+  pruneSyncMetaForState(appState);
   syncShadow = buildSyncShadow(appState);
   syncShadowDirty = false;
   // I nomi file vengono normalizzati dopo la fotografia del merge: le
@@ -1283,6 +1396,13 @@ function initSupabase() {
   cloudGeneration++;
   cloudSyncQueued = false;
   teardownCloud();
+  if (!cloudDiagramId()) {
+    supabaseClient = null;
+    supabaseConfig = null;
+    prefillSupabaseBar();
+    setSyncStatus('local', isTestModeEnabled() ? 'Modalità test · Locale' : 'Locale');
+    return false;
+  }
   const builtIn = getBuiltInSupabaseConfig();
   const storedUrl = (localStorage.getItem('supabase_url') || '').trim().replace(/\/+$/, '');
   const storedKey = (localStorage.getItem('supabase_key') || '').trim();
@@ -1400,7 +1520,7 @@ function sameRemoteTimestamp(a, b) {
 async function insertCloudState(state) {
   const nowIso = new Date().toISOString();
   const { error } = await supabaseClient.from('diagrams').insert({
-    id: CLOUD_DIAGRAM_ID,
+    id: cloudDiagramId(),
     name: (state.pages && state.pages[0] && state.pages[0].name) || CLOUD_DIAGRAM_NAME,
     state: state,
     updated_at: nowIso
@@ -1414,6 +1534,8 @@ async function insertCloudState(state) {
 }
 
 async function writeCloudStateCas(state, expectedUpdatedAt) {
+  const targetId = cloudDiagramId();
+  if (!targetId) throw new Error('Cloud non configurato');
   const nowIso = new Date().toISOString();
   let query = supabaseClient
     .from('diagrams')
@@ -1422,7 +1544,7 @@ async function writeCloudStateCas(state, expectedUpdatedAt) {
       state: state,
       updated_at: nowIso
     })
-    .eq('id', CLOUD_DIAGRAM_ID);
+    .eq('id', targetId);
   if (expectedUpdatedAt) query = query.eq('updated_at', expectedUpdatedAt);
   const { data, error } = await query.select('id,updated_at');
   if (error) throw error;
@@ -1432,7 +1554,7 @@ async function writeCloudStateCas(state, expectedUpdatedAt) {
 }
 
 async function cloudSyncOnce(force) {
-  if (!supabaseClient || !supabaseConfig) return false;
+  if (!supabaseClient || !supabaseConfig || !cloudDiagramId()) return false;
   const generation = cloudGeneration;
   const versionAtStart = localChangeVersion;
   if (syncShadowDirty || !syncShadow) captureLocalChanges();
@@ -1453,7 +1575,7 @@ async function cloudSyncOnce(force) {
       const { data: metaRow, error: metaError } = await supabaseClient
         .from('diagrams')
         .select('updated_at')
-        .eq('id', CLOUD_DIAGRAM_ID)
+        .eq('id', cloudDiagramId())
         .maybeSingle();
       if (generation !== cloudGeneration) return false;
       if (metaError) throw metaError;
@@ -1478,7 +1600,7 @@ async function cloudSyncOnce(force) {
   const { data, error } = await supabaseClient
     .from('diagrams')
     .select('state,updated_at')
-    .eq('id', CLOUD_DIAGRAM_ID)
+    .eq('id', cloudDiagramId())
     .maybeSingle();
   if (generation !== cloudGeneration) return false;
   if (error) throw error;
@@ -1562,7 +1684,13 @@ function requestCloudSync(force) {
       return ok;
     } catch (syncError) {
       console.error('Salvataggio Cloud fallito:', syncError);
-      if (supabaseClient) setSyncStatus('error', 'Salvataggio non riuscito');
+      const msg = String((syncError && syncError.message) || syncError || '');
+      const blocked = !!(syncError && (String(syncError.code || '') === '23514' || /protetta|massiva/i.test(msg)));
+      if (supabaseClient) setSyncStatus('error', blocked ? 'Salvataggio bloccato' : 'Salvataggio non riuscito');
+      if (blocked && supabaseClient) {
+        showToast('Salvataggio bloccato dal database: ' + msg, 'error', 8000);
+        recoverFromRejectedCloudSave();
+      }
       return false;
     } finally {
       cloudSyncRunning = false;
@@ -1586,6 +1714,128 @@ function scheduleCloudSave() {
     cloudSaveTimer = null;
     requestCloudSync(false);
   }, 450);
+}
+
+// ===== CRONOLOGIA VERSIONI NEL CLOUD =====
+let versionHistoryRows = [];
+
+function closeVersionHistoryModal(){ const m=document.getElementById('versionHistoryModal'); if(!m) return; m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
+
+function renderVersionHistoryList(rows){
+  const body=document.getElementById('versionHistoryBody');
+  const undoBtn=document.getElementById('undoLastSaveBtn');
+  if(undoBtn) undoBtn.disabled=!rows.length;
+  if(!body) return;
+  if(!rows.length){ body.innerHTML='<p class="form-section-text">Nessuna versione salvata finora.</p>'; return; }
+  body.innerHTML='<p class="form-section-text">Ogni salvataggio nel Cloud conserva la versione precedente. "Ripristina" rimette il diagramma com\'era: lo stato attuale viene prima copiato nella cronologia.</p><div class="version-list">'+rows.map((r,idx)=>{
+    const when=r.saved_at?new Date(r.saved_at).toLocaleString('it-IT'):'';
+    const summary=(r.pages_count||0)+' pagine · '+(r.phases_count||0)+' fasi · '+(r.connections_count||0)+' collegamenti';
+    const badge=idx===0?' <span class="version-badge">Prima dell\'ultimo salvataggio</span>':'';
+    return `<div class="version-item"><div class="version-item-copy"><b>${escapeHtml(when)}${badge}</b><small>${escapeHtml(summary)}${r.pages_names?' · '+escapeHtml(String(r.pages_names)):''}</small></div><button type="button" class="btn btn-secondary btn-sm" onclick="restoreVersionFromHistory(${Number(r.id)})">Ripristina</button></div>`;
+  }).join('')+'</div>';
+}
+
+async function openVersionHistoryModal(){
+  if(!isCurrentUserAdmin()){ showToast("Solo l'amministratore può vedere la cronologia versioni",'error'); return; }
+  const modal=document.getElementById('versionHistoryModal'); if(!modal) return;
+  modal.classList.remove('hidden'); modal.classList.add('open');
+  const body=document.getElementById('versionHistoryBody');
+  const undoBtn=document.getElementById('undoLastSaveBtn');
+  versionHistoryRows=[];
+  if(undoBtn) undoBtn.disabled=true;
+  if(!supabaseClient || !cloudDiagramId()){
+    if(body) body.innerHTML='<p class="form-section-text">Cronologia non disponibile: il Cloud non è collegato in questo momento'+(isTestModeEnabled()?' (modalità test).':'.')+'</p>';
+    return;
+  }
+  if(body) body.innerHTML='<p class="form-section-text">Caricamento cronologia...</p>';
+  try{
+    const { data, error } = await supabaseClient.from('diagrams_history_info')
+      .select('id,saved_at,name,pages_count,pages_names,phases_count,connections_count')
+      .eq('diagram_id', cloudDiagramId())
+      .order('id',{ascending:false}).limit(30);
+    if(error) throw error;
+    versionHistoryRows=Array.isArray(data)?data:[];
+    renderVersionHistoryList(versionHistoryRows);
+  }catch(e){
+    console.error('Cronologia versioni non disponibile:', e);
+    if(body) body.innerHTML='<p class="form-section-text">Cronologia non disponibile: '+escapeHtml(String(e&&e.message?e.message:e))+'</p>';
+  }
+}
+
+async function restoreVersionFromHistory(historyId){
+  if(!isCurrentUserAdmin()){ showToast("Solo l'amministratore può ripristinare una versione",'error'); return; }
+  const targetId=cloudDiagramId();
+  if(!supabaseClient || !targetId){ showToast('Cloud non collegato: ripristino non disponibile','error'); return; }
+  const row=versionHistoryRows.find(r=>Number(r.id)===Number(historyId));
+  const when=row&&row.saved_at?new Date(row.saved_at).toLocaleString('it-IT'):'';
+  if(!confirm('Ripristinare la versione'+(when?' del '+when:'')+'? Lo stato attuale viene prima salvato nella cronologia.')) return;
+  setSyncStatus('syncing','Ripristino...');
+  try{
+    const { data, error } = await supabaseClient.from('diagrams_history').select('state')
+      .eq('id', historyId).eq('diagram_id', targetId).maybeSingle();
+    if(error) throw error;
+    if(!data || !isValidDiagramState(data.state)){ showToast('Versione non valida o non trovata','error'); setSyncStatus('online','Cloud connesso'); return; }
+    const target=safeClone(data.state);
+    const fallback=[Date.parse((row&&row.row_updated_at)||'')||0,0,'remote'];
+    const prepared=prepareSyncMetaForState(target, fallback, 'remote');
+    target.__sync=prepared.meta;
+    // Ogni valore ripristinato riceve un orologio nuovo: batte le modifiche
+    // successive presenti negli altri browser.
+    Object.keys(target.__sync.clocks).forEach(k=>{ target.__sync.clocks[k]=nextStamp(); });
+    (appState.pages||[]).forEach(pp=>{
+      if(!pp||pp.protected!==true) return;
+      const found=(target.pages||[]).find(p=>p&&p.id===pp.id);
+      if(found) found.protected=true;
+    });
+    const missingProtected=(appState.pages||[]).find(pp=>pp&&pp.protected===true&&!(target.pages||[]).some(p=>p&&p.id===pp.id));
+    if(missingProtected){
+      showToast('Ripristino bloccato: la versione non contiene la pagina protetta "'+(missingProtected.name||'')+'".','error',8000);
+      setSyncStatus('online','Cloud connesso'); return;
+    }
+    // Le entita' aggiunte dopo la versione scelta vengono segnate come eliminate.
+    const targetPaths=collectExistingEntityPaths(target);
+    collectExistingEntityPaths(appState).forEach(p=>{ if(!targetPaths.has(p)) target.__sync.tombs[p]=nextStamp(); });
+    const ok=await writeCloudStateCas(target, lastRemoteUpdatedAt);
+    if(!ok){ showToast('Il diagramma è cambiato nel frattempo: riprova il ripristino.','error',7000); setSyncStatus('online','Cloud connesso'); return; }
+    const localCopy=safeClone(target);
+    localCloudDirty=false;
+    adoptLocalState(localCopy, { updatedAt: lastRemoteUpdatedAt, status: 'Versione ripristinata' });
+    closeVersionHistoryModal();
+    showToast('Versione ripristinata.','success',4000);
+  }catch(e){
+    console.error('Ripristino versione fallito:', e);
+    showToast('Ripristino non riuscito: '+String(e&&e.message?e.message:e),'error',8000);
+    setSyncStatus('online','Cloud connesso');
+  }
+}
+
+async function undoLastCloudSave(){
+  if(!isCurrentUserAdmin()) return;
+  if(!versionHistoryRows.length){ showToast('Nessuna versione da ripristinare','info'); return; }
+  await restoreVersionFromHistory(versionHistoryRows[0].id);
+}
+
+// Se il database rifiuta un salvataggio (pagina protetta o riduzione massiva),
+// si riallinea subito lo stato locale all'ultima versione valida nel Cloud.
+let recoveringFromRejectedSave=false;
+async function recoverFromRejectedCloudSave(){
+  const targetId=cloudDiagramId();
+  if(recoveringFromRejectedSave || !supabaseClient || !targetId) return;
+  recoveringFromRejectedSave=true;
+  try{
+    const { data, error } = await supabaseClient.from('diagrams').select('state,updated_at').eq('id', targetId).maybeSingle();
+    if(error) throw error;
+    if(!data || !isValidDiagramState(data.state)) return;
+    const remoteCopy=safeClone(data.state);
+    prepareSyncStateForMerge(remoteCopy, [Date.parse(data.updated_at||'')||0,0,'remote'], 'remote');
+    lastRemoteUpdatedAt=data.updated_at;
+    localCloudDirty=false;
+    adoptLocalState(remoteCopy, { updatedAt: data.updated_at, status: 'Cloud connesso' });
+    localDocWasBlank=false;
+    setSyncStatus('online','Cloud connesso');
+    showToast('Salvataggio annullato: il diagramma è tornato alla versione valida nel Cloud.','info',7000);
+  }catch(e){ console.error('Ripristino dopo salvataggio rifiutato fallito:', e); }
+  finally{ recoveringFromRejectedSave=false; }
 }
 
 function receiveRemoteState(state, updatedAt, silent) {
@@ -1634,15 +1884,16 @@ function applyRemoteState(state, updatedAt, force, silent) {
 }
 
 function setupRealtime() {
-  if (!supabaseClient) return;
+  const targetId = cloudDiagramId();
+  if (!supabaseClient || !targetId) return;
   try { if (cloudChannel) supabaseClient.removeChannel(cloudChannel); } catch (e) {}
   cloudChannel = supabaseClient
-    .channel('diagram-doc-' + CLOUD_USER_ID)
+    .channel('diagram-doc-' + targetId)
     .on('postgres_changes',
-      { event: '*', schema: 'public', table: 'diagrams', filter: 'id=eq.' + CLOUD_DIAGRAM_ID },
+      { event: '*', schema: 'public', table: 'diagrams', filter: 'id=eq.' + targetId },
       (payload) => {
         const row = payload && payload.new;
-        if (!row || row.id !== CLOUD_DIAGRAM_ID || !row.state) return;
+        if (!row || row.id !== targetId || !row.state) return;
         // Ignora subito l'eco del proprio salvataggio (evita merge e RAM inutili).
         if (lastRemoteUpdatedAt && sameRemoteTimestamp(row.updated_at, lastRemoteUpdatedAt)) return;
         queueRemoteState(row.state, row.updated_at);
@@ -2219,7 +2470,7 @@ function initAppState(){
   // Se c'è Supabase, non scrivere subito il default su localStorage: connectCloud adottera'
   // lo stato remoto (se esiste) o scrivera' il locale sul cloud. Scriviamo default solo
   // se non c'è cloud, per non perdere nulla in assenza di connessione.
-  if (!supabaseClient && !hasSupabaseCredentials()) {
+  if (!supabaseClient && (!hasSupabaseCredentials() || isCloudOffForTest())) {
     saveAppState();
   }
   renderTabs(); renderDiagram();
@@ -2247,11 +2498,14 @@ function renderTabs(){
   if(tabBar) tabBar.classList.toggle('single-page', appState.pages.length<=1);
   const mobilePageName=document.getElementById('mobileMenuPageName');
   if(mobilePageName) mobilePageName.textContent=getCurrentPage()?getCurrentPage().name:'Pagina';
+  const lockSvg='<svg class="tab-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
   appState.pages.forEach((pg,i)=>{
     const act=i===appState.activePageIndex;
     const btn=document.createElement('button');
     btn.className='tab'+(act?' active':'');
-    btn.innerHTML=`<svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span>${escapeHtml(pg.name)}</span>`;
+    const lock=pg&&pg.protected===true?lockSvg:'';
+    btn.innerHTML=`<svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span>${escapeHtml(pg.name)}</span>${lock}`;
+    if(pg&&pg.protected===true) btn.title='Pagina protetta';
     btn.onclick=()=>switchPage(i);
     bar.appendChild(btn);
   });
@@ -2264,11 +2518,96 @@ function renderTabs(){
     btn.title=label;
     btn.setAttribute('aria-label',label);
   });
+  const admin=isCurrentUserAdmin();
+  const protectBtn=document.getElementById('toggleProtectPageBtn');
+  if(protectBtn){
+    protectBtn.classList.toggle('hidden',!admin);
+    const label=locked?'Togli protezione pagina':'Proteggi pagina (non eliminabile)';
+    protectBtn.title=label;
+    protectBtn.setAttribute('aria-label',label);
+    const pl=document.getElementById('toggleProtectLabel');
+    if(pl) pl.textContent=locked?'Sblocca':'Proteggi';
+  }
+  const mobileProtect=document.getElementById('mobileProtectPageBtn');
+  if(mobileProtect){
+    mobileProtect.classList.toggle('hidden',!admin);
+    const ml=document.getElementById('mobileProtectLabel');
+    if(ml) ml.textContent=locked?'Togli protezione pagina':'Proteggi pagina';
+  }
+  ['versionHistoryMenuBtn','mobileVersionHistoryBtn'].forEach(id=>{ const el=document.getElementById(id); if(el) el.classList.toggle('hidden',!admin); });
+  const trashCount=loadTrash().length;
+  const tc=document.getElementById('trashCount'); if(tc) tc.textContent=trashCount?' ('+trashCount+')':'';
+  const tmc=document.getElementById('mobileTrashCount'); if(tmc) tmc.textContent=trashCount?' ('+trashCount+')':'';
 }
 function switchPage(i){ if(i>=0&&i<appState.pages.length){ appState.activePageIndex=i; saveAppState(); renderTabs(); renderDiagram(); } }
 function addNewPage(){ const n=appState.pages.length; const dn='Diagramma '+(n+1); const pn=prompt('Nome nuova pagina:',dn); const fn=(pn&&pn.trim())?pn.trim():dn; appState.pages.push(createDefaultPage(fn)); appState.activePageIndex=n; saveAppState(); renderTabs(); renderDiagram(); }
 function renameCurrentPage(){ const pg=getCurrentPage(); const nn=prompt('Nuovo nome:',pg.name); if(nn&&nn.trim()){ pg.name=nn.trim(); saveAppState({skipPrepare:true}); renderTabs(); } }
-function deleteCurrentPage(){ const pg=getCurrentPage(); if(!pg) return; if(pg.protected===true){ alert('La pagina "'+pg.name+'" è protetta e non può essere eliminata.'); return } if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Eliminare "'+pg.name+'"?')){ appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); } }
+function loadTrash(){
+  try{
+    const raw=localStorage.getItem(TRASH_KEY);
+    const list=raw?JSON.parse(raw):[];
+    if(!Array.isArray(list)) return [];
+    const now=Date.now();
+    const fresh=list.filter(e=>e&&e.page&&Array.isArray(e.page.phases)&&Array.isArray(e.page.connections)&&(now-(Date.parse(e.deletedAt)||0))<TRASH_TTL_MS);
+    if(fresh.length!==list.length){ try{ localStorage.setItem(TRASH_KEY,JSON.stringify(fresh)); }catch(e){} }
+    return fresh;
+  }catch(e){ return []; }
+}
+function saveTrash(list){ try{ localStorage.setItem(TRASH_KEY, JSON.stringify(list)); }catch(e){} }
+function addPageToTrash(page){
+  if(!page) return false;
+  const list=loadTrash();
+  const user=getCurrentAccessUser();
+  list.unshift({ key:uid('trash'), pageId:page.id, name:page.name||'Pagina', deletedAt:new Date().toISOString(), deletedBy:user?user.name:'', page:safeClone(page) });
+  saveTrash(list.slice(0,TRASH_MAX_ITEMS));
+  return true;
+}
+function closeTrashModal(){ const m=document.getElementById('trashModal'); if(!m) return; m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
+function openTrashModal(){ renderTrashModal(); const m=document.getElementById('trashModal'); if(!m) return; m.classList.remove('hidden'); m.classList.add('open'); }
+function renderTrashModal(){
+  const body=document.getElementById('trashBody'); if(!body) return;
+  const list=loadTrash();
+  if(!list.length){ body.innerHTML='<p class="form-section-text">Il cestino è vuoto. Le pagine eliminate restano qui per 30 giorni.</p>'; return; }
+  body.innerHTML='<p class="form-section-text">Le pagine eliminate restano nel cestino per 30 giorni. Il ripristino rimette la pagina nel diagramma, anche nel Cloud.</p><div class="trash-list">'+list.map(entry=>{
+    const when=new Date(entry.deletedAt);
+    const whenText=isNaN(when.getTime())?'':when.toLocaleString('it-IT');
+    return `<div class="trash-item"><div class="trash-item-copy"><b>${escapeHtml(entry.name||'Pagina')}</b><small>Eliminata il ${escapeHtml(whenText)}${entry.deletedBy?' da '+escapeHtml(entry.deletedBy):''}</small></div><div class="trash-item-actions"><button type="button" class="btn btn-secondary btn-sm" onclick="restoreTrashPage('${entry.key}')">Ripristina</button><button type="button" class="btn btn-ghost btn-sm trash-remove" onclick="removeTrashPage('${entry.key}')" title="Elimina dal cestino" aria-label="Elimina dal cestino">✕</button></div></div>`;
+  }).join('')+'</div>';
+}
+function restoreTrashPage(key){
+  const list=loadTrash();
+  const idx=list.findIndex(e=>e.key===key);
+  if(idx<0){ renderTrashModal(); return; }
+  const entry=list[idx];
+  if(appState.pages.some(p=>p&&p.id===entry.pageId)){ alert('Questa pagina esiste già nel diagramma.'); return; }
+  const restored=safeClone(entry.page);
+  appState.pages.push(restored);
+  appState.activePageIndex=appState.pages.length-1;
+  list.splice(idx,1);
+  saveTrash(list);
+  saveAppState();
+  renderTabs(); renderDiagram();
+  renderTrashModal();
+  showToast('Pagina "'+(restored.name||'Pagina')+'" ripristinata','success');
+}
+function removeTrashPage(key){
+  saveTrash(loadTrash().filter(e=>e.key!==key));
+  renderTrashModal();
+}
+function togglePageProtection(){
+  if(!isCurrentUserAdmin()){ showToast("Solo l'amministratore può cambiare la protezione di una pagina",'error'); return; }
+  const pg=getCurrentPage(); if(!pg) return;
+  if(pg.protected===true){
+    if(!confirm('Togliere la protezione dalla pagina "'+pg.name+'"? La pagina potrà essere eliminata.')) return;
+    pg.protected=false;
+  } else {
+    pg.protected=true;
+  }
+  saveAppState({skipPrepare:true});
+  renderTabs();
+  showToast(pg.protected===true?'Pagina protetta: non potrà essere eliminata.':'Protezione rimossa dalla pagina.','success');
+}
+function deleteCurrentPage(){ const pg=getCurrentPage(); if(!pg) return; if(pg.protected===true){ alert('La pagina "'+pg.name+'" è protetta e non può essere eliminata.'); return } if(appState.pages.length<=1){ alert('Almeno una pagina necessaria'); return } if(confirm('Spostare "'+pg.name+'" nel cestino?')){ addPageToTrash(pg); appState.pages.splice(appState.activePageIndex,1); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=appState.pages.length-1; saveAppState(); renderTabs(); renderDiagram(); showToast('Pagina spostata nel cestino: puoi recuperarla per 30 giorni','info',5000); } }
 
 // ===== AUTO CONNECTIONS =====
 // Zona immediatamente precedente a una posizione: nella stessa fase oppure,
@@ -4993,8 +5332,34 @@ function renderParamSettings(){
   cont.innerHTML=names.map((name,i)=>`<div class="settings-param-row${admin?' has-actions':''}"><span class="settings-param-index">${i+1}</span><input type="text" value="${escapeHtml(name)}" placeholder="Nome parametro ${i+1}" aria-label="Parametro ${i+1}" oninput="updateGlobalParamNameLive(${i},this.value)" onchange="updateGlobalParamName(${i},this.value)" class="input">${admin?`<div class="access-user-actions"><button type="button" class="access-order-btn" onclick="moveTableParam(${i},-1)" ${i===0?'disabled':''} aria-label="Sposta su" title="Sposta su">↑</button><button type="button" class="access-order-btn" onclick="moveTableParam(${i},1)" ${i===names.length-1?'disabled':''} aria-label="Sposta giù" title="Sposta giù">↓</button><button type="button" class="access-remove-btn" onclick="removeTableParam(${i})" ${names.length<=1?'disabled':''} aria-label="Rimuovi parametro" title="Rimuovi parametro">✕</button></div>`:''}</div>`).join('');
   if(admin) cont.insertAdjacentHTML('beforeend','<button type="button" class="btn btn-secondary btn-sm settings-param-add" onclick="addTableParam()">+ Aggiungi parametro</button>');
 }
-function openSettingsModal(){ ensureAccessUsers(); renderParamSettings(); renderAccessUsersSettings(); const divInput=document.getElementById('priorityScoreDivisor'); if(divInput) divInput.value=getPriorityScoreDivisor(); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
+function openSettingsModal(){ ensureAccessUsers(); renderParamSettings(); renderAccessUsersSettings(); syncTestModeInputs(); const divInput=document.getElementById('priorityScoreDivisor'); if(divInput) divInput.value=getPriorityScoreDivisor(); const modal=document.getElementById('settingsModal'); modal.classList.remove('hidden'); modal.classList.add('open'); }
 function closeSettingsModal(){ const modal=document.getElementById('settingsModal'); modal.classList.remove('open'); setTimeout(()=>{ modal.classList.add('hidden'); }, 200); }
+function syncTestModeInputs(){
+  const modeEl=document.getElementById('testModeToggle');
+  const cloudEl=document.getElementById('testCloudToggle');
+  const hint=document.getElementById('testModeHint');
+  const local=isLocalHostOrigin();
+  const mode=isTestModeEnabled();
+  if(modeEl){ modeEl.checked=mode; modeEl.disabled=local; }
+  if(cloudEl){ cloudEl.checked=isTestCloudSyncEnabled(); cloudEl.disabled=!mode; }
+  if(hint){
+    hint.textContent = local
+      ? 'Su localhost o da file la modalità test è sempre attiva: il Cloud condiviso non viene mai contattato.'
+      : (mode ? (isTestCloudSyncEnabled() ? 'Sincronizzazione attiva solo sulla riga di prova.' : 'Cloud disattivato: il diagramma resta solo su questo browser.') : 'Cloud condiviso attivo.');
+  }
+}
+function restartCloudConnection(){
+  teardownCloud();
+  cloudGeneration++;
+  if(supabaseClient){ try { supabaseClient.removeAllChannels(); } catch(e){} }
+  supabaseClient=null; supabaseConfig=null;
+  // Cambiando riga cloud si riparte dal documento di destinazione, senza
+  // trascinare modifiche fatte su un'altra riga.
+  localDocWasBlank=true;
+  localCloudDirty=false;
+  if(initSupabase()) connectCloud(true);
+  else { setSyncStatus('local', isTestModeEnabled()?'Modalità test · Locale':'Locale'); updateCloudSaveNotice(); }
+}
 function updateGlobalParamName(i,v){ renameParamEverywhere(i,v); }
 // Anteprima mentre si scrive: aggiorna subito tutti i nomi in memoria,
 // il salvataggio avviene al blur/conferma.
@@ -5027,6 +5392,13 @@ function updateGlobalParamNameLive(i,v){
 }
 function saveSettings(e){
   e.preventDefault();
+  const prevTarget=cloudDiagramId();
+  const modeEl=document.getElementById('testModeToggle');
+  const cloudEl=document.getElementById('testCloudToggle');
+  try{
+    if(modeEl && !modeEl.disabled){ if(modeEl.checked) localStorage.setItem(TEST_MODE_KEY,'1'); else localStorage.removeItem(TEST_MODE_KEY); }
+    if(cloudEl){ if(cloudEl.checked && isTestModeEnabled()) localStorage.setItem(TEST_CLOUD_KEY,'1'); else localStorage.removeItem(TEST_CLOUD_KEY); }
+  }catch(err){}
   const divInput=document.getElementById('priorityScoreDivisor');
   if(divInput && isCurrentUserAdmin()){
     const raw=String(divInput.value).trim();
@@ -5044,6 +5416,7 @@ function saveSettings(e){
   saveAppState();
   closeSettingsModal();
   renderDiagram();
+  if(prevTarget!==cloudDiagramId()) restartCloudConnection();
   showToast('Impostazioni salvate: priorità ricalcolate in tutto il diagramma','success');
 }
 function resetSettingsToDefault(){

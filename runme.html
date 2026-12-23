@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261223b">
+<link rel="stylesheet" href="styles.css?v=20261223c">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -69,6 +69,10 @@
 <svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
 <span class="toolbar-menu-copy"><b>Impostazioni</b><small>Parametri globali</small></span>
 </button>
+<button type="button" role="menuitem" id="versionHistoryMenuBtn" class="hidden" onclick="closeToolbarMenu();openVersionHistoryModal()">
+<svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+<span class="toolbar-menu-copy"><b>Cronologia versioni</b><small>Versioni salvate nel Cloud</small></span>
+</button>
 <button type="button" role="menuitem" onclick="closeToolbarMenu();openFusionModal()">
 <svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg>
 <span class="toolbar-menu-copy"><b>Fusion 360</b><small>Collegamento CAD</small></span>
@@ -104,6 +108,8 @@
 </div>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();renameCurrentPage()"><span>Rinomina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
 <button type="button" id="mobileDeletePageBtn" class="mobile-menu-row danger" onclick="closeMobileMenu();deleteCurrentPage()"><span>Elimina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
+<button type="button" id="mobileTrashBtn" class="mobile-menu-row" onclick="closeMobileMenu();openTrashModal()"><span>Cestino pagine<em id="mobileTrashCount"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
+<button type="button" id="mobileProtectPageBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();togglePageProtection()"><span id="mobileProtectLabel">Proteggi pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button>
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">Contesto</div>
@@ -131,6 +137,7 @@
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">App</div>
+<button type="button" id="mobileVersionHistoryBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();openVersionHistoryModal()"><span>Cronologia versioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openHistoryModal()"><span>Cronologia modifiche</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobileSaveNotice"></em><em id="mobilePresenceText"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></button>
 <button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openSettingsModal()"><span>Impostazioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
@@ -182,6 +189,8 @@
 <div class="tab-bar">
 <div class="tabs" id="tabsBar"></div>
 <div class="tab-actions">
+<button class="btn btn-ghost btn-sm" id="trashBtn" onclick="openTrashModal()" title="Cestino pagine" aria-label="Cestino pagine"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> <span class="tab-action-label">Cestino<span id="trashCount"></span></span></button>
+<button class="btn btn-ghost btn-sm hidden" id="toggleProtectPageBtn" onclick="togglePageProtection()" title="Proteggi pagina" aria-label="Proteggi pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg> <span class="tab-action-label" id="toggleProtectLabel">Proteggi</span></button>
 <button class="btn btn-ghost btn-sm" onclick="renameCurrentPage()" title="Rinomina pagina" aria-label="Rinomina pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> <span class="tab-action-label">Rinomina</span></button>
 <button class="btn btn-ghost btn-sm" id="deletePageBtn" onclick="deleteCurrentPage()" title="Elimina pagina" aria-label="Elimina pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> <span class="tab-action-label">Elimina</span></button>
 </div>
@@ -360,6 +369,13 @@
     <label class="label" for="priorityScoreDivisor">Divisore del punteggio</label>
     <input type="number" class="input" id="priorityScoreDivisor" min="1" max="1000" step="1" inputmode="numeric" value="75">
   </div>
+</div>
+<div class="test-mode-settings">
+  <div class="form-section-header">Modalità test</div>
+  <p class="form-section-text">In modalità test l'app non si collega al diagramma condiviso: i salvataggi restano solo su questo browser. Su localhost o da file è sempre attiva.</p>
+  <label class="settings-check"><input type="checkbox" id="testModeToggle" onchange="syncTestModeInputs()"> <span>Modalità test (Cloud condiviso disattivato)</span></label>
+  <label class="settings-check"><input type="checkbox" id="testCloudToggle"> <span>Sincronizza solo sulla riga di prova (mai sul diagramma vero)</span></label>
+  <p class="form-section-text" id="testModeHint"></p>
 </div>
 <div class="fusion-settings">
   <div class="form-section-header">Fusion 360</div>
@@ -580,12 +596,36 @@
 </div>
 </div>
 
+<!-- Cestino pagine -->
+<div class="modal-overlay hidden" id="trashModal">
+<div class="modal">
+<div class="modal-header">
+<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Cestino pagine</h3>
+<button class="modal-close" onclick="closeTrashModal()" aria-label="Chiudi">✕</button>
+</div>
+<div class="modal-content" id="trashBody"></div>
+<div class="modal-actions modal-actions-end"><button type="button" class="btn btn-primary" onclick="closeTrashModal()">Chiudi</button></div>
+</div>
+</div>
+
+<!-- Cronologia versioni -->
+<div class="modal-overlay hidden" id="versionHistoryModal">
+<div class="modal modal-lg">
+<div class="modal-header">
+<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg> Cronologia versioni</h3>
+<button class="modal-close" onclick="closeVersionHistoryModal()" aria-label="Chiudi">✕</button>
+</div>
+<div class="modal-content" id="versionHistoryBody"></div>
+<div class="modal-actions modal-actions-spread"><button type="button" class="btn btn-secondary" id="undoLastSaveBtn" onclick="undoLastCloudSave()">Annulla ultimo salvataggio</button><button type="button" class="btn btn-primary" onclick="closeVersionHistoryModal()">Chiudi</button></div>
+</div>
+</div>
+
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
 <!-- Toast -->
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20261223b"></script>
+<script defer src="app.js?v=20261223c"></script>
 </body>
 </html>
