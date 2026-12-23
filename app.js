@@ -7369,6 +7369,17 @@ function renderDiagram(){
       // prima (nessun nuovo layout) e si toccano solo le parti cambiate.
       const kept=reconcileNode(reuseRoot, phasesDiv);
       renderCache.phasesEl=kept;
+      // Le schede e i blocchi invariati restano quelli gia' a schermo: la
+      // cache deve puntare ai nodi vivi, non a quelli appena costruiti e
+      // scartati, altrimenti gli aggiornamenti veloci successivi lavorano
+      // su nodi staccati e il diagramma a schermo resta fermo.
+      const livePhaseEls=new Map(), liveLevelEls=new Map(), liveBoxEls=new Map();
+      kept.querySelectorAll('.phase-block[data-phase-id]').forEach(el=>livePhaseEls.set(el.dataset.phaseId, el));
+      kept.querySelectorAll('.level-block[data-level-id]').forEach(el=>liveLevelEls.set(el.dataset.levelId, el));
+      kept.querySelectorAll('.box-card[data-box-id]').forEach(el=>liveBoxEls.set(el.dataset.boxId, el));
+      renderCache.phaseEls=livePhaseEls;
+      renderCache.levelEls=liveLevelEls;
+      renderCache.boxEls=liveBoxEls;
     } else {
       const old=cont.querySelector('.phases-container');
       if(old) old.remove();
