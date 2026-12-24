@@ -1372,10 +1372,7 @@ function adoptLocalState(merged, options) {
   // eventuali correzioni locali (blocco e unicità) restano da sincronizzare.
   ensurePartFileNames();
   observeMetaClocks(appState.__sync);
-  try {
-    localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
-    localStorage.setItem('cascade_local_updated_at', opts.updatedAt || new Date().toISOString());
-  } catch (e) {}
+  try { writeLocalState(opts.updatedAt || new Date().toISOString()); } catch (e) {}
 
   const changed = !syncStateEqual(appState, previousState, { ignoreSync: true, ignoreActive: true, ignoreDerived: true });
   if (changed) {
@@ -2412,6 +2409,29 @@ const saveAppState = (opts) => {
   scheduleCloudSave();
 };
 let localPersistDirty=false, localPersistTimer=null;
+// Scrive lo stato nel browser. Se la memoria locale e' piena libera prima il
+// cestino (le pagine eliminate sono solo una copia di comodo) e riprova, cosi'
+// il diagramma non resta senza salvataggio locale.
+function writeLocalState(updatedAt){
+  const stamp=updatedAt || new Date(lastLocalChangeAt).toISOString();
+  const payload=JSON.stringify(appState);
+  const attempt=()=>{
+    localStorage.setItem('cascade_diagram_app', payload);
+    localStorage.setItem('cascade_local_updated_at', stamp);
+  };
+  try{ attempt(); return 'ok'; }
+  catch(e){
+    try{
+      let list=loadTrash();
+      while(list.length){
+        list.pop();
+        saveTrash(list);
+        try{ attempt(); return 'freed'; }catch(err){}
+      }
+    }catch(err){}
+    throw e;
+  }
+}
 function flushLocalPersist(force){
   if(localPersistTimer){ clearTimeout(localPersistTimer); localPersistTimer=null; }
   if(!localPersistDirty && !force) return;
@@ -2421,9 +2441,13 @@ function flushLocalPersist(force){
       const changed=captureLocalChanges();
       if(changed>0) localDocWasBlank=false;
     }
-    localStorage.setItem('cascade_local_updated_at', new Date(lastLocalChangeAt).toISOString());
-    localStorage.setItem('cascade_diagram_app', JSON.stringify(appState));
+    const saved=writeLocalState();
+    if(saved==='freed'){
+      try{ showToast('Memoria locale piena: liberato il cestino per salvare il diagramma.','info',3500); }catch(err){}
+    }
   }catch(e){
+    // Resta da salvare: si riprova al prossimo giro o alla chiusura.
+    localPersistDirty=true;
     console.warn('Salvataggio locale non riuscito:', e);
     try{
       if(!window.__localSaveWarned){
@@ -7923,7 +7947,16 @@ function reconcileNode(oldNode, newNode){
     sig = newNode.__renderSig!==undefined ? newNode.__renderSig : newNode.outerHTML;
     let oldSig = oldNode.__renderSig;
     if(oldSig===undefined){ oldSig=oldNode.outerHTML; oldNode.__renderSig=oldSig; }
-    if(sig===oldSig) return oldNode;
+    if(sig===oldSig){
+      // La firma della modifica copre solo l'intestazione: le parti dentro
+      // possono essere cambiate (per esempio da "Da fare" a "Fatto").
+      if(oldNode.matches && oldNode.matches('.box-card')){
+        syncElementAttributes(oldNode, newNode);
+        reconcileChildren(oldNode, newNode);
+        return oldNode;
+      }
+      return oldNode;
+    }
     if(oldNode.matches && oldNode.matches('.space-card, .box-card')){
       // Scheda parte o modifica cambiata: si sostituisce in blocco con il
       // nuovo nodo gia' costruito, senza scendere tra figli, input e tabelle.
