@@ -234,7 +234,7 @@ h1, h2, h3, h4 {
   color: #93a7c8;
   font-size: 14px;
   line-height: 1;
-  transition: all .15s;
+  transition: color .15s, background-color .15s, border-color .15s;
   box-shadow: none;
 }
 .icon-btn svg { width: 16px; height: 16px; flex: none; }
@@ -954,7 +954,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   align-items: center;
   justify-content: space-between;
 }
-.toolbar-left { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.toolbar-left { display: flex; align-items: center; gap: .75rem; min-width: 0; } body.diagram-moving .toolbar { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .toolbar-left > div { min-width: 0; }
 .toolbar-title {
   font-size: .82rem;
@@ -1072,7 +1072,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   font-weight: 700;
   color: #cbd5e1;
   white-space: nowrap;
-  transition: all .2s;
+  transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s, transform .2s;
 }
 .sync-dot {
   width: 8px;
@@ -1085,7 +1085,7 @@ select.input option { background: #0b1424; color: var(--ink); }
 .sync-badge.online { border-color: rgba(34,197,94,.45); color: #bbf7d0; }
 .sync-badge.online .sync-dot { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.35); }
 .sync-badge.syncing { border-color: rgba(245,158,11,.45); color: #fde68a; }
-.sync-badge.syncing .sync-dot { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.3); animation: pulse 1s infinite; }
+.sync-badge.syncing .sync-dot { position: relative; background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.3); } .sync-badge.syncing .sync-dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid rgba(245,158,11,.5); animation: pulseRing 1s ease-out infinite; pointer-events: none; }
 .sync-badge.error { border-color: rgba(239,68,68,.5); color: #fecaca; }
 .sync-badge.error .sync-dot { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.3); }
 .sync-badge.local { border-color: rgba(100,116,139,.3); color: #cbd5e1; }
@@ -1103,7 +1103,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   color: #e2e8f0;
   cursor: pointer;
   user-select: none;
-  transition: all .2s;
+  transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s, transform .2s;
 }
 .presence-indicator:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,.3); border-color: rgba(100,116,139,.4); }
 .presence-dot {
@@ -1112,13 +1112,13 @@ select.input option { background: #0b1424; color: var(--ink); }
   border-radius: 50%;
   background: #4ade80;
   box-shadow: 0 0 0 3px rgba(34,197,94,.4);
-  animation: pulse 2s infinite;
+  position: relative;
 }
-.presence-count { font-weight: 700; color: #4ade80; }
-@keyframes pulse {
-  0% { box-shadow: 0 0 0 3px rgba(34,197,94,.4); }
-  70% { box-shadow: 0 0 0 8px rgba(34,197,94,.0); }
-  100% { box-shadow: 0 0 0 3px rgba(34,197,94,.4); }
+.presence-dot::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid rgba(34,197,94,.5); animation: pulseRing 2s ease-out infinite; pointer-events: none; } .presence-count { font-weight: 700; color: #4ade80; }
+@keyframes pulseRing {
+  0% { transform: scale(.72); opacity: .95; }
+  70% { transform: scale(1.9); opacity: 0; }
+  100% { transform: scale(1.9); opacity: 0; }
 }
 
 /* ---------------------------------------------------------------- TAB BAR */
@@ -1298,7 +1298,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   border: 2px solid rgba(255,255,255,.18);
   cursor: pointer;
   user-select: none;
-  transition: all .25s;
+  transition: background-color .25s, border-color .25s, color .25s, box-shadow .25s, transform .25s;
   background: linear-gradient(135deg, rgba(255,255,255,.05), rgba(255,255,255,.02));
   box-shadow: none;
 }
@@ -1316,7 +1316,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   border-radius: .6rem;
   padding: .5rem .65rem;
   gap: .6rem;
-  transition: all .25s;
+  transition: background-color .25s, border-color .25s, color .25s, box-shadow .25s, transform .25s;
 }
 .conn-source-item:hover {
   background: #12203a;
@@ -1344,7 +1344,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   border: 1px solid transparent;
   box-shadow: none;
   white-space: nowrap;
-  transition: all .2s;
+  transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s, transform .2s;
 }
 .conn-toggle.connect {
   background: linear-gradient(180deg, #22c55e, #16a34a);

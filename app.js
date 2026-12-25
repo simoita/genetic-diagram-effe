@@ -2232,8 +2232,13 @@ const HISTORY_TITLES = {
 const HISTORY_SKIP = new Set(['initAppState','switchPage','ensureAutomaticCombinations','saveFile','syncStickyOffsets']);
 const HISTORY_COALESCE = new Set(['updateTableFieldDirect','updateGlobalParamNameLive']);
 function editHistorySnapshot(){
-  try{ return JSON.stringify(appState, (k,v)=> k==='__sync' ? undefined : v); }
-  catch(e){ return ''; }
+  try{
+    // Copia superficiale senza i metadati di sincronizzazione: evita il
+    // replacer funzione che rallenta JSON.stringify sui documenti grandi.
+    const copy=Object.assign({}, appState);
+    delete copy.__sync;
+    return JSON.stringify(copy);
+  }catch(e){ return ''; }
 }
 function editHistoryCaller(){
   try{
@@ -2404,6 +2409,9 @@ const saveAppState = (opts) => {
   appState.priorityScoreDivisor=getPriorityScoreDivisor();
   lastLocalChangeAt = Date.now();
   syncShadowDirty=true;
+  // I testi possono essere cambiati anche senza un nuovo render (es. valori
+  // tabella): l'indice di ricerca si ricostruisce al prossimo tasto.
+  if(renderCache && renderCache.searchIndex) renderCache.searchIndex=null;
   scheduleLocalPersist();
   recordEditHistory();
   scheduleCloudSave();
@@ -3751,11 +3759,11 @@ function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, on
   return true;
 }
 // Collega OGNI parte della zona precedente a una parte della modifica di destinazione
-function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
+function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing, shared){
   if(!prevLevel || !targetBox) return;
-  const flow=buildFlowIndex(pg);
-  const existingByKey=buildExistingPartKeys(pg);
-  const counts=new Map(flow.spaceCounts);
+  const flow=shared ? shared.flow : buildFlowIndex(pg);
+  const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
+  const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
     if(normalizeStatus(srcBox.status)==='failed') return;
     const outlets=flow.outlets.get(srcBox.id)||[];
@@ -3765,11 +3773,11 @@ function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing){
   });
 }
 // Collega tutte le modifiche di una zona a tutte quelle della zona successiva
-function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing){
+function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing, shared){
   if(!prevLevel || !targetLevel) return;
-  const flow=buildFlowIndex(pg);
-  const existingByKey=buildExistingPartKeys(pg);
-  const counts=new Map(flow.spaceCounts);
+  const flow=shared ? shared.flow : buildFlowIndex(pg);
+  const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
+  const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
     if(normalizeStatus(srcBox.status)==='failed') return;
     const outlets=flow.outlets.get(srcBox.id)||[];
@@ -3781,12 +3789,12 @@ function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing){
   });
 }
 // Il modifica alimenta ogni parte delle modifiche della zona successiva
-function connectBoxToLevel(pg, srcBox, nextLevel){
+function connectBoxToLevel(pg, srcBox, nextLevel, shared){
   if(!srcBox || !nextLevel) return;
-  const flow=buildFlowIndex(pg);
+  const flow=shared ? shared.flow : buildFlowIndex(pg);
   const outlets=flow.outlets.get(srcBox.id)||[];
-  const existingByKey=buildExistingPartKeys(pg);
-  const counts=new Map(flow.spaceCounts);
+  const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
+  const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   nextLevel.boxes.forEach(tgtBox=>{
     outlets.forEach(outlet=>{
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, tgtBox);
@@ -4166,11 +4174,14 @@ function pruneAndRebuild(pg){
     const outlet=c.srcSpaceIndex||0;
     return outlets.includes(outlet) || isPreservedOutlet(flow,c.srcBoxId,outlet);
   });
+  // Un solo indice di flusso per tutto il giro: prima veniva ricostruito
+  // per ogni zona, costando O(zone x parti) sui diagrammi grandi.
+  const shared={flow, existingByKey:buildExistingPartKeys(pg), counts:new Map(flow.spaceCounts)};
   pg.phases.forEach((ph,pi)=>{
     ph.levels.forEach((lv,li)=>{
       const prev=previousLevelFor(pg,pi,li);
       if(!prev) return;
-      connectLevelToLevel(pg, prev, lv, true);
+      connectLevelToLevel(pg, prev, lv, true, shared);
     });
   });
   ensureAutomaticCombinations();
@@ -4370,7 +4381,7 @@ function recalculatePriorities(pg, opts){
     }
   });
 
-  lookup=reindexAllBoxParts(pg)||buildConnectionLookup(pg);
+  lookup=reindexAllBoxParts(pg)||lookup;
   const index=lookup.index;
   // La priorità teorica di una parte deriva dalla priorità effettiva della
   // parte collegata a monte: quando quella cambia, anche le parti successive
@@ -4410,7 +4421,7 @@ function recalculatePriorities(pg, opts){
 }
 // ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
 const STATUS_VALUES=['todo','in-progress','done','failed'];
-function normalizeStatus(s){ return STATUS_VALUES.includes(s)?s:'todo'; }
+function normalizeStatus(s){ return s==='todo'||s==='in-progress'||s==='done'||s==='failed'?s:'todo'; }
 function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':s==='failed'?'Fallito':'Da fare'; }
 function nextStatus(s){ const i=STATUS_VALUES.indexOf(normalizeStatus(s)); return STATUS_VALUES[(i+1)%STATUS_VALUES.length]; }
 // Gli stati sono liberi in entrambi i sensi: anche un elemento "Fatto" può
@@ -4552,7 +4563,7 @@ function ghostPartState(pg, lookup){
   return {ghost,hidden};
 }
 function ghostPartIds(pg, lookup){ return ghostPartState(pg, lookup).ghost; }
-function inactivePartIds(pg, lookup){ const s=ghostPartState(pg, lookup); return new Set([...s.ghost,...s.hidden]); }
+function inactivePartIds(pg, lookup){ const s=ghostPartState(pg, lookup); const out=new Set(); s.ghost.forEach(id=>out.add(id)); s.hidden.forEach(id=>out.add(id)); return out; }
 // Una parte fallita non si collega piu alle parti delle zone successive
 function applySpaceFailureCascade(pg, part){
   pruneAndRebuild(pg);
@@ -5544,42 +5555,97 @@ function setSearchCount(n,q){
   el.textContent=q?String(n):'';
   el.classList.toggle('no-results', !!q && n===0);
 }
+// Indice di ricerca: i testi vengono messi in minuscolo una sola volta per
+// render, cosi' ogni tasto digitato non rilegge e riconverte tutto il diagramma.
+function buildSearchIndex(pg){
+  const low=v=>String(v||'').toLowerCase();
+  const levelText=new Map(), boxText=new Map(), boxLevel=new Map(), partText=new Map();
+  ((pg&&pg.phases)||[]).forEach(ph=>{
+    const pl=low(ph.name);
+    (ph.levels||[]).forEach(lv=>{
+      levelText.set(lv.id, pl+'\u001f'+low(lv.name)+'\u001f'+low(lv.description));
+      (lv.boxes||[]).forEach(b=>{
+        boxText.set(b.id, low(b.title)+'\u001f'+low(b.description));
+        boxLevel.set(b.id, lv.id);
+      });
+    });
+  });
+  ((pg&&pg.connections)||[]).forEach(c=>{
+    let t=low(c.file)+'\u001f'+low(c.notes);
+    if(c.tableValues) c.tableValues.forEach(tv=>{ t+='\u001f'+low(tv.name)+'\u001f'+low(tv.value); });
+    partText.set(c.id, {text:t, boxId:c.targetBoxId});
+  });
+  return {levelText, boxText, boxLevel, partText};
+}
+function getSearchIndex(pg){
+  const cache=renderCache && renderCache.pg===pg ? renderCache : null;
+  if(cache && cache.searchIndex) return cache.searchIndex;
+  const idx=buildSearchIndex(pg);
+  if(cache) cache.searchIndex=idx;
+  return idx;
+}
+function getSearchDom(pg){
+  const cache=renderCache && renderCache.pg===pg ? renderCache : null;
+  if(cache && cache.searchDom) return cache.searchDom;
+  // Le schede vengono raccolte una sola volta per render: digitare non
+  // ripete piu' la ricerca nel DOM ne' rilegge gli stessi nodi.
+  const dom={
+    boxEls:Array.from(document.querySelectorAll('.box-card:not(.preview-box-card)')),
+    partEls:Array.from(document.querySelectorAll('.space-card[data-conn-id]')),
+    levelEls:Array.from(document.querySelectorAll('.level-block:not(.preview-level-block)'))
+  };
+  if(cache) cache.searchDom=dom;
+  return dom;
+}
 function applySearch(){
   const q=(searchQuery||'').trim().toLowerCase();
-  const boxEls=document.querySelectorAll('.box-card:not(.preview-box-card)');
-  const partEls=document.querySelectorAll('.space-card[data-conn-id]');
-  const levelEls=document.querySelectorAll('.level-block:not(.preview-level-block)');
+  const pg=getCurrentPage();
+  const cache=renderCache && renderCache.pg===pg ? renderCache : null;
+  const dom=getSearchDom(pg);
+  const prev=cache ? cache.searchState : null;
   if(!q){
-    boxEls.forEach(el=>el.classList.remove('search-miss','search-hit'));
-    partEls.forEach(el=>el.classList.remove('search-hit'));
-    levelEls.forEach(el=>el.classList.remove('search-hit'));
+    if(prev){
+      dom.boxEls.forEach(el=>{ const id=el.dataset.boxId; if(prev.boxHit.has(id)||prev.boxMiss.has(id)) el.classList.remove('search-miss','search-hit'); });
+      dom.partEls.forEach(el=>{ if(prev.partHit.has(el.dataset.connId)) el.classList.remove('search-hit'); });
+      dom.levelEls.forEach(el=>{ if(prev.levelHit.has(el.dataset.levelId)) el.classList.remove('search-hit'); });
+    } else {
+      dom.boxEls.forEach(el=>el.classList.remove('search-miss','search-hit'));
+      dom.partEls.forEach(el=>el.classList.remove('search-hit'));
+      dom.levelEls.forEach(el=>el.classList.remove('search-hit'));
+    }
+    if(cache) cache.searchState=null;
     setSearchCount(0,'');
     return;
   }
-  const pg=getCurrentPage();
-  const has=s=>String(s||'').toLowerCase().includes(q);
+  if(!pg) return;
+  const idx=getSearchIndex(pg);
   const levelHit=new Set(), boxHit=new Set(), partHit=new Set();
-  pg.phases.forEach(ph=>{
-    const phHit=has(ph.name);
-    ph.levels.forEach(lv=>{
-      if(phHit||has(lv.name)||has(lv.description)) levelHit.add(lv.id);
-      lv.boxes.forEach(b=>{ if(has(b.title)||has(b.description)) boxHit.add(b.id); });
+  idx.levelText.forEach((hay,id)=>{ if(hay.includes(q)) levelHit.add(id); });
+  idx.boxText.forEach((hay,id)=>{ if(hay.includes(q)) boxHit.add(id); });
+  idx.partText.forEach((info,id)=>{
+    if(info.text.includes(q)){ partHit.add(id); boxHit.add(info.boxId); }
+  });
+  const boxMiss=new Set();
+  idx.boxLevel.forEach((lvId,boxId)=>{ if(!boxHit.has(boxId) && !levelHit.has(lvId)) boxMiss.add(boxId); });
+  if(prev){
+    // Si toccano solo le schede il cui esito e' cambiato dall'ultimo tasto.
+    dom.boxEls.forEach(el=>{
+      const id=el.dataset.boxId;
+      if(prev.boxHit.has(id)!==boxHit.has(id)) el.classList.toggle('search-hit', boxHit.has(id));
+      if(prev.boxMiss.has(id)!==boxMiss.has(id)) el.classList.toggle('search-miss', boxMiss.has(id));
     });
-  });
-  pg.connections.forEach(c=>{
-    let hit=has(c.file)||has(c.notes);
-    if(!hit && c.tableValues) hit=c.tableValues.some(tv=>has(tv.name)||has(tv.value));
-    if(hit){ partHit.add(c.id); boxHit.add(c.targetBoxId); }
-  });
-  boxEls.forEach(el=>{
-    const boxId=el.dataset.boxId;
-    const lvEl=el.closest('.level-block');
-    const zoneMatch=!!lvEl&&levelHit.has(lvEl.dataset.levelId);
-    el.classList.toggle('search-hit', boxHit.has(boxId));
-    el.classList.toggle('search-miss', !boxHit.has(boxId) && !zoneMatch);
-  });
-  partEls.forEach(el=>el.classList.toggle('search-hit', partHit.has(el.dataset.connId)));
-  levelEls.forEach(el=>el.classList.toggle('search-hit', levelHit.has(el.dataset.levelId)));
+    dom.partEls.forEach(el=>{ const id=el.dataset.connId; if(prev.partHit.has(id)!==partHit.has(id)) el.classList.toggle('search-hit', partHit.has(id)); });
+    dom.levelEls.forEach(el=>{ const id=el.dataset.levelId; if(prev.levelHit.has(id)!==levelHit.has(id)) el.classList.toggle('search-hit', levelHit.has(id)); });
+  } else {
+    dom.boxEls.forEach(el=>{
+      const id=el.dataset.boxId;
+      el.classList.toggle('search-hit', boxHit.has(id));
+      el.classList.toggle('search-miss', boxMiss.has(id));
+    });
+    dom.partEls.forEach(el=>el.classList.toggle('search-hit', partHit.has(el.dataset.connId)));
+    dom.levelEls.forEach(el=>el.classList.toggle('search-hit', levelHit.has(el.dataset.levelId)));
+  }
+  if(cache) cache.searchState={boxHit, boxMiss, partHit, levelHit};
   setSearchCount(boxHit.size+levelHit.size, q);
 }
 let searchFrame=0;
@@ -6025,6 +6091,7 @@ function focusCrumb(kind, id, label, status) {
 }
 
 function renderFocusBar(pg) {
+  viewportRectCache=null;
   const bar = document.getElementById('focusBar');
   if (!bar) return;
   const f = resolveFocus(pg || getCurrentPage());
@@ -6923,10 +6990,26 @@ function confirmPreviewAttach(){
   if(targetPhase) panToPhase(targetPhase.id);
 }
 
+let previewSectionCache=null;
 function renderPreviewSection(container,pg){
   const list=normalizePreviewPhases(pg);
   let zoneCount=0, boxCount=0;
-  list.forEach(ph=>(ph.levels||[]).forEach(lv=>{ zoneCount++; boxCount+=(lv.boxes||[]).length; }));
+  // Firma leggera dell'anteprima: se nulla e' cambiato si riusa il nodo
+  // gia' pronto invece di ricostruire e riparsare l'HTML a ogni render.
+  let sig='';
+  list.forEach(ph=>{
+    sig+='P'+ph.id+'\u001f'+(ph.name||'')+'\u001f'+(ph.color||'')+'\u001e';
+    (ph.levels||[]).forEach(lv=>{
+      zoneCount++; boxCount+=(lv.boxes||[]).length;
+      sig+='L'+lv.id+'\u001f'+(lv.name||'')+'\u001f'+(lv.description||'')+'\u001e';
+      (lv.boxes||[]).forEach(b=>{ sig+='B'+b.id+'\u001f'+(b.title||'')+'\u001f'+(b.description||'')+'\u001e'; });
+    });
+  });
+  sig+='\u001d'+((pg.phases||[]).map(p=>p.id).join(','));
+  if(previewSectionCache && previewSectionCache.sig===sig){
+    container.appendChild(previewSectionCache.el);
+    return;
+  }
   const section=document.createElement('section');
   section.className='preview-section';
   section.setAttribute('aria-label','Anteprima scollegata dal diagramma');
@@ -7014,67 +7097,50 @@ function renderPreviewSection(container,pg){
   parts.push('</div>');
   section.innerHTML=parts.join('');
   container.appendChild(section);
+  previewSectionCache={sig, el:section};
 }
 
-function drawPreviewConnections(svg,contRect,sc,pg){
+const PREVIEW_ARROW_DEF='<marker id="preview-arrow" viewBox="0 0 7 7" refX="6" refY="3.5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="#94a3b8"/></marker>';
+const svgEscape=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+// Costruisce solo il markup delle connessioni di anteprima, senza toccare il
+// DOM: le misure vengono lette prima di riscrivere lo SVG (un solo reflow).
+function buildPreviewConnectionsMarkup(contRect,sc,pg){
   const list=(pg&&Array.isArray(pg.previewPhases))?pg.previewPhases:[];
-  if(!list.length) return;
+  if(!list.length) return '';
   const localRect=el=>{
     const r=el.getBoundingClientRect();
     return {left:(r.left-contRect.left)/sc, top:(r.top-contRect.top)/sc, right:(r.right-contRect.left)/sc, bottom:(r.bottom-contRect.top)/sc, width:r.width/sc, height:r.height/sc};
   };
-  let defs=svg.querySelector('defs');
-  if(!defs){ defs=document.createElementNS('http://www.w3.org/2000/svg','defs'); svg.appendChild(defs); }
-  if(!svg.querySelector('#preview-arrow')){
-    const marker=document.createElementNS('http://www.w3.org/2000/svg','marker');
-    marker.setAttribute('id','preview-arrow');
-    marker.setAttribute('viewBox','0 0 7 7');
-    marker.setAttribute('refX','6'); marker.setAttribute('refY','3.5');
-    marker.setAttribute('markerWidth','7'); marker.setAttribute('markerHeight','7');
-    marker.setAttribute('markerUnits','userSpaceOnUse'); marker.setAttribute('orient','auto');
-    const tip=document.createElementNS('http://www.w3.org/2000/svg','path');
-    tip.setAttribute('d','M0,0 L7,3.5 L0,7 Z'); tip.setAttribute('fill','#94a3b8');
-    marker.appendChild(tip); defs.appendChild(marker);
-  }
-  const group=document.createElementNS('http://www.w3.org/2000/svg','g');
-  group.setAttribute('class','preview-connections');
+  const parts=[];
   const addLink=(x1,y1,x2,y2,label,vertical)=>{
-    const path=document.createElementNS('http://www.w3.org/2000/svg','path');
     const d=vertical
       ? `M ${x1} ${y1} C ${x1} ${y1+Math.max(28,Math.abs(y2-y1)*.45)}, ${x2} ${y2-Math.max(28,Math.abs(y2-y1)*.45)}, ${x2} ${y2}`
       : `M ${x1} ${y1} C ${x1+Math.max(40,Math.abs(x2-x1)*.45)} ${y1}, ${x2-Math.max(40,Math.abs(x2-x1)*.45)} ${y2}, ${x2} ${y2}`;
-    path.setAttribute('d',d);
-    path.setAttribute('class','preview-connection-line');
-    path.setAttribute('marker-end','url(#preview-arrow)');
-    group.appendChild(path);
+    parts.push(`<path d="${d}" class="preview-connection-line" marker-end="url(#preview-arrow)"/>`);
     if(label){
-      const text=document.createElementNS('http://www.w3.org/2000/svg','text');
-      text.setAttribute('x',String(Math.round((x1+x2)/2)));
-      text.setAttribute('y',String(Math.round((y1+y2)/2-6)));
-      text.setAttribute('text-anchor','middle');
-      text.setAttribute('class','preview-connection-label');
-      text.textContent=label;
-      group.appendChild(text);
+      parts.push(`<text x="${Math.round((x1+x2)/2)}" y="${Math.round((y1+y2)/2-6)}" text-anchor="middle" class="preview-connection-label">${svgEscape(label)}</text>`);
     }
   };
   const realPhases=pg.phases||[];
   const lastReal=realPhases[realPhases.length-1];
-  const firstEl=list[0]?document.querySelector(`[data-preview-phase-id="${list[0].id}"]`):null;
+  const root=document.getElementById('diagramContainer')||document;
+  const firstEl=list[0]?root.querySelector(`[data-preview-phase-id="${list[0].id}"]`):null;
   if(lastReal&&firstEl){
-    const realEl=document.querySelector(`.phase-block[data-phase-id="${lastReal.id}"]`);
+    const realEl=root.querySelector(`.phase-block[data-phase-id="${lastReal.id}"]`);
     if(realEl){
       const a=localRect(realEl), b=localRect(firstEl);
       addLink(a.right,a.top+a.height/2,b.left,b.top+Math.min(40,b.height/2),'staccata',false);
     }
   }
   for(let i=0;i<list.length-1;i++){
-    const aEl=document.querySelector(`[data-preview-phase-id="${list[i].id}"]`);
-    const bEl=document.querySelector(`[data-preview-phase-id="${list[i+1].id}"]`);
+    const aEl=root.querySelector(`[data-preview-phase-id="${list[i].id}"]`);
+    const bEl=root.querySelector(`[data-preview-phase-id="${list[i+1].id}"]`);
     if(!aEl||!bEl) continue;
     const a=localRect(aEl), b=localRect(bEl);
     addLink(a.right,a.top+a.height/2,b.left,b.top+b.height/2,'collegata in anteprima',false);
   }
-  svg.appendChild(group);
+  if(!parts.length) return '';
+  return '<g class="preview-connections">'+parts.join('')+'</g>';
 }
 
 // ===== RENDER DIAGRAM (HORIZONTAL) =====
@@ -7528,10 +7594,6 @@ function renderDiagram(){
   const prevBoxFocusKeys=fast?renderCache.boxFocusKeys:null;
   let totalBoxes=0, totalLevels=0, failedSpaces=0;
 
-  // build level order for connections
-  window._levelOrder=[];
-  let gIdx=0; pg.phases.forEach((ph,pi)=>{ ph.levels.forEach((lv,li)=>{ window._levelOrder.push({phase:ph,phaseIdx:pi,level:lv,levelIdx:li,globalIdx:gIdx++}); }); });
-
   const partsByBox=new Map();
   pg.connections.forEach(c=>{ if(c.disconnected || hiddenParts.has(c.id)) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
@@ -7620,7 +7682,7 @@ function renderDiagram(){
       orderedBoxes.forEach(bx=>{
         totalBoxes++;
         const inc=spacesOf(bx.id);
-        const act=inc.filter(()=>true);
+        const act=inc;
         const bst=normalizeStatus(bx.status);
         const boxParentLocked=phaseDone||levelDone;
         const failedBox=bst==='failed';
@@ -7684,7 +7746,7 @@ function renderDiagram(){
             const failedPart=cst==='failed';
             const ghostPart=!failedPart && ghostParts.has(cn.id);
             if(ghostPart){
-              const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
+              const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
               spHTML+=ghostHTML;
               partSigs.set(cn.id,ghostHTML);
               return;
@@ -7708,7 +7770,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onmouseenter="hoverConn('${cn.id}')" onmouseleave="leaveConn()" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
             spHTML+=cardHTML;
             partSigs.set(cn.id,cardHTML);
           });
@@ -7817,7 +7879,7 @@ function renderDiagram(){
   updateCompareBar(); if(compareModalOpen) renderCompareModal();
   if(roadmapOpen) renderRoadmap();
   if(searchQuery) applySearch();
-  requestAnimationFrame(drawSVGConnections);
+  scheduleConnectionsRedraw();
 }
 function visibleProgressParts(pg, inactiveSet){
   const ghostParts=inactiveSet || (pg?inactivePartIds(pg):new Set());
@@ -8021,11 +8083,8 @@ function drawSVGConnections(){
   // diagramma (non trasformato) e pan/zoom non devono ridisegnare le strade.
   const contRect=cont.getBoundingClientRect();
   const sc=isMobilePager() ? 1 : (scale || 1);
-  svg.setAttribute('width', '100%');
-  svg.setAttribute('height', '100%');
-
-  // Frecce direzionali: una per ciascuna delle 6 fasce di priorità della zona.
-  const defsHTML='<defs>'+PRIORITY_PALETTE.slice(0,6).map((entry,i)=>`<marker id="arrow-band-${i+1}" viewBox="0 0 7 7" refX="6" refY="3.5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${entry.color}"/></marker>`).join('')+'</defs>';
+  if(svg.getAttribute('width')!=='100%') svg.setAttribute('width','100%');
+  if(svg.getAttribute('height')!=='100%') svg.setAttribute('height','100%');
 
   const pg=getCurrentPage();
   if(!pg || !Array.isArray(pg.phases) || !Array.isArray(pg.connections)){
@@ -8033,6 +8092,11 @@ function drawSVGConnections(){
     if(stat) stat.textContent='0';
     return;
   }
+  // Anteprima misurata prima di ogni scrittura: tutte le letture di layout
+  // restano raggruppate all'inizio della funzione.
+  const previewHTML=buildPreviewConnectionsMarkup(contRect, sc, pg);
+  // Frecce direzionali: una per ciascuna delle 6 fasce di priorità della zona.
+  const defsHTML='<defs>'+PRIORITY_PALETTE.slice(0,6).map((entry,i)=>`<marker id="arrow-band-${i+1}" viewBox="0 0 7 7" refX="6" refY="3.5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L7,3.5 L0,7 Z" fill="${entry.color}"/></marker>`).join('')+(previewHTML?PREVIEW_ARROW_DEF:'')+'</defs>';
   const cache=renderCache && renderCache.pg===pg ? renderCache : null;
   const priorityData=cache ? cache.priorityData : priorityMaps(pg);
   const index=priorityData.index;
@@ -8164,24 +8228,34 @@ function drawSVGConnections(){
     const cls='connection-line'+(activeSet&&activeSet.has(s.id)?' highlighted':'')+(focusDimmed?' focus-conn-dim':'');
     return `<path d="M ${Math.round(s.x1)} ${Math.round(s.y1)} C ${Math.round(s.x1+dx)} ${Math.round(s.y1)}, ${Math.round(s.x2-dx)} ${Math.round(s.y2)}, ${Math.round(s.x2)} ${Math.round(s.y2)}" class="${cls}" style="stroke:${pcolor};stroke-width:${pwidth}px;opacity:${focusDimmed?'.06':'.8'}" marker-end="url(#arrow-band-${s.band})" data-conn-id="${s.id}" data-priority="${s.priority==null?'':String(s.priority)}" data-band="${s.band}"/>`;
   }).join('');
-  svg.innerHTML=defsHTML+pathsHTML;
+  const hoverOn=!!(activeHoverPath && activeHoverPath.length);
+  const svgSig=pathsHTML+'\u001f'+previewHTML+'\u001f'+(hoverOn?'h':'n');
   highlightedPathIds=new Set(activeHoverPath||[]);
-  // Indice percorso -> elemento: l'hover accende/spegne solo le strade cambiate.
-  if(cache){
+  // Se strade e anteprima sono identiche al disegno precedente non si tocca
+  // lo SVG: niente parse dell'HTML e nessun nuovo layout.
+  if(svgSig!==lastSvgSignature || !svg.firstChild){
+    lastSvgSignature=svgSig;
+    svg.innerHTML=defsHTML+pathsHTML+previewHTML;
+    if(cache){
+      // Indice percorso -> elemento: l'hover accende/spegne solo le strade cambiate.
+      const els=new Map();
+      svg.querySelectorAll('path.connection-line').forEach(p=>{ if(p.dataset.connId) els.set(p.dataset.connId,p); });
+      cache.svgPathEls=els;
+    }
+    // Il DOM e' stato ridisegnato: le classi delle schede vanno riallineate.
+    spaceHighlightDirty=true;
+  } else if(cache && !cache.svgPathEls){
     const els=new Map();
     svg.querySelectorAll('path.connection-line').forEach(p=>{ if(p.dataset.connId) els.set(p.dataset.connId,p); });
     cache.svgPathEls=els;
   }
-  const hoverOn=!!(activeHoverPath && activeHoverPath.length);
   svg.classList.toggle('hover-active', hoverOn);
-  drawPreviewConnections(svg, contRect, sc, pg);
-
-  document.getElementById('statPaths').textContent=segs.length;
-  // Il DOM e' stato ridisegnato: le classi delle schede vanno riallineate.
-  spaceHighlightDirty=true;
+  const statPaths=document.getElementById('statPaths');
+  if(statPaths && statPaths.textContent!==String(segs.length)) statPaths.textContent=segs.length;
   updateSpaceHighlight();
 }
 // Illumina strade e schede coinvolte: nessun ridisegno completo a ogni passaggio
+let lastSvgSignature='';
 let highlightedSpaceIds=new Set();
 let highlightedPathIds=new Set();
 let spaceHighlightDirty=false;
@@ -8501,6 +8575,7 @@ function syncMobilePagerMode(){
   const now = isMobilePager();
   if(now === mobilePagerWasActive) return;
   mobilePagerWasActive = now;
+  viewportRectCache = null;
   scale = 1; panX = 0; panY = 0; panDeltaX = 0; panDeltaY = 0;
   const vp = document.getElementById('viewport');
   if(vp) vp.scrollTo({ left: 0, top: 0, behavior: 'auto' });
@@ -8519,11 +8594,17 @@ const FAR_ZOOM_SCALE = 0.6;
 
 function clampScale(value){ return Math.min(Math.max(MIN_SCALE, value), MAX_SCALE); }
 
+let lastTransform='';
 function updateTransform(){
   const cont = document.getElementById('diagramContainer');
   if(!cont) return;
-  if(isMobilePager()){ cont.style.transform = 'none'; cont.classList.remove('zoom-far'); return; }
-  cont.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
+  if(isMobilePager()){
+    if(lastTransform!=='none'){ cont.style.transform = 'none'; lastTransform='none'; }
+    cont.classList.remove('zoom-far');
+    return;
+  }
+  const next=`translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
+  if(next!==lastTransform){ cont.style.transform = next; lastTransform=next; }
   cont.classList.toggle('zoom-far', scale < FAR_ZOOM_SCALE);
 }
 
@@ -8534,12 +8615,23 @@ function scheduleConnectionsRedraw(){
   requestAnimationFrame(()=>{ pendingRedraw = false; drawSVGConnections(); });
 }
 
+// Rettangolo del viewport memorizzato: durante lo zoom non cambia, quindi
+// evitare di rileggerlo a ogni frame toglie un ricalcolo di stile per giro.
+let viewportRectCache=null;
+function viewportClientRect(){
+  if(viewportRectCache) return viewportRectCache;
+  const vp=document.getElementById('viewport');
+  if(!vp) return null;
+  viewportRectCache=vp.getBoundingClientRect();
+  return viewportRectCache;
+}
 // Zoom mantenendo sotto il puntatore lo stesso punto del diagramma
 function zoomAt(newScale, clientX, clientY){
   if(isMobilePager()) return;
   const target = clampScale(newScale);
   if(Math.abs(target - scale) < 0.0001) return;
-  const rect = document.getElementById('viewport').getBoundingClientRect();
+  const rect = viewportClientRect();
+  if(!rect) return;
   const mouseX = clientX - rect.left;
   const mouseY = clientY - rect.top;
   const factor = target / scale;
@@ -8573,6 +8665,7 @@ function startPan(e){
   panDeltaX = 0;
   panDeltaY = 0;
   document.getElementById('viewport').classList.add('panning');
+  document.body.classList.add('diagram-moving');
 }
 
 // Il pan viene applicato al massimo una volta per frame: gli eventi del mouse
@@ -8609,6 +8702,7 @@ function endPan(){
   flushPan();
   isPanning = false;
   document.getElementById('viewport').classList.remove('panning');
+  document.body.classList.remove('diagram-moving');
 }
 
 // Lo zoom avviene con la rotella del mouse (e col pinch del trackpad).
@@ -8624,11 +8718,13 @@ function flushWheelZoom(){
   // nel pan: il puntatore non accende schede che gli scorrono sotto.
   const vp=document.getElementById('viewport');
   if(vp) vp.classList.add('zooming');
+  document.body.classList.add('diagram-moving');
   zoomAt(z.scale, z.x, z.y);
   clearTimeout(zoomingTimer);
   zoomingTimer=setTimeout(()=>{
     const el=document.getElementById('viewport');
     if(el) el.classList.remove('zooming');
+    if(!isPanning) document.body.classList.remove('diagram-moving');
   }, 160);
 }
 document.getElementById('viewport').addEventListener('wheel', function(e){
@@ -8691,11 +8787,31 @@ viewportEl.addEventListener('touchstart', onMobileTouchStart, {passive:true});
 viewportEl.addEventListener('touchmove', onMobileTouchMove, {passive:false});
 viewportEl.addEventListener('touchend', onMobileTouchEnd, {passive:true});
 viewportEl.addEventListener('touchcancel', onMobileTouchCancel, {passive:true});
+// Hover delle parti: un solo ascoltatore sul contenitore invece di due
+// attributi per ogni scheda (meno listener e DOM piu' leggero).
+let hoveredConnCard=null;
+const diagramContEl=document.getElementById('diagramContainer');
+if(diagramContEl){
+  diagramContEl.addEventListener('mouseover', e=>{
+    const card=e.target && e.target.closest ? e.target.closest('.space-card[data-conn-id]') : null;
+    if(card===hoveredConnCard) return;
+    hoveredConnCard=card;
+    if(card) hoverConn(card.dataset.connId);
+    else leaveConn();
+  });
+  diagramContEl.addEventListener('mouseleave', ()=>{
+    if(!hoveredConnCard) return;
+    hoveredConnCard=null;
+    leaveConn();
+  });
+}
 
 // Doppio click sullo sfondo: reimposta la vista
 document.getElementById('viewport').addEventListener('scroll', function(){
+  viewportRectCache=null;
   handleMobilePagerScroll();
 }, { passive: true });
+window.addEventListener('scroll', ()=>{ viewportRectCache=null; }, { passive: true });
 document.getElementById('viewport').addEventListener('dblclick', function(e){
   if(isMobilePager()) return;
   if(e.target.closest('.box-card') || e.target.closest('.space-card') || e.target.closest('.level-block') || e.target.closest('.phase-block') || e.target.closest('.preview-section') || e.target.closest('button') || e.target.closest('input') || e.target.closest('textarea') || e.target.closest('select') || e.target.closest('.modal-overlay')) return;
@@ -8714,7 +8830,24 @@ function syncStickyOffsets(){
 }
 
 // ===== EVENTS =====
-window.addEventListener('resize', ()=>{ syncMobilePagerMode(); updateMobileChrome(); updateProgressBar(getCurrentPage()); scheduleConnectionsRedraw(); syncStickyOffsets(); });
+// Il ridimensionamento della finestra arriva a raffica: si applica una sola
+// volta per frame, con lo stesso stato gia' calcolato dal render.
+let resizeFrame=0;
+function handleWindowResize(){
+  if(resizeFrame) return;
+  resizeFrame=requestAnimationFrame(()=>{
+    resizeFrame=0;
+    viewportRectCache=null;
+    syncMobilePagerMode();
+    updateMobileChrome();
+    const pg=getCurrentPage();
+    const inactive=(renderCache && renderCache.pg===pg) ? renderCache.inactiveParts : undefined;
+    updateProgressBar(pg, inactive);
+    scheduleConnectionsRedraw();
+    syncStickyOffsets();
+  });
+}
+window.addEventListener('resize', handleWindowResize);
 document.addEventListener('DOMContentLoaded', ()=>{
   prefillSupabaseBar();
   initAppState();
