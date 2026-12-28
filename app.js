@@ -7325,13 +7325,95 @@ function compareChainFor(pg, cid, lookup){
   }
   return nodes;
 }
-// Una parte è la stessa parte se sta sulla stessa modifica e ha lo stesso nome
-// file: connessioni diverse con lo stesso nome sulla stessa modifica diventano
-// un unico nodo nel confronto, così non compaiono doppioni.
+// Nel mini diagramma una parte è riconosciuta solo dal nome della modifica:
+// connessioni diverse con lo stesso nome di modifica sono la stessa parte,
+// anche se il nome del file è diverso. Il nome del file resta come informazione.
 function compareStepKey(n){
   if(!n) return '';
-  const boxPart=(n.box&&n.box.id)?('box:'+n.box.id):('conn:'+n.id);
-  return boxPart+'|'+(n.file||'script.py');
+  const title=(n.box && n.box.title!=null) ? String(n.box.title).trim() : '';
+  return title ? ('mod:'+title) : ('conn:'+n.id);
+}
+// Passi consecutivi con lo stesso nome di modifica diventano un passo solo.
+function compareCollapseSteps(nodes){
+  const out=[];
+  (nodes||[]).forEach(n=>{
+    const key=compareStepKey(n);
+    const last=out[out.length-1];
+    if(last && last.key===key){ last.nodes.push(n); return; }
+    const title=(n.box && n.box.title!=null) ? String(n.box.title) : '—';
+    out.push({key, title, nodes:[n]});
+  });
+  return out;
+}
+// Allinea le strade per nome di modifica: lo stesso nome finisce nella stessa
+// colonna anche se le strade hanno passi in più o in meno. I passi uguali sono
+// le ancore; tra due ancore i passi diversi stanno affiancati nella stessa colonna.
+function compareAlignSteps(laneSteps){
+  if(!laneSteps.length) return [];
+  let columns=laneSteps[0].map(s=>({cells:new Map([[0,s]]),keys:new Set([s.key])}));
+  for(let li=1; li<laneSteps.length; li++){
+    const seq=laneSteps[li];
+    const n=seq.length, m=columns.length;
+    const dp=Array.from({length:n+1},()=>new Array(m+1).fill(0));
+    for(let i=n-1;i>=0;i--){
+      for(let j=m-1;j>=0;j--){
+        if(columns[j].keys.has(seq[i].key)) dp[i][j]=dp[i+1][j+1]+1;
+        else dp[i][j]=Math.max(dp[i+1][j],dp[i][j+1]);
+      }
+    }
+    const anchors=[];
+    let i=0, j=0;
+    while(i<n && j<m){
+      if(columns[j].keys.has(seq[i].key)){ anchors.push([i,j]); i++; j++; }
+      else if(dp[i+1][j]>=dp[i][j+1]) i++;
+      else j++;
+    }
+    const merged=[];
+    let pi=-1, pj=-1;
+    const addGap=(a0,b0,a1,b1)=>{
+      const len0=b0-a0, len1=b1-a1, cnt=Math.max(len0,len1);
+      for(let k=0;k<cnt;k++){
+        const cells=new Map(), keys=new Set();
+        if(k<len0){ const s=seq[a0+k]; cells.set(li,s); keys.add(s.key); }
+        if(k<len1){
+          const col=columns[a1+k];
+          col.cells.forEach((s,l)=>cells.set(l,s));
+          col.keys.forEach(kk=>keys.add(kk));
+        }
+        merged.push({cells,keys});
+      }
+    };
+    anchors.forEach(([ai,aj])=>{
+      addGap(pi+1,ai,pj+1,aj);
+      const col=columns[aj];
+      col.cells.set(li,seq[ai]);
+      col.keys.add(seq[ai].key);
+      merged.push(col);
+      pi=ai; pj=aj;
+    });
+    addGap(pi+1,n,pj+1,m);
+    columns=merged;
+  }
+  return columns;
+}
+// Dati visibili di un nodo: nomi file, fasi e zone di tutte le parti unite.
+function compareGroupParts(g){
+  const files=[], phases=[], zones=[];
+  (g.raw||[]).forEach(entry=>{
+    const n=entry.node||entry;
+    if(!n) return;
+    const f=n.file||'script.py';
+    if(!files.includes(f)) files.push(f);
+    const ph=n.phase&&n.phase.name?n.phase.name:'';
+    if(ph && !phases.includes(ph)) phases.push(ph);
+    const zn=n.level&&n.level.name?n.level.name:'';
+    if(zn && !zones.includes(zn)) zones.push(zn);
+  });
+  return {files, phases, zones};
+}
+function compareGroupZoneText(g){
+  const p=compareGroupParts(g);
+  return [p.phases.join(' / '),p.zones.join(' / ')].filter(Boolean).join(' · ');
 }
 // Misura e a capo del testo: i nodi del mini diagramma mostrano tutte le
 // scritte per intero, senza puntini di sospensione.
@@ -7382,16 +7464,15 @@ function compareRoundedRectPath(ctx,x,y,w,h,r){
   ctx.quadraticCurveTo(x,y,x+rr,y);
   ctx.closePath();
 }
-// Mini diagramma: una colonna per passo, una corsia per strada. Ogni parte
-// resta distinta: il nodo appartiene a una sola connessione (quindi a un solo
-// file) e due nodi non si sovrappongono mai, perché chi condivide un nodo sta
-// in corsie contigue. I nodi uguali in tutte le corsie sono il tratto comune
-// (verde); da dove le strade si separano ogni corsia prende il proprio colore.
-// Ogni corsia ha la sua etichetta con numero, file e modifica finale; il testo
-// dentro i nodi va a capo e non viene mai tagliato.
-function compareDiagramModel(lanes, prefix){
-  const laneCount=lanes.length;
-  const cols=Math.max(...lanes.map(l=>l.nodes.length),1);
+// Mini diagramma: una colonna per passo, una corsia per strada. Le fasi sono
+// allineate per nome di modifica: la stessa modifica è un unico nodo, anche se
+// compare in più strade o con nomi file diversi. I nodi uguali in tutte le
+// corsie sono il tratto comune (verde); da dove le strade si separano ogni
+// corsia prende il proprio colore. Ogni corsia ha la sua etichetta con numero,
+// file e modifica finale; il testo dentro i nodi va a capo e non viene mai tagliato.
+function compareDiagramModel(laneCells, groupsByDepth, prefix, parts){
+  const laneCount=laneCells.length;
+  const cols=Math.max(groupsByDepth.length,1);
   const titleFont=compareFont(700,13,false);
   const fileFont=compareFont(600,11,true);
   const zoneFont=compareFont(500,11,false);
@@ -7402,43 +7483,25 @@ function compareDiagramModel(lanes, prefix){
   const PAD_TOP=11, PAD_BOTTOM=11;
   const TITLE_LH=17, FILE_LH=15, ZONE_LH=14;
   const LEFT_TEXT=25, RIGHT_PAD=14;
-  const nodeKey=compareStepKey;
-  // Una parte in comune a più strade resta un nodo solo, mai duplicato.
-  const groupsByDepth=[];
-  const laneNode=[];
-  for(let d=0; d<cols; d++){
-    const map=new Map();
-    lanes.forEach((lane,li)=>{
-      const n=lane.nodes[d];
-      if(!n) return;
-      const key=nodeKey(n);
-      let g=map.get(key);
-      if(!g){ g={node:n,lanes:[],depth:d}; map.set(key,g); }
-      g.lanes.push(li);
-    });
-    const groups=[...map.values()];
-    groups.forEach(g=>g.lanes.sort((a,b)=>a-b));
-    groups.sort((a,b)=>a.lanes[0]-b.lanes[0]||b.lanes.length-a.lanes.length);
-    groups.forEach((g,gi)=>{ g.uid=d+'-'+gi; });
-    groupsByDepth.push(groups);
-    laneNode.push([]);
-    groups.forEach(g=>g.lanes.forEach(li=>{ laneNode[d][li]=g; }));
-  }
+  const laneLast=laneCells.map(cells=>{ for(let k=cells.length-1;k>=0;k--){ if(cells[k]) return cells[k]; } return null; });
   groupsByDepth.forEach((runs,d)=>{
     runs.forEach(r=>{
-      const n=r.node;
+      const p=compareGroupParts(r);
       const shared=r.lanes.length===laneCount;
-      const zoneName=n.level?n.level.name:'';
-      const phaseName=n.phase?n.phase.name:'';
-      const boxTitle=n.box?n.box.title:'—';
-      const file=n.file||'script.py';
-      const zoneText=[phaseName,zoneName].filter(Boolean).join(' · ');
-      r.boxTitle=boxTitle; r.file=file; r.phaseName=phaseName; r.zoneName=zoneName; r.status=n.status;
+      r.depth=d;
+      r.boxTitle=r.title;
+      r.file=p.files.join(' · ');
+      r.phaseName=p.phases.join(' / ');
+      r.zoneName=p.zones.join(' / ');
+      const n=r.raw[0]?r.raw[0].node:null;
+      r.node=n;
+      r.status=n?n.status:'';
+      const zoneText=[r.phaseName,r.zoneName].filter(Boolean).join(' · ');
       r.shared=shared;
       r.color=COMPARE_LANE_COLORS[r.lanes[0]%COMPARE_LANE_COLORS.length];
-      r.isSelected=r.lanes.some(li=>lanes[li].nodes.length===d+1);
-      r.titleLines=compareWrapText(boxTitle,MAX_TEXT_W,titleFont);
-      r.fileLines=compareWrapText(file,MAX_TEXT_W,fileFont);
+      r.isSelected=r.lanes.some(li=>laneLast[li]===r);
+      r.titleLines=compareWrapText(r.boxTitle,MAX_TEXT_W,titleFont);
+      r.fileLines=compareWrapText(r.file,MAX_TEXT_W,fileFont);
       r.zoneLines=zoneText?compareWrapText(zoneText,MAX_TEXT_W,zoneFont):[];
       const widths=[].concat(
         r.titleLines.map(l=>compareTextWidth(l,titleFont)),
@@ -7458,10 +7521,10 @@ function compareDiagramModel(lanes, prefix){
   // Etichette delle corsie: numero colorato, nome del file e modifica finale.
   const LANE_LABEL_TEXT_W=150;
   let laneLabelTextMax=0;
-  const laneLabels=lanes.map((lane,li)=>{
-    const last=lane.nodes[lane.nodes.length-1];
-    const file=last?(last.file||'script.py'):'—';
-    const boxTitle=last&&last.box?last.box.title:'';
+  const laneLabels=parts.map((part,li)=>{
+    const lastNode=part.nodes[part.nodes.length-1];
+    const file=lastNode?(lastNode.file||'script.py'):'—';
+    const boxTitle=lastNode&&lastNode.box?lastNode.box.title:'';
     const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
     const fileLines=compareWrapText(file,LANE_LABEL_TEXT_W,laneFileFont);
     const titleLines=boxTitle?compareWrapText(boxTitle,LANE_LABEL_TEXT_W,laneBoxFont):[];
@@ -7474,7 +7537,8 @@ function compareDiagramModel(lanes, prefix){
   const colNodeW=[], colX=[];
   let cursor=left;
   for(let d=0; d<cols; d++){
-    const mw=Math.max(160,...groupsByDepth[d].map(r=>r.w));
+    const groups=groupsByDepth[d]||[];
+    const mw=Math.max(160,...groups.map(r=>r.w));
     colNodeW.push(mw);
     colX.push(cursor);
     cursor+=mw+colGap;
@@ -7501,18 +7565,23 @@ function compareDiagramModel(lanes, prefix){
     });
   });
   const height=Math.ceil(maxBottom+16);
-  // Archi: uno solo per ogni coppia di nodi, anche se più corsie fanno lo stesso tratto.
+  // Archi: ogni corsia collega i propri passi in ordine; se più corsie fanno
+  // lo stesso tratto resta una linea sola. I passi in comune saltano le colonne
+  // dove la corsia non ha nodi.
   const edgeMap=new Map();
-  for(let d=1; d<cols; d++){
-    lanes.forEach((lane,li)=>{
-      const a=laneNode[d-1][li], b=laneNode[d][li];
-      if(!a || !b) return;
-      const key=a.uid+'>'+b.uid;
-      let e=edgeMap.get(key);
-      if(!e){ e={a,b,lanes:[]}; edgeMap.set(key,e); }
-      if(!e.lanes.includes(li)) e.lanes.push(li);
+  laneCells.forEach((cells,li)=>{
+    let prev=null;
+    cells.forEach(cur=>{
+      if(!cur) return;
+      if(prev && prev!==cur){
+        const key=prev.uid+'>'+cur.uid;
+        let e=edgeMap.get(key);
+        if(!e){ e={a:prev,b:cur,lanes:[]}; edgeMap.set(key,e); }
+        if(!e.lanes.includes(li)) e.lanes.push(li);
+      }
+      prev=cur;
     });
-  }
+  });
   const edges=[];
   edgeMap.forEach(e=>{ edges.push({a:e.a,b:e.b,lanes:e.lanes,shared:e.lanes.length===laneCount}); });
   let marker=null;
@@ -7522,7 +7591,7 @@ function compareDiagramModel(lanes, prefix){
   }
   const runs=[];
   groupsByDepth.forEach(runsAtD=>runsAtD.forEach(r=>runs.push(r)));
-  return {lanes,laneCount,cols,prefix,width,height,left,top,laneH,laneLabels,laneLabelTextX,marker,runs,edges};
+  return {laneCount,cols,prefix,width,height,left,top,laneH,laneLabels,laneLabelTextX,marker,runs,edges};
 }
 function compareDiagramSvg(m){
   const out=[];
@@ -7574,56 +7643,40 @@ function compareDiagramSvg(m){
   out.push('</svg>');
   return out.join('');
 }
-// Elenco delle modifiche fatte su ogni strada, con evidenziate quelle diverse.
-function compareBranchesModel(lanes, prefix){
+// Elenco delle modifiche fatte su ogni strada: tratto in comune, passi in
+// comune dopo la separazione (mostrati una volta sola) e passi propri di ogni
+// ramo. Tutto è riconosciuto dal nome della modifica.
+function compareBranchesModel(laneCells, groupsByDepth, prefix, parts){
   const commonTitles=[];
   for(let d=0; d<prefix; d++){
-    const n=lanes[0].nodes[d];
-    const t=n.box?n.box.title:'—';
-    if(commonTitles[commonTitles.length-1]!==t) commonTitles.push(t);
+    const g=laneCells[0][d];
+    if(g && commonTitles[commonTitles.length-1]!==g.title) commonTitles.push(g.title);
   }
-  const lastCommon=prefix>0?lanes[0].nodes[prefix-1]:null;
-  const zoneText=lastCommon&&lastCommon.level?((lastCommon.phase?lastCommon.phase.name+' · ':'')+(lastCommon.level.name||'')):'';
-  // Parti in comune dopo la separazione (la stessa parte, cioè la stessa
-  // connessione, percorre più strade): si mostrano una volta sola, con i
-  // numeri delle parti che ci passano, e non vengono ripetute nei rami.
-  const tails=lanes.map(lane=>lane.nodes.slice(prefix));
-  const lanesByKey=new Map();
-  tails.forEach((tail,li)=>tail.forEach(n=>{
-    if(!n.box) return;
-    const k=compareStepKey(n);
-    let users=lanesByKey.get(k);
-    if(!users){ users=[]; lanesByKey.set(k,users); }
-    if(!users.includes(li)) users.push(li);
-  }));
+  const lastCommon=prefix>0?laneCells[0][prefix-1]:null;
+  const zoneText=lastCommon?compareGroupZoneText(lastCommon):'';
   const sharedAfter=[];
-  const sharedSeen=new Set();
-  tails.forEach(tail=>tail.forEach(n=>{
-    if(!n.box) return;
-    const k=compareStepKey(n);
-    if(sharedSeen.has(k)) return;
-    const users=lanesByKey.get(k)||[];
-    if(users.length<2) return;
-    sharedSeen.add(k);
-    const zone=n.level?n.level.name:'';
-    const phase=n.phase?n.phase.name:'';
-    const file=n.file||'script.py';
-    sharedAfter.push({id:k, zone, phase, title:n.box.title, file, lanes:users.map(li=>li+1), tip:[phase,zone,n.box.title,file].filter(Boolean).join(' · ')});
-  }));
-  const items=tails.map((tail,li)=>{
-    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
-    const chips=[];
-    tail.forEach(n=>{
-      const users=lanesByKey.get(compareStepKey(n))||[];
-      if(n.box && users.length>=2) return;
-      const file=n.file||'script.py';
-      const zone=n.level?n.level.name:'';
-      const phase=n.phase?n.phase.name:'';
-      const title=n.box?n.box.title:'—';
-      chips.push({shared:false, zone, phase, title, file, tip:[phase,zone,n.box?n.box.title:'',file].filter(Boolean).join(' · ')});
+  const ownByLane=laneCells.map(()=>[]);
+  for(let d=prefix; d<groupsByDepth.length; d++){
+    groupsByDepth[d].forEach(g=>{
+      const p=compareGroupParts(g);
+      const zone=p.zones.join(' / ');
+      const phase=p.phases.join(' / ');
+      const file=p.files.join(' · ');
+      if(g.lanes.length>=2){
+        sharedAfter.push({id:g.uid, zone, phase, title:g.title, file, lanes:g.lanes.map(li=>li+1), tip:[phase,zone,g.title,file].filter(Boolean).join(' · ')});
+      }else{
+        const li=g.lanes[0];
+        if(ownByLane[li]) ownByLane[li].push({shared:false, zone, phase, title:g.title, file, tip:[phase,zone,g.title,file].filter(Boolean).join(' · ')});
+      }
     });
-    const last=lanes[li].nodes[lanes[li].nodes.length-1];
-    return {index:li+1, color, tailLength:tail.length, chips, file:last?(last.file||'script.py'):'—', boxTitle:last&&last.box?last.box.title:''};
+  }
+  const items=laneCells.map((cells,li)=>{
+    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+    let tailLength=0;
+    for(let d=prefix; d<cells.length; d++){ if(cells[d]) tailLength++; }
+    const part=parts[li];
+    const lastNode=part&&part.nodes&&part.nodes.length?part.nodes[part.nodes.length-1]:null;
+    return {index:li+1, color, tailLength, chips:ownByLane[li]||[], file:lastNode?(lastNode.file||'script.py'):'—', boxTitle:lastNode&&lastNode.box?lastNode.box.title:''};
   });
   return {prefix, commonText:commonTitles.join(' → ')||'—', zoneText, zonePrefix:zoneText?('fino a '+zoneText):'', sharedAfter, items};
 }
@@ -7714,18 +7767,39 @@ function compareCollectModel(){
     parts.push({cid, conn, info:lookup.index.get(conn.targetBoxId)||null, nodes:compareChainFor(pg,cid,lookup)});
   });
   if(parts.length<2) return null;
-  const chains=parts.map(p=>p.nodes.map(n=>compareStepKey(n)));
-  const cols=Math.max(...chains.map(c=>c.length),0);
+  const laneSteps=parts.map(p=>compareCollapseSteps(p.nodes));
+  const columns=compareAlignSteps(laneSteps);
+  // Una voce per nome di modifica in ogni colonna: è il nodo del diagramma.
+  const groupsByDepth=columns.map((col,d)=>{
+    const map=new Map();
+    col.cells.forEach((step,li)=>{
+      let g=map.get(step.key);
+      if(!g){ g={key:step.key,title:step.title,lanes:[],raw:[],depth:d}; map.set(step.key,g); }
+      if(!g.lanes.includes(li)) g.lanes.push(li);
+      step.nodes.forEach(n=>g.raw.push({lane:li,node:n}));
+    });
+    const groups=[...map.values()];
+    groups.forEach(g=>g.lanes.sort((a,b)=>a-b));
+    groups.sort((a,b)=>a.lanes[0]-b.lanes[0]||b.lanes.length-a.lanes.length);
+    groups.forEach((g,gi)=>{ g.uid='c'+d+'_'+gi; });
+    return groups;
+  });
+  const laneCells=parts.map((_,li)=>columns.map((col,d)=>{
+    const step=col.cells.get(li);
+    if(!step) return null;
+    return groupsByDepth[d].find(g=>g.key===step.key)||null;
+  }));
+  // Tratto in comune: colonne iniziali con lo stesso nome in tutte le corsie.
   let prefix=0;
-  while(prefix<cols){
-    const id0=chains[0][prefix];
-    if(!id0 || !chains.every(ch=>ch[prefix]===id0)) break;
+  while(prefix<groupsByDepth.length){
+    const gs=groupsByDepth[prefix];
+    if(gs.length!==1 || gs[0].lanes.length!==parts.length) break;
     prefix++;
   }
   return {
     pg, parts, prefix,
-    diagram:compareDiagramModel(parts,prefix),
-    branches:compareBranchesModel(parts,prefix),
+    diagram:compareDiagramModel(laneCells,groupsByDepth,prefix,parts),
+    branches:compareBranchesModel(laneCells,groupsByDepth,prefix,parts),
     table:compareTableModel(parts, lookup)
   };
 }
