@@ -7395,6 +7395,7 @@ function compareDiagramModel(lanes, prefix){
   const TITLE_LH=17, FILE_LH=15, ZONE_LH=14;
   const LEFT_TEXT=25, RIGHT_PAD=14;
   const nodeKey=n=>'conn:'+n.id;
+  // Una parte in comune a più strade resta un nodo solo, mai duplicato.
   const groupsByDepth=[];
   const laneNode=[];
   for(let d=0; d<cols; d++){
@@ -7404,24 +7405,16 @@ function compareDiagramModel(lanes, prefix){
       if(!n) return;
       const key=nodeKey(n);
       let g=map.get(key);
-      if(!g){ g={node:n,lanes:[]}; map.set(key,g); }
+      if(!g){ g={node:n,lanes:[],depth:d}; map.set(key,g); }
       g.lanes.push(li);
     });
-    const runs=[];
-    map.forEach(g=>{
-      g.lanes.sort((a,b)=>a-b);
-      let run=[g.lanes[0]];
-      for(let i=1;i<g.lanes.length;i++){
-        if(g.lanes[i]===g.lanes[i-1]+1) run.push(g.lanes[i]);
-        else { runs.push({node:g.node,lanes:run,depth:d}); run=[g.lanes[i]]; }
-      }
-      runs.push({node:g.node,lanes:run,depth:d});
-    });
-    runs.sort((a,b)=>a.lanes[0]-b.lanes[0]);
-    runs.forEach((r,ri)=>{ r.uid=d+'-'+ri; });
-    groupsByDepth.push(runs);
+    const groups=[...map.values()];
+    groups.forEach(g=>g.lanes.sort((a,b)=>a-b));
+    groups.sort((a,b)=>a.lanes[0]-b.lanes[0]||b.lanes.length-a.lanes.length);
+    groups.forEach((g,gi)=>{ g.uid=d+'-'+gi; });
+    groupsByDepth.push(groups);
     laneNode.push([]);
-    runs.forEach(r=>r.lanes.forEach(li=>{ laneNode[d][li]=r; }));
+    groups.forEach(g=>g.lanes.forEach(li=>{ laneNode[d][li]=g; }));
   }
   groupsByDepth.forEach((runs,d)=>{
     runs.forEach(r=>{
@@ -7483,15 +7476,23 @@ function compareDiagramModel(lanes, prefix){
   groupsByDepth.forEach(runs=>runs.forEach(r=>{ if(r.h>maxNodeH) maxNodeH=r.h; }));
   const laneH=Math.max(84,maxNodeH+20);
   const top=54;
-  const height=Math.ceil(top+laneCount*laneH+16);
-  groupsByDepth.forEach((runs,d)=>{
-    runs.forEach(r=>{
+  // I nodi di una colonna non si sovrappongono: se un nodo in comune occupa
+  // più corsie, gli altri scendono quanto basta restando nella loro colonna.
+  let maxBottom=top+laneCount*laneH;
+  groupsByDepth.forEach((groups,d)=>{
+    let prevBottom=-Infinity;
+    groups.forEach(r=>{
       const min=Math.min(...r.lanes), max=Math.max(...r.lanes);
+      const desired=top+((min+max+1)/2)*laneH-r.h/2;
+      const y=Math.max(desired,prevBottom+14);
       r.x=colX[d];
-      r.cy=top+((min+max+1)/2)*laneH;
-      r.y=r.cy-r.h/2;
+      r.y=y;
+      r.cy=y+r.h/2;
+      prevBottom=y+r.h;
+      if(prevBottom>maxBottom) maxBottom=prevBottom;
     });
   });
+  const height=Math.ceil(maxBottom+16);
   // Archi: uno solo per ogni coppia di nodi, anche se più corsie fanno lo stesso tratto.
   const edgeMap=new Map();
   for(let d=1; d<cols; d++){
@@ -7575,26 +7576,45 @@ function compareBranchesModel(lanes, prefix){
   }
   const lastCommon=prefix>0?lanes[0].nodes[prefix-1]:null;
   const zoneText=lastCommon&&lastCommon.level?((lastCommon.phase?lastCommon.phase.name+' · ':'')+(lastCommon.level.name||'')):'';
-  const items=lanes.map((lane,li)=>{
+  // Parti in comune dopo la separazione (la stessa parte, cioè la stessa
+  // connessione, percorre più strade): si mostrano una volta sola, con i
+  // numeri delle parti che ci passano, e non vengono ripetute nei rami.
+  const tails=lanes.map(lane=>lane.nodes.slice(prefix));
+  const lanesById=new Map();
+  tails.forEach((tail,li)=>tail.forEach(n=>{
+    if(!n.box) return;
+    let users=lanesById.get(n.id);
+    if(!users){ users=[]; lanesById.set(n.id,users); }
+    if(!users.includes(li)) users.push(li);
+  }));
+  const sharedAfter=[];
+  const sharedSeen=new Set();
+  tails.forEach(tail=>tail.forEach(n=>{
+    if(!n.box || sharedSeen.has(n.id)) return;
+    const users=lanesById.get(n.id)||[];
+    if(users.length<2) return;
+    sharedSeen.add(n.id);
+    const zone=n.level?n.level.name:'';
+    const phase=n.phase?n.phase.name:'';
+    const file=n.file||'script.py';
+    sharedAfter.push({id:n.id, zone, phase, title:n.box.title, file, lanes:users.map(li=>li+1), tip:[phase,zone,n.box.title,file].filter(Boolean).join(' · ')});
+  }));
+  const items=tails.map((tail,li)=>{
     const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
-    const tail=lane.nodes.slice(prefix);
-    const chips=tail.map((n,d)=>{
-      const depth=prefix+d;
+    const chips=[];
+    tail.forEach(n=>{
+      const users=lanesById.get(n.id)||[];
+      if(n.box && users.length>=2) return;
       const file=n.file||'script.py';
-      // Due passi sono uguali solo se hanno la stessa modifica e lo stesso file.
-      const same=lanes.every(other=>{
-        const on=other.nodes[depth];
-        return !!(on && on.box && n.box && on.box.id===n.box.id && (on.file||'script.py')===file);
-      });
       const zone=n.level?n.level.name:'';
       const phase=n.phase?n.phase.name:'';
       const title=n.box?n.box.title:'—';
-      return {shared:same, zone, phase, title, file, tip:[phase,zone,n.box?n.box.title:'',file].filter(Boolean).join(' · ')};
+      chips.push({shared:false, zone, phase, title, file, tip:[phase,zone,n.box?n.box.title:'',file].filter(Boolean).join(' · ')});
     });
-    const last=lane.nodes[lane.nodes.length-1];
+    const last=lanes[li].nodes[lanes[li].nodes.length-1];
     return {index:li+1, color, tailLength:tail.length, chips, file:last?(last.file||'script.py'):'—', boxTitle:last&&last.box?last.box.title:''};
   });
-  return {prefix, commonText:commonTitles.join(' → ')||'—', zoneText, zonePrefix:zoneText?('fino a '+zoneText):'', items};
+  return {prefix, commonText:commonTitles.join(' → ')||'—', zoneText, zonePrefix:zoneText?('fino a '+zoneText):'', sharedAfter, items};
 }
 function compareBranchesHtml(bm){
   let html='';
@@ -7603,10 +7623,15 @@ function compareBranchesHtml(bm){
   }else{
     html+='<div class="compare-common"><b>Nessun tratto in comune:</b> le strade partono da modifiche diverse.</div>';
   }
+  if(bm.sharedAfter.length){
+    const sharedChips=bm.sharedAfter.map(s=>`<span class="compare-chip shared" title="${escapeHtml(s.tip)}">${escapeHtml((s.zone?s.zone+' · ':'')+s.title)}<em>${escapeHtml(s.file)}</em><b class="compare-chip-lanes">parti ${s.lanes.join(', ')}</b></span>`).join('<span class="compare-arrow">→</span>');
+    html+=`<div class="compare-common compare-common-shared"><b>Passi in comune dopo la separazione:</b><span class="compare-branch-chips">${sharedChips}</span></div>`;
+  }
   html+='<div class="compare-branch-list">';
   bm.items.forEach(b=>{
-    const chips=b.chips.map(c=>`<span class="${c.shared?'compare-chip shared':'compare-chip diff'}" title="${escapeHtml(c.tip)}">${escapeHtml((c.zone?c.zone+' · ':'')+c.title)}<em>${escapeHtml(c.file)}</em></span>`).join('<span class="compare-arrow">→</span>');
-    html+=`<div class="compare-branch"><span class="compare-branch-dot" style="background:${b.color}">${b.index}</span><div class="compare-branch-body"><div class="compare-branch-title"><b>${escapeHtml(b.file)}</b>${b.boxTitle?`<span>nella modifica ${escapeHtml(b.boxTitle)}</span>`:''}${b.tailLength===0?'<span class="compare-chip shared">stesso percorso delle altre</span>':''}</div><div class="compare-branch-chips">${chips||'<span class="compare-chip shared">Nessuna modifica dopo la separazione</span>'}</div></div></div>`;
+    const chips=b.chips.map(c=>`<span class="compare-chip diff" title="${escapeHtml(c.tip)}">${escapeHtml((c.zone?c.zone+' · ':'')+c.title)}<em>${escapeHtml(c.file)}</em></span>`).join('<span class="compare-arrow">→</span>');
+    const emptyMsg=b.tailLength===0?'Nessuna modifica dopo la separazione':'Nessuna modifica propria dopo la separazione';
+    html+=`<div class="compare-branch"><span class="compare-branch-dot" style="background:${b.color}">${b.index}</span><div class="compare-branch-body"><div class="compare-branch-title"><b>${escapeHtml(b.file)}</b>${b.boxTitle?`<span>nella modifica ${escapeHtml(b.boxTitle)}</span>`:''}${b.tailLength===0?'<span class="compare-chip shared">stesso percorso delle altre</span>':''}</div><div class="compare-branch-chips">${chips||`<span class="compare-chip shared">${emptyMsg}</span>`}</div></div></div>`;
   });
   html+='</div>';
   return html;
@@ -7866,7 +7891,8 @@ function compareExportOps(model){
     }
   });
   y=diagY+dm.height+18;
-  // Rami: tratto in comune e modifiche di ogni strada.
+  // Rami: tratto in comune, passi comuni dopo la separazione (una volta sola)
+  // e modifiche proprie di ogni strada.
   const bm=model.branches;
   if(bm.prefix>0){
     y=drawLines(compareWrapText(`Tratto in comune (${bm.prefix} ${bm.prefix===1?'passo':'passi'}): ${bm.commonText}${bm.zonePrefix?' — '+bm.zonePrefix:''}`,innerW,SANS_F(700,12.5)),PAD,y,SANS_F(700,12.5),12.5,C.green,18,'left');
@@ -7874,6 +7900,32 @@ function compareExportOps(model){
     y=drawLines(compareWrapText('Nessun tratto in comune: le strade partono da modifiche diverse.',innerW,SANS_F(700,12.5)),PAD,y,SANS_F(700,12.5),12.5,C.amber,18,'left');
   }
   y+=6;
+  const drawChipFlow=(list,x,startY,maxRight)=>{
+    const chipFont=SANS_F(700,11), chipFileFont=MONO_F(500,9.5);
+    const chipH=34, chipPadX=8, arrowW=20;
+    let cx=x, cy=startY, firstOnLine=true;
+    list.forEach(c=>{
+      const lw=Math.max(compareTextWidth(c.label,chipFont),c.file?compareTextWidth(c.file,chipFileFont):0);
+      const cw=Math.ceil(lw)+chipPadX*2;
+      if(!firstOnLine && cx+(arrowW+cw)>maxRight){ cx=x; cy+=chipH+6; firstOnLine=true; }
+      if(!firstOnLine){
+        text('→',cx+arrowW/2,cy+chipH/2+4,SANS_F(700,12),C.muted,'center');
+        cx+=arrowW;
+      }
+      items.push({t:'rect',x:cx,y:cy,w:cw,h:chipH,radius:8,fill:c.shared?C.greenFill:C.amberFill,stroke:c.shared?C.greenLine:C.amberLine,lw:1.2});
+      text(c.label,cx+chipPadX,cy+14,chipFont,c.shared?C.ink:C.amber);
+      if(c.file) text(c.file,cx+chipPadX,cy+27,chipFileFont,C.muted);
+      cx+=cw; firstOnLine=false;
+    });
+    return cy+chipH;
+  };
+  if(bm.sharedAfter.length){
+    const sharedLabel='Passi in comune dopo la separazione:';
+    const sharedFont=SANS_F(700,12);
+    text(sharedLabel,PAD,y+14,sharedFont,C.green);
+    const labelW=compareTextWidth(sharedLabel,sharedFont);
+    y=drawChipFlow(bm.sharedAfter.map(s=>({label:(s.zone?s.zone+' · ':'')+s.title+' (parti '+s.lanes.join(', ')+')',file:s.file,shared:true})),PAD+labelW+10,y,PAD+innerW)+12;
+  }
   bm.items.forEach(b=>{
     const tx=PAD+26;
     items.push({t:'circle',cx:PAD+9,cy:y+10,r:9.5,fill:b.color});
@@ -7892,26 +7944,10 @@ function compareExportOps(model){
       }
     }
     y=headerBottom+4;
-    const chipFont=SANS_F(700,11), chipFileFont=MONO_F(500,9.5);
-    const chipH=34, chipPadX=8, arrowW=20;
-    let cx=tx, cy=y;
-    const chipList=b.chips.length?b.chips:[{shared:b.tailLength===0,fallback:true,label:b.tailLength===0?'stesso percorso delle altre':'Nessuna modifica dopo la separazione',file:''}];
-    chipList.forEach((c,ci)=>{
-      const label=c.fallback?c.label:((c.zone?c.zone+' · ':'')+c.title);
-      const file=c.fallback?'':c.file;
-      const lw=Math.max(compareTextWidth(label,chipFont),file?compareTextWidth(file,chipFileFont):0);
-      const cw=Math.ceil(lw)+chipPadX*2;
-      if(cx>tx && cx+(ci>0?arrowW:0)+cw>PAD+innerW){ cx=tx; cy+=chipH+6; }
-      if(ci>0){
-        text('→',cx+arrowW/2,cy+chipH/2+4,SANS_F(700,12),C.muted,'center');
-        cx+=arrowW;
-      }
-      items.push({t:'rect',x:cx,y:cy,w:cw,h:chipH,radius:8,fill:c.shared?C.greenFill:C.amberFill,stroke:c.shared?C.greenLine:C.amberLine,lw:1.2});
-      text(label,cx+chipPadX,cy+14,chipFont,c.shared?C.ink:C.amber);
-      if(file) text(file,cx+chipPadX,cy+27,chipFileFont,C.muted);
-      cx+=cw;
-    });
-    y=cy+chipH+16;
+    const chipList=b.chips.length
+      ? b.chips.map(c=>({label:(c.zone?c.zone+' · ':'')+c.title,file:c.file,shared:false}))
+      : [{label:b.tailLength===0?'stesso percorso delle altre':'Nessuna modifica propria dopo la separazione',file:'',shared:true}];
+    y=drawChipFlow(chipList,tx,y,PAD+innerW)+16;
   });
   // Sezione 2: tabella di tutti i parametri.
   const tm=model.table;

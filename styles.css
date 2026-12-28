@@ -5233,6 +5233,8 @@ body {
 .compare-common { font-size: .76rem; color: #b9c8de; line-height: 1.45; }
 .compare-common b { color: #86efac; }
 .compare-common-zone { color: #7f92b0; font-size: .7rem; margin-left: .35rem; }
+.compare-common-shared { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.compare-common-shared .compare-branch-chips { display: inline-flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
 .compare-branch-list { display: flex; flex-direction: column; gap: .5rem; }
 .compare-branch { display: flex; gap: .55rem; align-items: flex-start; }
 .compare-branch-dot {
@@ -5265,6 +5267,7 @@ body {
 }
 .compare-chip em { font-style: normal; font-size: .64rem; color: #8ea3c2; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .compare-chip.shared { border-color: rgba(74,222,128,.4); background: rgba(34,197,94,.08); }
+.compare-chip-lanes { font-size: .62rem; font-weight: 700; color: #86efac; }
 .compare-chip.diff { border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.1); color: #fde68a; }
 .compare-chip.diff em { color: #d6b878; }
 .compare-arrow { color: #64748b; font-size: .74rem; flex: none; }
