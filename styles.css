@@ -5183,6 +5183,7 @@ body {
 .compare-bar .btn:disabled { opacity: .45; cursor: not-allowed; }
 
 .compare-modal { max-width: 1080px; width: min(96vw, 1080px); }
+.compare-modal-actions { flex-wrap: wrap; gap: .5rem; }
 .compare-modal .modal-content { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 1rem; }
 .compare-legend { display: flex; flex-wrap: wrap; gap: .4rem .85rem; align-items: center; font-size: .74rem; color: #b9c8de; }
 .compare-legend-item { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; }
