@@ -7325,15 +7325,27 @@ function compareChainFor(pg, cid, lookup){
   }
   return nodes;
 }
-// Nel mini diagramma una parte è riconosciuta solo dal nome della modifica:
-// connessioni diverse con lo stesso nome di modifica sono la stessa parte,
-// anche se il nome del file è diverso. Il nome del file resta come informazione.
+// Nel mini diagramma una parte è riconosciuta dal nome della modifica, ma le
+// zone restano distinte: due passi con lo stesso nome in zone diverse sono
+// parti diverse e vanno in colonne diverse. Il nome del file non conta per
+// l'identità: resta come informazione.
+function compareStepZone(n){
+  const ph=n&&n.phase?n.phase:null;
+  const lv=n&&n.level?n.level:null;
+  const phaseName=ph&&ph.name?String(ph.name):'';
+  const zoneName=lv&&lv.name?String(lv.name):'';
+  const phaseKey=ph&&ph.id?String(ph.id):('p:'+phaseName);
+  const zonePart=lv&&lv.id?String(lv.id):('l:'+zoneName);
+  return {key:phaseKey+'|'+zonePart, phase:phaseName, zone:zoneName};
+}
 function compareStepKey(n){
   if(!n) return '';
   const title=(n.box && n.box.title!=null) ? String(n.box.title).trim() : '';
-  return title ? ('mod:'+title) : ('conn:'+n.id);
+  if(!title) return 'conn:'+n.id;
+  return 'mod:'+title+'|z:'+compareStepZone(n).key;
 }
-// Passi consecutivi con lo stesso nome di modifica diventano un passo solo.
+// Passi consecutivi con lo stesso nome di modifica nella stessa zona
+// diventano un passo solo.
 function compareCollapseSteps(nodes){
   const out=[];
   (nodes||[]).forEach(n=>{
@@ -7341,16 +7353,22 @@ function compareCollapseSteps(nodes){
     const last=out[out.length-1];
     if(last && last.key===key){ last.nodes.push(n); return; }
     const title=(n.box && n.box.title!=null) ? String(n.box.title) : '—';
-    out.push({key, title, nodes:[n]});
+    const zi=compareStepZone(n);
+    out.push({key, title, zoneKey:zi.key, nodes:[n]});
   });
   return out;
 }
-// Allinea le strade per nome di modifica: lo stesso nome finisce nella stessa
-// colonna anche se le strade hanno passi in più o in meno. I passi uguali sono
-// le ancore; tra due ancore i passi diversi stanno affiancati nella stessa colonna.
+// Allinea le strade per nome di modifica e zona: lo stesso nome nella stessa
+// zona finisce nella stessa colonna anche se le strade hanno passi in più o in
+// meno. Ogni colonna contiene una sola zona: se due strade hanno zone diverse
+// nello stesso punto, la colonna si divide in due.
 function compareAlignSteps(laneSteps){
   if(!laneSteps.length) return [];
-  let columns=laneSteps[0].map(s=>({cells:new Map([[0,s]]),keys:new Set([s.key])}));
+  const zoneOrder=new Map();
+  laneSteps.forEach(seq=>seq.forEach(s=>{ if(s.zoneKey && !zoneOrder.has(s.zoneKey)) zoneOrder.set(s.zoneKey,zoneOrder.size); }));
+  const copyCol=col=>({cells:new Map(col.cells),keys:new Set(col.keys),zoneKey:col.zoneKey||''});
+  const colFromStep=(step,li)=>({cells:new Map([[li,step]]),keys:new Set([step.key]),zoneKey:step.zoneKey||''});
+  let columns=laneSteps[0].map(s=>colFromStep(s,0));
   for(let li=1; li<laneSteps.length; li++){
     const seq=laneSteps[li];
     const n=seq.length, m=columns.length;
@@ -7373,28 +7391,50 @@ function compareAlignSteps(laneSteps){
     const addGap=(a0,b0,a1,b1)=>{
       const len0=b0-a0, len1=b1-a1, cnt=Math.max(len0,len1);
       for(let k=0;k<cnt;k++){
-        const cells=new Map(), keys=new Set();
-        if(k<len0){ const s=seq[a0+k]; cells.set(li,s); keys.add(s.key); }
-        if(k<len1){
-          const col=columns[a1+k];
-          col.cells.forEach((s,l)=>cells.set(l,s));
-          col.keys.forEach(kk=>keys.add(kk));
+        const step=k<len0?seq[a0+k]:null;
+        const col=k<len1?columns[a1+k]:null;
+        if(col){
+          const copy=copyCol(col);
+          if(step){ copy.cells.set(li,step); copy.keys.add(step.key); }
+          merged.push(copy);
+        }else{
+          merged.push(colFromStep(step,li));
         }
-        merged.push({cells,keys});
       }
     };
     anchors.forEach(([ai,aj])=>{
       addGap(pi+1,ai,pj+1,aj);
-      const col=columns[aj];
+      const col=copyCol(columns[aj]);
       col.cells.set(li,seq[ai]);
       col.keys.add(seq[ai].key);
       merged.push(col);
       pi=ai; pj=aj;
     });
     addGap(pi+1,n,pj+1,m);
-    columns=merged;
+    columns=compareSplitZoneColumns(merged,zoneOrder);
   }
   return columns;
+}
+// Ogni colonna tiene una sola zona.
+function compareSplitZoneColumns(columns,zoneOrder){
+  const rank=zk=>zoneOrder.has(zk)?zoneOrder.get(zk):1e9;
+  const out=[];
+  columns.forEach(col=>{
+    const byZone=new Map();
+    col.cells.forEach((step,li)=>{
+      const zk=step.zoneKey||'';
+      if(!byZone.has(zk)) byZone.set(zk,new Map());
+      byZone.get(zk).set(li,step);
+    });
+    if(byZone.size<=1){ out.push(col); return; }
+    const zones=[...byZone.keys()].sort((a,b)=>rank(a)-rank(b));
+    zones.forEach(zk=>{
+      const cells=byZone.get(zk), keys=new Set();
+      cells.forEach(s=>keys.add(s.key));
+      out.push({cells,keys,zoneKey:zk});
+    });
+  });
+  return out;
 }
 // Dati visibili di un nodo: nomi file, fasi e zone di tutte le parti unite.
 function compareGroupParts(g){
@@ -7544,10 +7584,42 @@ function compareDiagramModel(laneCells, groupsByDepth, prefix, parts){
     cursor+=mw+colGap;
   }
   const width=Math.ceil(colX[cols-1]+colNodeW[cols-1]+20);
+  // Intestazioni delle colonne: una zona per colonna, con il suo nome sopra i
+  // nodi; sopra la zona c'è il nome della fase quando cambia.
+  const zoneHdrFont=compareFont(800,12,false);
+  const phaseHdrFont=compareFont(700,11,false);
+  const HDR_TOP=34;
+  const colMeta=groupsByDepth.map(gs=>{
+    const g=gs&&gs[0]?gs[0]:null;
+    if(!g) return {zoneName:'',phaseName:'',phaseId:''};
+    const p=compareGroupParts(g);
+    return {zoneName:p.zones.join(' / '),phaseName:p.phases.join(' / '),phaseId:String(g.zoneKey||'').split('|')[0]};
+  });
+  const phaseBands=[];
+  colMeta.forEach((cm,d)=>{
+    if(!cm.phaseName) return;
+    const last=phaseBands[phaseBands.length-1];
+    if(last && last.phaseId===cm.phaseId && last.end===d-1){ last.end=d; last.x2=colX[d]+colNodeW[d]; return; }
+    phaseBands.push({phaseId:cm.phaseId,name:cm.phaseName,start:d,end:d,x:colX[d],x2:colX[d]+colNodeW[d],y:HDR_TOP});
+  });
+  let phaseRowH=0;
+  phaseBands.forEach(b=>{
+    b.w=b.x2-b.x;
+    b.lines=compareWrapText(b.name,b.w-16,phaseHdrFont);
+    b.h=Math.max(1,b.lines.length)*15+8;
+    if(b.h>phaseRowH) phaseRowH=b.h;
+  });
+  if(phaseBands.length) phaseRowH+=8;
+  const colHeaders=colMeta.map((cm,d)=>({
+    x:colX[d], w:colNodeW[d], y:HDR_TOP+phaseRowH, zone:cm.zoneName,
+    lines:cm.zoneName?compareWrapText(cm.zoneName,colNodeW[d]-4,zoneHdrFont):[]
+  }));
+  let zoneRowH=0;
+  colHeaders.forEach(h=>{ const hh=h.lines.length*15; if(hh>zoneRowH) zoneRowH=hh; });
   let maxNodeH=0;
   groupsByDepth.forEach(runs=>runs.forEach(r=>{ if(r.h>maxNodeH) maxNodeH=r.h; }));
   const laneH=Math.max(84,maxNodeH+20);
-  const top=54;
+  const top=zoneRowH?Math.ceil(HDR_TOP+phaseRowH+zoneRowH+12):54;
   // I nodi di una colonna non si sovrappongono: se un nodo in comune occupa
   // più corsie, gli altri scendono quanto basta restando nella loro colonna.
   let maxBottom=top+laneCount*laneH;
@@ -7591,7 +7663,7 @@ function compareDiagramModel(laneCells, groupsByDepth, prefix, parts){
   }
   const runs=[];
   groupsByDepth.forEach(runsAtD=>runsAtD.forEach(r=>runs.push(r)));
-  return {laneCount,cols,prefix,width,height,left,top,laneH,laneLabels,laneLabelTextX,marker,runs,edges};
+  return {laneCount,cols,prefix,width,height,left,top,laneH,laneLabels,laneLabelTextX,marker,runs,edges,colHeaders,phaseBands};
 }
 function compareDiagramSvg(m){
   const out=[];
@@ -7612,6 +7684,13 @@ function compareDiagramSvg(m){
     const common=e.shared||e.lanes.length>1;
     const color=common?'#4ade80':COMPARE_LANE_COLORS[e.lanes[0]%COMPARE_LANE_COLORS.length];
     out.push(`<path d="M ${x1} ${y1} C ${x1+t} ${y1}, ${x2-t} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${e.shared?2.6:2.2}" stroke-linecap="round" opacity="${e.shared?0.9:0.85}"/>`);
+  });
+  (m.phaseBands||[]).forEach(b=>{
+    out.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="6" fill="rgba(148,163,184,.12)"/>`);
+    b.lines.forEach((l,i)=>{ out.push(`<text x="${b.x+8}" y="${b.y+15+i*15}" font-size="11" font-weight="700" fill="#9fb2cf" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); });
+  });
+  (m.colHeaders||[]).forEach(h=>{
+    h.lines.forEach((l,i)=>{ out.push(`<text x="${h.x+h.w/2}" y="${h.y+12+i*15}" text-anchor="middle" font-size="12" font-weight="800" fill="#cbd5e1" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); });
   });
   if(m.marker){
     const mx=m.marker.x;
@@ -7774,7 +7853,7 @@ function compareCollectModel(){
     const map=new Map();
     col.cells.forEach((step,li)=>{
       let g=map.get(step.key);
-      if(!g){ g={key:step.key,title:step.title,lanes:[],raw:[],depth:d}; map.set(step.key,g); }
+      if(!g){ g={key:step.key,title:step.title,zoneKey:step.zoneKey||'',lanes:[],raw:[],depth:d}; map.set(step.key,g); }
       if(!g.lanes.includes(li)) g.lanes.push(li);
       step.nodes.forEach(n=>g.raw.push({lane:li,node:n}));
     });
@@ -7950,6 +8029,13 @@ function compareExportOps(model){
     const common=e.shared||e.lanes.length>1;
     const color=common?'#16a34a':COMPARE_LANE_COLORS[e.lanes[0]%COMPARE_LANE_COLORS.length];
     items.push({t:'curve',x1,y1,c1x:x1+t,c1y:y1,c2x:x2-t,c2y:y2,x2,y2,stroke:color,lw:e.shared?2.8:2.4});
+  });
+  (dm.phaseBands||[]).forEach(b=>{
+    items.push({t:'rect',x:ox+b.x,y:oy+b.y,w:b.w,h:b.h,radius:6,fill:'#eef2f7'});
+    b.lines.forEach((l,i)=>{ text(l,ox+b.x+8,oy+b.y+15+i*15,SANS_F(700,11),C.sub,'left'); });
+  });
+  (dm.colHeaders||[]).forEach(h=>{
+    h.lines.forEach((l,i)=>{ text(l,ox+h.x+h.w/2,oy+h.y+12+i*15,SANS_F(800,12),C.ink,'center'); });
   });
   if(dm.marker){
     const mx=ox+dm.marker.x;
