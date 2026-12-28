@@ -7504,134 +7504,234 @@ function compareRoundedRectPath(ctx,x,y,w,h,r){
   ctx.quadraticCurveTo(x,y,x+rr,y);
   ctx.closePath();
 }
-// ===== CONFRONTO: PERCORSO E PARAMETRI =====
-// Il percorso è una griglia leggibile: una riga per parte, una colonna per
-// passo. I passi uguali in tutte le parti sono verdi, quelli propri di una
-// parte hanno il colore della parte. La linea tratteggiata indica il punto
+// ===== CONFRONTO: MINI DIAGRAMMA E PARAMETRI =====
+// Mini diagramma compatto: una colonna per passo, una corsia per parte.
+// I passi uguali in tutte le parti sono verdi, gli altri hanno il colore della
+// parte. Il nome della zona sta sopra la colonna (una zona per colonna) e il
+// nome file compare solo quando cambia. La linea tratteggiata segna il punto
 // in cui le strade si separano.
-function comparePathModel(parts, laneCells, groupsByDepth, prefix){
-  const laneCount=parts.length;
-  const cols=groupsByDepth.length;
-  const colMeta=groupsByDepth.map(groups=>{
-    const first=groups[0]||null;
-    const p=first?compareGroupParts(first):{files:[],phases:[],zones:[]};
-    const zk=(first&&first.zoneKey)||'';
-    const sharedAll=groups.length===1 && !!groups[0] && groups[0].lanes.length===laneCount;
-    return {
-      zoneKey:zk,
-      zoneName:p.zones.join(' / '),
-      phaseName:p.phases.join(' / '),
-      phaseId:String(zk).split('|')[0]||p.phases.join(' / '),
-      sharedAll
-    };
-  });
-  const rows=laneCells.map(cells=>{
-    let prevFile='';
-    return cells.map((g,d)=>{
-      if(!g) return null;
-      const node=g.raw&&g.raw[0]?g.raw[0].node:null;
-      const file=node&&node.file?String(node.file):'';
-      const showFile=!!file && file!==prevFile;
-      if(file) prevFile=file;
-      const meta=colMeta[d]||{zoneName:'',phaseName:''};
-      const sharedAll=!!meta.sharedAll;
-      const sharedSome=!sharedAll && g.lanes.length>1 && g.lanes.length<laneCount;
-      return {
-        title:g.title,
-        file,
-        showFile,
-        sharedAll,
-        badge:sharedSome?g.lanes.map(x=>x+1).join(','):'',
-        tip:[g.title,file,meta.phaseName,meta.zoneName].filter(Boolean).join(' · ')
-      };
+function compareDiagramModel(laneCells, groupsByDepth, prefix, parts){
+  const laneCount=laneCells.length;
+  const cols=Math.max(groupsByDepth.length,1);
+  const titleFont=compareFont(700,12,false);
+  const fileFont=compareFont(600,9.5,true);
+  const badgeFont=compareFont(800,9,false);
+  const laneFileFont=compareFont(700,11,false);
+  const laneBoxFont=compareFont(500,9.5,false);
+  const MAX_TEXT_W=168;
+  const PAD_TOP=8, PAD_BOTTOM=8;
+  const TITLE_LH=15, FILE_LH=13;
+  const LEFT_TEXT=21, RIGHT_PAD=10;
+  const laneLast=laneCells.map(cells=>{ for(let k=cells.length-1;k>=0;k--){ if(cells[k]) return cells[k]; } return null; });
+  const lastFileByLane=laneCells.map(()=>null);
+  groupsByDepth.forEach((runs,d)=>{
+    runs.forEach(r=>{
+      const p=compareGroupParts(r);
+      const shared=r.lanes.length===laneCount;
+      r.depth=d;
+      r.boxTitle=r.title;
+      r.file=p.files.join(' · ');
+      r.phaseName=p.phases.join(' / ');
+      r.zoneName=p.zones.join(' / ');
+      const n=r.raw[0]?r.raw[0].node:null;
+      r.node=n;
+      r.status=n?n.status:'';
+      r.shared=shared;
+      r.color=COMPARE_LANE_COLORS[r.lanes[0]%COMPARE_LANE_COLORS.length];
+      r.isSelected=r.lanes.some(li=>laneLast[li]===r);
+      r.titleLines=compareWrapText(r.boxTitle,MAX_TEXT_W,titleFont);
+      const singleFile=p.files.length===1?p.files[0]:'';
+      // Un nodo condiviso con file diversi resta compatto: l'elenco completo è nel tooltip.
+      const fileText=p.files.length>1 ? (p.files.length+' file diversi') : singleFile;
+      r.showFile=!!fileText && !(singleFile && r.lanes.every(li=>lastFileByLane[li]===singleFile));
+      r.fileLines=r.showFile?compareWrapText(fileText,MAX_TEXT_W,fileFont):[];
+      r.lanes.forEach(li=>{ lastFileByLane[li]=p.files.length===1?p.files[0]:('mix:'+r.file); });
+      const widths=[].concat(
+        r.titleLines.map(l=>compareTextWidth(l,titleFont)),
+        r.fileLines.map(l=>compareTextWidth(l,fileFont))
+      );
+      const maxLineW=widths.length?Math.max(...widths):0;
+      r.badgeText=shared?'':r.lanes.map(li=>li+1).join(',');
+      r.badgeW=shared?0:Math.max(20,Math.ceil(compareTextWidth(r.badgeText,badgeFont))+10);
+      r.badgeH=15;
+      r.w=Math.min(MAX_TEXT_W,Math.ceil(maxLineW))+LEFT_TEXT+RIGHT_PAD+(r.badgeW?Math.max(0,r.badgeW-2):0);
+      r.fileTop=PAD_TOP+r.titleLines.length*TITLE_LH+(r.fileLines.length?3:0);
+      r.h=PAD_TOP+r.titleLines.length*TITLE_LH+(r.fileLines.length?3+r.fileLines.length*FILE_LH:0)+PAD_BOTTOM;
     });
   });
-  const lanes=parts.map((part,li)=>{
-    const lastNode=part.nodes&&part.nodes.length?part.nodes[part.nodes.length-1]:null;
-    return {
-      index:li,
-      color:COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length],
-      file:lastNode?(lastNode.file||'script.py'):'—',
-      boxTitle:lastNode&&lastNode.box?String(lastNode.box.title||''):'',
-      cells:rows[li]
-    };
+  // Etichette delle corsie: numero colorato, nome del file e modifica finale.
+  const LANE_LABEL_TEXT_W=124;
+  let laneLabelTextMax=0;
+  const laneLabels=parts.map((part,li)=>{
+    const lastNode=part.nodes[part.nodes.length-1];
+    const file=lastNode?(lastNode.file||'script.py'):'—';
+    const boxTitle=lastNode&&lastNode.box?lastNode.box.title:'';
+    const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
+    const fileLines=compareWrapText(file,LANE_LABEL_TEXT_W,laneFileFont);
+    const titleLines=boxTitle?compareWrapText(boxTitle,LANE_LABEL_TEXT_W,laneBoxFont):[];
+    fileLines.map(l=>compareTextWidth(l,laneFileFont)).concat(titleLines.map(l=>compareTextWidth(l,laneBoxFont))).forEach(w=>{ if(w>laneLabelTextMax) laneLabelTextMax=w; });
+    return {index:li+1,color,file,boxTitle,fileLines,titleLines};
   });
-  const hasSplit=prefix<cols;
-  const phaseIds=new Set(colMeta.map(c=>c.phaseId));
-  const showPhaseRow=phaseIds.size>1;
-  const segments=hasSplit?[[0,prefix],[prefix,cols]]:[[0,cols]];
-  const buildRuns=(keyOf,nameOf)=>{
-    const runs=[];
-    segments.forEach(([a,b])=>{
-      let cur=null;
-      for(let d=a; d<b; d++){
-        const key=keyOf(colMeta[d]);
-        if(cur && cur.key===key && cur.end===d-1) cur.end=d;
-        else { cur={key,start:d,end:d,name:nameOf(colMeta[d])}; runs.push(cur); }
+  const laneLabelTextX=31;
+  const left=laneLabelTextX+Math.ceil(laneLabelTextMax)+20;
+  const colGap=34;
+  const colNodeW=[], colX=[];
+  let cursor=left;
+  for(let d=0; d<cols; d++){
+    const groups=groupsByDepth[d]||[];
+    const mw=Math.max(136,...groups.map(r=>r.w));
+    colNodeW.push(mw);
+    colX.push(cursor);
+    cursor+=mw+colGap;
+  }
+  const width=Math.ceil(colX[cols-1]+colNodeW[cols-1]+16);
+  // Intestazioni delle colonne: una zona per colonna, con la fase sopra.
+  const zoneHdrFont=compareFont(800,11,false);
+  const phaseHdrFont=compareFont(700,9.5,false);
+  const HDR_TOP=24;
+  const colMeta=groupsByDepth.map(gs=>{
+    const g=gs&&gs[0]?gs[0]:null;
+    if(!g) return {zoneName:'',phaseName:'',phaseId:''};
+    const p=compareGroupParts(g);
+    return {zoneName:p.zones.join(' / '),phaseName:p.phases.join(' / '),phaseId:String(g.zoneKey||'').split('|')[0]};
+  });
+  const phaseBands=[];
+  colMeta.forEach((cm,d)=>{
+    if(!cm.phaseName) return;
+    const last=phaseBands[phaseBands.length-1];
+    if(last && last.phaseId===cm.phaseId && last.end===d-1){ last.end=d; last.x2=colX[d]+colNodeW[d]; return; }
+    phaseBands.push({phaseId:cm.phaseId,name:cm.phaseName,start:d,end:d,x:colX[d],x2:colX[d]+colNodeW[d],y:HDR_TOP});
+  });
+  let phaseRowH=0;
+  phaseBands.forEach(b=>{
+    b.w=b.x2-b.x;
+    b.lines=compareWrapText(b.name,b.w-10,phaseHdrFont);
+    b.h=Math.max(1,b.lines.length)*12+6;
+    if(b.h>phaseRowH) phaseRowH=b.h;
+  });
+  if(phaseBands.length) phaseRowH+=5;
+  const colHeaders=colMeta.map((cm,d)=>({
+    x:colX[d], w:colNodeW[d], y:HDR_TOP+phaseRowH, zone:cm.zoneName,
+    lines:cm.zoneName?compareWrapText(cm.zoneName,colNodeW[d]-4,zoneHdrFont):[]
+  }));
+  let zoneRowH=0;
+  colHeaders.forEach(h=>{ const hh=h.lines.length*13; if(hh>zoneRowH) zoneRowH=hh; });
+  let maxNodeH=0;
+  groupsByDepth.forEach(runs=>runs.forEach(r=>{ if(r.h>maxNodeH) maxNodeH=r.h; }));
+  const laneH=Math.max(58,maxNodeH+14);
+  const top=zoneRowH?Math.ceil(HDR_TOP+phaseRowH+zoneRowH+8):42;
+  // I nodi di una colonna non si sovrappongono.
+  let maxBottom=top+laneCount*laneH;
+  groupsByDepth.forEach((groups,d)=>{
+    let prevBottom=-Infinity;
+    groups.forEach(r=>{
+      const min=Math.min(...r.lanes), max=Math.max(...r.lanes);
+      const desired=top+((min+max+1)/2)*laneH-r.h/2;
+      const y=Math.max(desired,prevBottom+8);
+      r.x=colX[d];
+      r.y=y;
+      r.cy=y+r.h/2;
+      prevBottom=y+r.h;
+      if(prevBottom>maxBottom) maxBottom=prevBottom;
+    });
+  });
+  const height=Math.ceil(maxBottom+10);
+  // Archi: ogni corsia collega i propri passi in ordine; se più corsie fanno
+  // lo stesso tratto resta una linea sola.
+  const edgeMap=new Map();
+  laneCells.forEach((cells,li)=>{
+    let prev=null;
+    cells.forEach(cur=>{
+      if(!cur) return;
+      if(prev && prev!==cur){
+        const key=prev.uid+'>'+cur.uid;
+        let e=edgeMap.get(key);
+        if(!e){ e={a:prev,b:cur,lanes:[]}; edgeMap.set(key,e); }
+        if(!e.lanes.includes(li)) e.lanes.push(li);
       }
+      prev=cur;
     });
-    return runs;
-  };
-  const zoneRuns=buildRuns(c=>c.zoneKey,c=>c.zoneName||'—');
-  const phaseRuns=buildRuns(c=>c.phaseId,c=>c.phaseName||'—');
-  const hasBadge=rows.some(cells=>cells.some(p=>p&&p.badge));
-  return {laneCount,cols,prefix,hasSplit,showPhaseRow,hasBadge,zoneRuns,phaseRuns,lanes};
-}
-function comparePathHtml(pm){
-  if(!pm.cols) return '<p class="compare-empty">Nessun percorso da mostrare.</p>';
-  const hasSplit=pm.hasSplit;
-  const gcol=d=>2+d+(hasSplit && d>=pm.prefix ? 1 : 0);
-  const splitCol=hasSplit?2+pm.prefix:0;
-  const totalCols=1+pm.cols+(hasSplit?1:0);
-  const headerRows=pm.showPhaseRow?2:1;
-  const zoneRow=headerRows;
-  const laneBase=headerRows+1;
-  const parts=['172px'];
-  const before=hasSplit?pm.prefix:pm.cols;
-  const after=pm.cols-before;
-  if(before>0) parts.push('repeat('+before+', minmax(134px, 1fr))');
-  if(hasSplit) parts.push('42px');
-  if(after>0) parts.push('repeat('+after+', minmax(134px, 1fr))');
-  let html=`<div class="compare-path" style="grid-template-columns:${parts.join(' ')}">`;
-  html+=`<div class="compare-path-corner" style="grid-column:1;grid-row:${zoneRow}">Parti a confronto</div>`;
-  if(pm.showPhaseRow){
-    pm.phaseRuns.forEach(r=>{
-      html+=`<div class="compare-path-phase" style="grid-column:${gcol(r.start)} / ${gcol(r.end)+1};grid-row:1">${escapeHtml(r.name)}</div>`;
-    });
-  }
-  pm.zoneRuns.forEach(r=>{
-    html+=`<div class="compare-path-zone" style="grid-column:${gcol(r.start)} / ${gcol(r.end)+1};grid-row:${zoneRow}">${escapeHtml(r.name)}</div>`;
   });
-  if(hasSplit){
-    html+=`<div class="compare-path-split" style="grid-column:${splitCol};grid-row:${zoneRow} / span ${pm.laneCount+1}"></div>`;
+  const edges=[];
+  edgeMap.forEach(e=>{ edges.push({a:e.a,b:e.b,lanes:e.lanes,shared:e.lanes.length===laneCount}); });
+  let marker=null;
+  if(prefix<cols){
+    const markerX=prefix===0 ? left-12 : colX[prefix]-colGap/2;
+    marker={x:markerX,label:prefix===0?"Diverse dall'inizio":'Qui si separano'};
   }
-  pm.lanes.forEach((lane,li)=>{
-    const row=laneBase+li;
-    html+=`<div class="compare-path-lane" style="grid-column:1;grid-row:${row}"><span class="compare-lane-dot" style="background:${lane.color}">${li+1}</span><span class="compare-lane-text"><b title="${escapeHtml(lane.file)}">${escapeHtml(lane.file)}</b>${lane.boxTitle?`<small title="${escapeHtml(lane.boxTitle)}">nella modifica ${escapeHtml(lane.boxTitle)}</small>`:''}</span></div>`;
-    html+=`<div class="compare-path-line" style="grid-column:2 / ${totalCols+1};grid-row:${row};--lane:${lane.color}"></div>`;
-    for(let d=0; d<pm.cols; d++){
-      const pill=lane.cells[d];
-      if(!pill) continue;
-      const badge=pill.badge?`<span class="compare-pill-badge">${escapeHtml(pill.badge)}</span>`:'';
-      const file=pill.showFile&&pill.file?`<span class="compare-pill-file">${escapeHtml(pill.file)}</span>`:'';
-      html+=`<div class="compare-path-cell" style="grid-column:${gcol(d)};grid-row:${row}"><span class="compare-pill${pill.sharedAll?' common':''}" style="--lane:${lane.color}" title="${escapeHtml(pill.tip)}"><span class="compare-pill-title"><span>${escapeHtml(pill.title)}</span>${badge}</span>${file}</span></div>`;
+  const runs=[];
+  groupsByDepth.forEach(runsAtD=>runsAtD.forEach(r=>runs.push(r)));
+  return {laneCount,cols,prefix,width,height,left,top,laneH,laneLabels,laneLabelTextX,marker,runs,edges,colHeaders,phaseBands};
+}
+function compareDiagramSvg(m){
+  const out=[];
+  out.push(`<svg class="compare-diagram" width="${m.width}" height="${m.height}" viewBox="0 0 ${m.width} ${m.height}" role="img" aria-label="Mini diagramma delle strade percorse">`);
+  m.laneLabels.forEach((lb,li)=>{
+    const cy=m.top+(li+0.5)*m.laneH;
+    const blockH=lb.fileLines.length*13+lb.titleLines.length*12;
+    let ty=cy-blockH/2;
+    out.push(`<g><circle cx="${m.laneLabelTextX-14}" cy="${cy}" r="8.5" fill="${lb.color}"/><text x="${m.laneLabelTextX-14}" y="${cy+3}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#06101f" font-family="${COMPARE_FONT_SANS}">${lb.index}</text>`);
+    lb.fileLines.forEach(l=>{ out.push(`<text x="${m.laneLabelTextX}" y="${ty+9.5}" font-size="11" font-weight="700" fill="#e8f0fb" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); ty+=13; });
+    lb.titleLines.forEach(l=>{ out.push(`<text x="${m.laneLabelTextX}" y="${ty+8.5}" font-size="9.5" fill="#93a6c4" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); ty+=12; });
+    out.push('</g>');
+  });
+  m.edges.forEach(e=>{
+    const a=e.a, b=e.b;
+    const x1=a.x+a.w, y1=a.cy, x2=b.x, y2=b.cy;
+    const t=Math.max(16,(x2-x1)*0.45);
+    const common=e.shared||e.lanes.length>1;
+    const color=common?'#4ade80':COMPARE_LANE_COLORS[e.lanes[0]%COMPARE_LANE_COLORS.length];
+    out.push(`<path d="M ${x1} ${y1} C ${x1+t} ${y1}, ${x2-t} ${y2}, ${x2} ${y2}" fill="none" stroke="${color}" stroke-width="${e.shared?2.2:1.8}" stroke-linecap="round" opacity="${e.shared?0.9:0.8}"/>`);
+  });
+  (m.phaseBands||[]).forEach(b=>{
+    out.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5" fill="rgba(148,163,184,.12)"/>`);
+    b.lines.forEach((l,i)=>{ out.push(`<text x="${b.x+5}" y="${b.y+11+i*12}" font-size="9.5" font-weight="700" fill="#9fb2cf" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); });
+  });
+  (m.colHeaders||[]).forEach(h=>{
+    h.lines.forEach((l,i)=>{ out.push(`<text x="${h.x+h.w/2}" y="${h.y+10+i*13}" text-anchor="middle" font-size="11" font-weight="800" fill="#cbd5e1" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`); });
+  });
+  if(m.marker){
+    const mx=m.marker.x;
+    out.push(`<line x1="${mx}" y1="22" x2="${mx}" y2="${m.height-6}" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="4 4" opacity="0.7"/>`);
+    out.push(`<text x="${mx}" y="13" text-anchor="middle" font-size="10" font-weight="700" fill="#fbbf24" font-family="${COMPARE_FONT_SANS}">${escapeHtml(m.marker.label)}</text>`);
+  }
+  m.runs.forEach(r=>{
+    const tip=[r.boxTitle,r.file,r.phaseName,r.zoneName,statusLabel(r.status)].filter(Boolean).join(' · ');
+    const statusColor=r.status==='done'?'#22c55e':r.status==='in-progress'?'#3b82f6':r.status==='failed'?'#ef4444':'#eab308';
+    const stroke=r.isSelected?'#38bdf8':(r.shared?'#4ade80':r.color);
+    const fill=r.shared?'rgba(34,197,94,.10)':'rgba(15,23,42,.96)';
+    let g=`<g><title>${escapeHtml(tip)}</title>`;
+    if(r.isSelected) g+=`<rect x="${r.x-2.5}" y="${r.y-2.5}" width="${r.w+5}" height="${r.h+5}" rx="11" fill="none" stroke="rgba(56,189,248,.38)" stroke-width="1.2"/>`;
+    g+=`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${r.isSelected?2:1.4}"/>`;
+    g+=`<circle cx="${r.x+11}" cy="${r.y+15}" r="3" fill="${statusColor}"/>`;
+    let ty=r.y+19.5;
+    r.titleLines.forEach(l=>{ g+=`<text x="${r.x+21}" y="${ty}" font-size="12" font-weight="700" fill="#e8f0fb" font-family="${COMPARE_FONT_SANS}">${escapeHtml(l)}</text>`; ty+=15; });
+    ty=r.y+r.fileTop+9.5;
+    r.fileLines.forEach(l=>{ g+=`<text x="${r.x+21}" y="${ty}" font-size="9.5" font-weight="600" fill="#9fb2cf" font-family="${COMPARE_FONT_MONO}">${escapeHtml(l)}</text>`; ty+=13; });
+    if(r.badgeW){
+      const bx=r.x+r.w-r.badgeW-5, by=r.y+5;
+      g+=`<rect x="${bx}" y="${by}" width="${r.badgeW}" height="${r.badgeH}" rx="${r.badgeH/2}" fill="${r.color}"/><text x="${bx+r.badgeW/2}" y="${by+10.2}" text-anchor="middle" font-size="9" font-weight="800" fill="#06101f" font-family="${COMPARE_FONT_SANS}">${r.badgeText}</text>`;
     }
+    g+='</g>';
+    out.push(g);
   });
-  html+='</div>';
-  return html;
+  out.push('</svg>');
+  return out.join('');
 }
-function comparePathNote(pm){
-  if(!pm.cols) return 'Nessun passo da mostrare.';
-  if(!pm.hasSplit) return 'Percorso uguale in tutte le parti.';
-  if(pm.prefix===0) return 'Nessun passo in comune: le strade partono da modifiche diverse. La linea tratteggiata segna il punto di separazione.';
-  return 'I primi '+pm.prefix+(pm.prefix===1?' passo è uguale':' passi sono uguali')+' in tutte le parti; poi le strade si separano (linea tratteggiata).';
+function compareDiagramNote(dm){
+  if(!dm.cols) return 'Nessun passo da mostrare.';
+  if(dm.prefix>=dm.cols) return 'Percorso uguale in tutte le parti.';
+  if(dm.prefix===0) return 'Nessun passo in comune: le strade partono da modifiche diverse.';
+  return 'I primi '+dm.prefix+(dm.prefix===1?' passo è uguale':' passi sono uguali')+' in tutte le parti; poi le strade si separano.';
 }
-function comparePathLegendHtml(pm){
+function compareDiagramLegendHtml(dm){
+  const hasBadge=dm.runs.some(r=>!r.shared && r.badgeW>0);
+  const hasSplit=dm.prefix<dm.cols;
   let html='<div class="compare-legend">';
   html+='<span class="compare-legend-item"><span class="compare-legend-swatch"></span>passo uguale in tutte le parti</span>';
   html+='<span class="compare-legend-item"><span class="compare-legend-swatch own"></span>passo della singola parte</span>';
-  if(pm.hasBadge) html+='<span class="compare-legend-item"><span class="compare-legend-badge">1,3</span>passo uguale nelle parti indicate</span>';
-  if(pm.hasSplit) html+='<span class="compare-legend-item"><span class="compare-legend-split"></span>punto di separazione</span>';
+  if(hasBadge) html+='<span class="compare-legend-item"><span class="compare-legend-badge">1,3</span>passo uguale nelle parti indicate</span>';
+  if(hasSplit) html+='<span class="compare-legend-item"><span class="compare-legend-split"></span>punto di separazione</span>';
   html+='</div>';
   return html;
 }
@@ -7740,8 +7840,8 @@ function compareCollectModel(){
     prefix++;
   }
   return {
-    pg, parts, prefix,
-    path:comparePathModel(parts,laneCells,groupsByDepth,prefix),
+    pg, parts, prefix, cols:groupsByDepth.length,
+    diagram:compareDiagramModel(laneCells,groupsByDepth,prefix,parts),
     table:compareTableModel(parts,lookup)
   };
 }
@@ -7749,11 +7849,11 @@ function compareSummaryHtml(model){
   const p0=model.parts[0];
   const info=p0?p0.info:null;
   const zone=[info&&info.phase&&info.phase.name,info&&info.level&&info.level.name].filter(Boolean).join(' · ')||'—';
-  const tm=model.table, pm=model.path;
-  const commonChip=!pm.hasSplit
+  const tm=model.table, dm=model.diagram;
+  const commonChip=model.prefix>=model.cols
     ? '<span class="compare-summary-chip ok">percorso uguale</span>'
-    : (pm.prefix>0
-      ? `<span class="compare-summary-chip ok">${pm.prefix} ${pm.prefix===1?'passo in comune':'passi in comune'}</span>`
+    : (model.prefix>0
+      ? `<span class="compare-summary-chip ok">${model.prefix} ${model.prefix===1?'passo in comune':'passi in comune'}</span>`
       : '<span class="compare-summary-chip">nessun passo in comune</span>');
   const diffChip=tm.diffCount>0
     ? `<span class="compare-summary-chip diff">${tm.diffCount} ${tm.diffCount===1?'parametro diverso':'parametri diversi'}</span>`
@@ -7776,7 +7876,7 @@ function renderCompareModal(){
     body.innerHTML='<p class="compare-empty">Seleziona almeno due parti Fatte della stessa zona per vederne il confronto.</p>';
     return;
   }
-  const pm=model.path, tm=model.table;
+  const dm=model.diagram, tm=model.table;
   const diffBlock=tm.diffRows.length
     ? compareTableHtml(tm,tm.diffRows)
     : '<p class="compare-empty-inline">Nessun parametro diverso: tutte le parti hanno gli stessi valori.</p>';
@@ -7788,10 +7888,10 @@ function renderCompareModal(){
     <section class="compare-section">
       <div class="compare-section-head">
         <h4 class="compare-section-title">Percorso delle parti</h4>
-        <span class="compare-section-note">${escapeHtml(comparePathNote(pm))}</span>
+        <span class="compare-section-note">${escapeHtml(compareDiagramNote(dm))}</span>
       </div>
-      <div class="compare-path-wrap">${comparePathHtml(pm)}</div>
-      ${comparePathLegendHtml(pm)}
+      <div class="compare-diagram-wrap">${compareDiagramSvg(dm)}</div>
+      ${compareDiagramLegendHtml(dm)}
     </section>
     <section class="compare-section">
       <div class="compare-section-head">
@@ -7839,6 +7939,9 @@ function compareOpsCanvas(ops, scale, background){
       if(op.dash) ctx.setLineDash(op.dash);
       ctx.stroke();
       if(op.dash) ctx.setLineDash([]);
+    }else if(op.t==='curve'){
+      ctx.beginPath(); ctx.moveTo(op.x1,op.y1); ctx.bezierCurveTo(op.c1x,op.c1y,op.c2x,op.c2y,op.x2,op.y2);
+      ctx.strokeStyle=op.stroke; ctx.lineWidth=op.lw||2; ctx.lineCap='round'; ctx.stroke(); ctx.lineCap='butt';
     }else if(op.t==='circle'){
       ctx.beginPath(); ctx.arc(op.cx,op.cy,op.r,0,Math.PI*2);
       ctx.fillStyle=op.fill; ctx.fill();
@@ -7846,9 +7949,9 @@ function compareOpsCanvas(ops, scale, background){
   });
   return canvas;
 }
-// Foglio unico del confronto: intestazione, griglia del percorso, legenda e
-// tabelle dei parametri. Le righe non vengono mai tagliate a metà: il PDF le
-// distribuisce sulle pagine usando gli intervalli "atomic".
+// Foglio unico del confronto: intestazione, mini diagramma compatto, legenda
+// e tabelle dei parametri. Le righe non vengono mai tagliate a metà: il PDF
+// le distribuisce sulle pagine usando gli intervalli "atomic".
 function compareExportOps(model){
   const items=[];
   const atomic=[];
@@ -7861,7 +7964,7 @@ function compareExportOps(model){
     amber:'#b45309', amberFill:'#fef3c7', amberSoft:'#fffbeb', amberLine:'#f59e0b'
   };
   const BASE_W=1180, PAD=40;
-  const pm=model.path, tm=model.table, parts=model.parts;
+  const dm=model.diagram, tm=model.table, parts=model.parts;
   const text=(s,x,yy,font,fill,align)=>{ items.push({t:'text',text:String(s==null?'':s),x,y:yy,font,fill,align:align||'left'}); };
   const drawLines=(lines,x,yTop,font,size,fill,lineH,align)=>{
     let ty=yTop;
@@ -7871,152 +7974,73 @@ function compareExportOps(model){
     });
     return ty;
   };
+  const contentW=Math.max(BASE_W,Math.ceil(dm.width+PAD*2));
+  const innerW=contentW-PAD*2;
   const p0=parts[0], info0=p0?p0.info:null;
   const zoneLabel=[info0&&info0.phase&&info0.phase.name,info0&&info0.level&&info0.level.name].filter(Boolean).join(' · ')||'—';
-  const hasSplit=pm.hasSplit;
-  const laneCount=pm.laneCount, cols=pm.cols;
-  const titleF=SANS_F(700,12.5), pillFileF=MONO_F(500,10), badgeF=SANS_F(800,9.5);
-  const PILL_PADX=9, PILL_PADY=7, TITLE_LH=16, PILL_FILE_LH=13, BADGE_H=15;
-  const COL_MIN=136, COL_MAX=196, LABEL_W=190, SPLIT_W=44, GRID_GAP=10;
-  const badgeWidth=p=>p&&p.badge?Math.max(20,Math.ceil(compareTextWidth(p.badge,badgeF))+10):0;
-  const colW=[];
-  for(let d=0; d<cols; d++){
-    let mw=0;
-    pm.lanes.forEach(lane=>{
-      const p=lane.cells[d];
-      if(!p) return;
-      const tw=compareTextWidth(p.title,titleF)+(p.badge?4+badgeWidth(p):0);
-      const fw=p.showFile&&p.file?compareTextWidth(p.file,pillFileF):0;
-      if(tw>mw) mw=tw;
-      if(fw>mw) mw=fw;
-    });
-    colW.push(Math.max(COL_MIN,Math.min(COL_MAX,Math.ceil(mw)+PILL_PADX*2)));
-  }
-  const gridInnerW=LABEL_W + colW.reduce((a,b)=>a+b,0) + (hasSplit?SPLIT_W:0) + GRID_GAP*Math.max(0,cols+(hasSplit?1:0)-1);
-  const contentW=Math.max(BASE_W,Math.ceil(gridInnerW+PAD*2));
-  const innerW=contentW-PAD*2;
-  const colX=[];
-  let splitX=null;
-  {
-    let cur=PAD+LABEL_W+GRID_GAP;
-    for(let d=0; d<cols; d++){
-      if(hasSplit && d===pm.prefix){ splitX=cur+SPLIT_W/2; cur+=SPLIT_W+GRID_GAP; }
-      colX.push(cur);
-      cur+=colW[d]+GRID_GAP;
-    }
-  }
-  const gridRight=colX[cols-1]+colW[cols-1];
   let y=46;
   text('Confronto tra parti',PAD,y,SANS_F(800,24),C.ink);
   text(zoneLabel+' · '+parts.length+' parti a confronto',PAD,y+22,SANS_F(500,12.5),C.muted);
   y+=42;
   const pathTop=y;
-  // Sezione 1: percorso.
+  // Sezione 1: mini diagramma.
   text('Percorso delle parti',PAD,y+15,SANS_F(800,15.5),C.ink);
-  text(comparePathNote(pm),PAD,y+34,SANS_F(500,11.5),C.muted);
-  y+=52;
-  // Intestazioni: fasi (se cambiano) e zone.
-  const phaseFont=SANS_F(800,10);
-  const phaseLinesList=[];
-  let phaseH=0;
-  if(pm.showPhaseRow){
-    let maxLines=1;
-    pm.phaseRuns.forEach(r=>{
-      const x=colX[r.start], w=colX[r.end]+colW[r.end]-x;
-      const lines=compareWrapText(String(r.name).toUpperCase(),w-12,phaseFont);
-      phaseLinesList.push({x,w,lines:lines.length?lines:['—']});
-      if(lines.length>maxLines) maxLines=lines.length;
-    });
-    phaseH=maxLines*14+8;
-  }
-  const zoneFont=SANS_F(700,12);
-  const zoneLinesList=[];
-  let zoneH=0;
-  pm.zoneRuns.forEach(r=>{
-    const x=colX[r.start], w=colX[r.end]+colW[r.end]-x;
-    const lines=compareWrapText(r.name,w-4,zoneFont);
-    zoneLinesList.push({x,w,lines:lines.length?lines:['—']});
-    zoneH=Math.max(zoneH, lines.length*15);
+  text(compareDiagramNote(dm),PAD,y+34,SANS_F(500,11.5),C.muted);
+  y+=48;
+  const diagX=Math.round((contentW-dm.width)/2), diagY=y;
+  const ox=diagX, oy=diagY;
+  items.push({t:'rect',x:diagX,y:diagY,w:dm.width,h:dm.height,radius:12,fill:'#f8fafc',stroke:'#e2e8f0',lw:1});
+  dm.laneLabels.forEach((lb,li)=>{
+    const cy=oy+dm.top+(li+0.5)*dm.laneH;
+    const blockH=lb.fileLines.length*13+lb.titleLines.length*12;
+    items.push({t:'circle',cx:ox+dm.laneLabelTextX-14,cy,r:8.5,fill:lb.color});
+    text(String(lb.index),ox+dm.laneLabelTextX-14,cy+3,SANS_F(800,9.5),'#06101f','center');
+    let ty=drawLines(lb.fileLines,ox+dm.laneLabelTextX,cy-blockH/2,SANS_F(700,11),11,C.ink,13,'left');
+    drawLines(lb.titleLines,ox+dm.laneLabelTextX,ty,SANS_F(500,9.5),9.5,C.muted,12,'left');
   });
-  const headerTop=y;
-  if(pm.showPhaseRow){
-    phaseLinesList.forEach(pl=>{
-      items.push({t:'rect',x:pl.x,y:headerTop,w:pl.w,h:phaseH,radius:6,fill:C.soft});
-      drawLines(pl.lines,pl.x+pl.w/2,headerTop+4,phaseFont,10,C.muted,14,'center');
-    });
-    y+=phaseH+6;
-  }
-  const zoneTop=y;
-  zoneLinesList.forEach(zl=>{
-    drawLines(zl.lines,zl.x+zl.w/2,zoneTop+(zoneH-zl.lines.length*15)/2,zoneFont,12,C.ink,15,'center');
-    items.push({t:'line',x1:zl.x,y1:zoneTop+zoneH+3,x2:zl.x+zl.w,y2:zoneTop+zoneH+3,stroke:C.rule,lw:1.5});
+  dm.edges.forEach(e=>{
+    const a=e.a, b=e.b;
+    const x1=ox+a.x+a.w, y1=oy+a.cy, x2=ox+b.x, y2=oy+b.cy;
+    const t=Math.max(16,(b.x-(a.x+a.w))*0.45);
+    const common=e.shared||e.lanes.length>1;
+    const color=common?'#16a34a':COMPARE_LANE_COLORS[e.lanes[0]%COMPARE_LANE_COLORS.length];
+    items.push({t:'curve',x1,y1,c1x:x1+t,c1y:y1,c2x:x2-t,c2y:y2,x2,y2,stroke:color,lw:e.shared?2.4:2});
   });
-  text('PARTI A CONFRONTO',PAD,zoneTop+zoneH-1,SANS_F(800,9.5),C.muted);
-  const headerBottom=zoneTop+zoneH+5;
-  y=headerBottom+12;
-  // Righe delle parti con le pillole dei passi.
-  const labelFileF=MONO_F(700,11.5), labelBoxF=SANS_F(500,10.5);
-  const laneGap=10;
-  const laneLayout=[];
-  pm.lanes.forEach((lane,li)=>{
-    const fileLines=compareWrapText(lane.file,LABEL_W-34,labelFileF);
-    const boxText=lane.boxTitle?'nella modifica '+lane.boxTitle:'';
-    const boxLines=boxText?compareWrapText(boxText,LABEL_W-34,labelBoxF):[];
-    const labelH=Math.max(22,(fileLines.length||1)*15+boxLines.length*13+2);
-    const pills=[];
-    let maxPillH=0;
-    for(let d=0; d<cols; d++){
-      const p=lane.cells[d];
-      if(!p){ pills.push(null); continue; }
-      const bw=p.badge?badgeWidth(p):0;
-      const tW=colW[d]-PILL_PADX*2-(bw?bw+4:0);
-      const tLines=compareWrapText(p.title,Math.max(40,tW),titleF);
-      const fLines=p.showFile&&p.file?compareWrapText(p.file,colW[d]-PILL_PADX*2,pillFileF):[];
-      const pillH=PILL_PADY*2+Math.max(1,tLines.length)*TITLE_LH+(fLines.length?2+fLines.length*PILL_FILE_LH:0);
-      if(pillH>maxPillH) maxPillH=pillH;
-      pills.push({p,tLines,fLines,bw,pillH});
+  (dm.phaseBands||[]).forEach(b=>{
+    items.push({t:'rect',x:ox+b.x,y:oy+b.y,w:b.w,h:b.h,radius:5,fill:'#eef2f7'});
+    b.lines.forEach((l,i)=>{ text(l,ox+b.x+5,oy+b.y+11+i*12,SANS_F(700,9.5),C.sub,'left'); });
+  });
+  (dm.colHeaders||[]).forEach(h=>{
+    h.lines.forEach((l,i)=>{ text(l,ox+h.x+h.w/2,oy+h.y+10+i*13,SANS_F(800,11),C.ink,'center'); });
+  });
+  if(dm.marker){
+    const mx=ox+dm.marker.x;
+    items.push({t:'line',x1:mx,y1:oy+20,x2:mx,y2:oy+dm.height-8,stroke:'#d97706',lw:1.4,dash:[4,4]});
+    text(dm.marker.label,mx,oy+12,SANS_F(700,10),C.amber,'center');
+  }
+  dm.runs.forEach(r=>{
+    const x=ox+r.x, yy=oy+r.y;
+    const statusColor=r.status==='done'?'#16a34a':r.status==='in-progress'?'#2563eb':r.status==='failed'?'#dc2626':'#ca8a04';
+    const stroke=r.isSelected?'#0284c7':(r.shared?'#16a34a':r.color);
+    const fill=r.shared?C.greenFill:C.white;
+    if(r.isSelected) items.push({t:'rect',x:x-2.5,y:yy-2.5,w:r.w+5,h:r.h+5,radius:11,fill:null,stroke:'#7dd3fc',lw:1.4});
+    items.push({t:'rect',x,y:yy,w:r.w,h:r.h,radius:8,fill,stroke,lw:r.isSelected?2.2:1.6});
+    items.push({t:'circle',cx:x+11,cy:yy+15,r:3.2,fill:statusColor});
+    let ty=drawLines(r.titleLines,x+21,yy+8,SANS_F(700,12),12,C.ink,15,'left');
+    if(r.fileLines.length) drawLines(r.fileLines,x+21,ty+3,MONO_F(600,9.5),9.5,C.sub,13,'left');
+    if(r.badgeW){
+      const bx=x+r.w-r.badgeW-5, by=yy+5;
+      items.push({t:'rect',x:bx,y:by,w:r.badgeW,h:r.badgeH,radius:r.badgeH/2,fill:r.color});
+      text(r.badgeText,bx+r.badgeW/2,by+10.2,SANS_F(800,9),'#06101f','center');
     }
-    laneLayout.push({lane,li,fileLines,boxLines,labelH,pills,rowH:Math.max(34,labelH,maxPillH)});
   });
-  laneLayout.forEach(rl=>{
-    const lane=rl.lane, rowH=rl.rowH, cy=y+rowH/2, laneHex=lane.color;
-    items.push({t:'line',x1:PAD+LABEL_W+8,y1:cy,x2:gridRight,y2:cy,stroke:compareMixHex(laneHex,'#ffffff',0.45),lw:2});
-    items.push({t:'circle',cx:PAD+10,cy,r:9.5,fill:laneHex});
-    text(String(rl.li+1),PAD+10,cy+3.4,SANS_F(800,10),'#06101f','center');
-    let ty=y+(rowH-rl.labelH)/2;
-    drawLines(rl.fileLines.length?rl.fileLines:['—'],PAD+26,ty,labelFileF,11.5,C.ink,15,'left');
-    if(rl.boxLines.length) drawLines(rl.boxLines,PAD+26,ty+rl.fileLines.length*15+1,labelBoxF,10.5,C.muted,13,'left');
-    rl.pills.forEach((pc,d)=>{
-      if(!pc) return;
-      const p=pc.p, x=colX[d], w=colW[d], ph=pc.pillH, py=y+(rowH-ph)/2;
-      const common=p.sharedAll;
-      const stroke=common?C.greenLine:compareMixHex(laneHex,'#ffffff',0.45);
-      items.push({t:'rect',x,y:py,w,h:ph,radius:8,fill:common?C.greenFill:'#ffffff',stroke,lw:1.3});
-      items.push({t:'rect',x:x+1.5,y:py+1.5,w:3,h:ph-3,radius:1.5,fill:common?'#22c55e':laneHex});
-      drawLines(pc.tLines,x+PILL_PADX,py+PILL_PADY,titleF,12.5,common?C.greenInk:C.ink,TITLE_LH,'left');
-      if(pc.bw){
-        const bx=x+w-PILL_PADX-pc.bw, by=py+PILL_PADY-1;
-        items.push({t:'rect',x:bx,y:by,w:pc.bw,h:BADGE_H,radius:BADGE_H/2,fill:laneHex});
-        text(p.badge,bx+pc.bw/2,by+11,SANS_F(800,9),'#06101f','center');
-      }
-      if(pc.fLines.length){
-        drawLines(pc.fLines,x+PILL_PADX,py+PILL_PADY+pc.tLines.length*TITLE_LH+2,pillFileF,10,common?'#4d8a62':C.muted,PILL_FILE_LH,'left');
-      }
-    });
-    atomic.push([y-2,y+rowH+3]);
-    y+=rowH+laneGap;
-  });
-  const gridBottom=y-laneGap;
-  if(hasSplit && splitX!=null){
-    items.push({t:'line',x1:splitX,y1:headerTop+3,x2:splitX,y2:gridBottom,stroke:'#d97706',lw:1.6,dash:[5,5]});
-    items.push({t:'circle',cx:splitX,cy:headerTop+3,r:3.6,fill:'#f59e0b'});
-  }
-  atomic.push([pathTop,gridBottom+6]);
+  y=diagY+dm.height+12;
   // Legenda.
-  y=gridBottom+14;
+  const hasBadge=dm.runs.some(r=>!r.shared && r.badgeW>0);
+  const hasSplit=dm.prefix<dm.cols;
   const legendFont=SANS_F(500,10.5);
   const legendItems=[{kind:'common',label:'passo uguale in tutte le parti'},{kind:'own',label:'passo della singola parte'}];
-  if(pm.hasBadge) legendItems.push({kind:'badge',label:'passo uguale nelle parti indicate'});
+  if(hasBadge) legendItems.push({kind:'badge',label:'passo uguale nelle parti indicate'});
   if(hasSplit) legendItems.push({kind:'split',label:'punto di separazione'});
   const swW=20, swH=13;
   let lx=PAD;
@@ -8040,6 +8064,7 @@ function compareExportOps(model){
     lx+=total+20;
   });
   y+=swH+20;
+  atomic.push([pathTop,y-6]);
   // Sezione 2: parametri.
   const paramsTop=y;
   const paramsTitle='Parametri';
