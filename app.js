@@ -7325,6 +7325,14 @@ function compareChainFor(pg, cid, lookup){
   }
   return nodes;
 }
+// Una parte è la stessa parte se sta sulla stessa modifica e ha lo stesso nome
+// file: connessioni diverse con lo stesso nome sulla stessa modifica diventano
+// un unico nodo nel confronto, così non compaiono doppioni.
+function compareStepKey(n){
+  if(!n) return '';
+  const boxPart=(n.box&&n.box.id)?('box:'+n.box.id):('conn:'+n.id);
+  return boxPart+'|'+(n.file||'script.py');
+}
 // Misura e a capo del testo: i nodi del mini diagramma mostrano tutte le
 // scritte per intero, senza puntini di sospensione.
 const COMPARE_FONT_SANS="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -7394,7 +7402,7 @@ function compareDiagramModel(lanes, prefix){
   const PAD_TOP=11, PAD_BOTTOM=11;
   const TITLE_LH=17, FILE_LH=15, ZONE_LH=14;
   const LEFT_TEXT=25, RIGHT_PAD=14;
-  const nodeKey=n=>'conn:'+n.id;
+  const nodeKey=compareStepKey;
   // Una parte in comune a più strade resta un nodo solo, mai duplicato.
   const groupsByDepth=[];
   const laneNode=[];
@@ -7580,30 +7588,33 @@ function compareBranchesModel(lanes, prefix){
   // connessione, percorre più strade): si mostrano una volta sola, con i
   // numeri delle parti che ci passano, e non vengono ripetute nei rami.
   const tails=lanes.map(lane=>lane.nodes.slice(prefix));
-  const lanesById=new Map();
+  const lanesByKey=new Map();
   tails.forEach((tail,li)=>tail.forEach(n=>{
     if(!n.box) return;
-    let users=lanesById.get(n.id);
-    if(!users){ users=[]; lanesById.set(n.id,users); }
+    const k=compareStepKey(n);
+    let users=lanesByKey.get(k);
+    if(!users){ users=[]; lanesByKey.set(k,users); }
     if(!users.includes(li)) users.push(li);
   }));
   const sharedAfter=[];
   const sharedSeen=new Set();
   tails.forEach(tail=>tail.forEach(n=>{
-    if(!n.box || sharedSeen.has(n.id)) return;
-    const users=lanesById.get(n.id)||[];
+    if(!n.box) return;
+    const k=compareStepKey(n);
+    if(sharedSeen.has(k)) return;
+    const users=lanesByKey.get(k)||[];
     if(users.length<2) return;
-    sharedSeen.add(n.id);
+    sharedSeen.add(k);
     const zone=n.level?n.level.name:'';
     const phase=n.phase?n.phase.name:'';
     const file=n.file||'script.py';
-    sharedAfter.push({id:n.id, zone, phase, title:n.box.title, file, lanes:users.map(li=>li+1), tip:[phase,zone,n.box.title,file].filter(Boolean).join(' · ')});
+    sharedAfter.push({id:k, zone, phase, title:n.box.title, file, lanes:users.map(li=>li+1), tip:[phase,zone,n.box.title,file].filter(Boolean).join(' · ')});
   }));
   const items=tails.map((tail,li)=>{
     const color=COMPARE_LANE_COLORS[li%COMPARE_LANE_COLORS.length];
     const chips=[];
     tail.forEach(n=>{
-      const users=lanesById.get(n.id)||[];
+      const users=lanesByKey.get(compareStepKey(n))||[];
       if(n.box && users.length>=2) return;
       const file=n.file||'script.py';
       const zone=n.level?n.level.name:'';
@@ -7703,7 +7714,7 @@ function compareCollectModel(){
     parts.push({cid, conn, info:lookup.index.get(conn.targetBoxId)||null, nodes:compareChainFor(pg,cid,lookup)});
   });
   if(parts.length<2) return null;
-  const chains=parts.map(p=>p.nodes.map(n=>n.id));
+  const chains=parts.map(p=>p.nodes.map(n=>compareStepKey(n)));
   const cols=Math.max(...chains.map(c=>c.length),0);
   let prefix=0;
   while(prefix<cols){
