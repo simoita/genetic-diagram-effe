@@ -4049,7 +4049,7 @@ function buildExistingPartKeys(pg){
   (pg.connections||[]).forEach(c=>map.set(partFlowKey(c.srcBoxId,c.srcSpaceIndex,c.targetBoxId),c));
   return map;
 }
-function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing, status){
+function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing){
   const key=partFlowKey(srcBox.id,outlet,targetBox.id);
   const existing=existingByKey.get(key);
   if(existing){
@@ -4063,7 +4063,7 @@ function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, on
   const conn={
     id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
     file:autoRoadFileName(srcBox,targetBox), priority:null,
-    score:0, notes:'', disconnected:false, status:status||'todo',
+    score:0, notes:'', disconnected:false, status:'todo',
     tableValues:createDefaultTableValues(),
     _multiIndex:mi
   };
@@ -4098,12 +4098,7 @@ function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing, shared){
     const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
     targetLevel.boxes.forEach(targetBox=>{
       outlets.forEach(outlet=>{
-        if(off && off.has(outlet)){
-          // La strada annullata prosegue: crea la parte annullata a valle
-          // invece di saltarla, così il percorso cancellato resta visibile.
-          connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing, 'cancelled');
-          return;
-        }
+        if(off && off.has(outlet)) return;
         connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
       });
     });
@@ -8945,7 +8940,7 @@ function renderDiagram(){
             const partValue=Number(cn.priority);
             const partBand=failedPart||ghostPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
             const pb=failedPart?'failed-border':(cancelledPart?'cancelled-border':'');
-            const pbc=(failedPart||cancelledPart)?(cancelledPart?'#b91c1c':'#ef4444'):(ghostPart?'#64748b':priorityBandColor(partBand));
+            const pbc=(failedPart||cancelledPart)?(cancelledPart?'#991b1b':'#ef4444'):(ghostPart?'#64748b':priorityBandColor(partBand));
             const partFade=failedPart?.58:(cancelledPart?1:(ghostPart?.35:priorityAttenuation(partBand||1)));
             const partScore=normalizePartScore(cn.score);
             const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(cancelledPart?'Parte annullata: la strada prosegue a valle':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo')));
@@ -10110,7 +10105,7 @@ const SELECT_STATUS_META = {
   'in-progress': { label: 'In corso', color: '#60a5fa' },
   done: { label: 'Fatto', color: '#4ade80' },
   failed: { label: 'Fallito', color: '#f87171' },
-  cancelled: { label: 'Annullato', color: '#f87171' }
+  cancelled: { label: 'Annullato', color: '#991b1b' }
 };
 let selectMenuActive = null;
 let selectMenuIndex = -1;
