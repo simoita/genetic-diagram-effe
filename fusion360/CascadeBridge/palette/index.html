@@ -495,6 +495,52 @@
       '<p class="hint">Seleziona una parte per caricarne i parametri e collegare il file della variante.</p>';
   }
 
+  function renderFusionCard(part) {
+    var data = part.fusionData || {};
+    var linked = !!part.fusionLinked;
+    var rows = '';
+    if (linked) {
+      rows += '<div class="kv"><span>Modello collegato</span><b>' + esc(part.fusionName || data.document || '—') + '</b></div>';
+      if (part.fusionUpdatedAt) {
+        rows += '<div class="kv"><span>Aggiornato</span><b>' + esc(formatDate(part.fusionUpdatedAt)) + '</b></div>';
+      }
+      if (data.bodies != null || data.components != null) {
+        rows += '<div class="kv"><span>Corpi / componenti</span><b>' +
+          esc(String(data.bodies == null ? '—' : data.bodies)) + ' / ' +
+          esc(String(data.components == null ? '—' : data.components)) + '</b></div>';
+      }
+      if (data.bbox && data.bbox.x != null) {
+        rows += '<div class="kv"><span>Dimensioni</span><b>' +
+          esc([data.bbox.x, data.bbox.y, data.bbox.z].join(' × ')) + ' mm</b></div>';
+      }
+      var phys = [];
+      if (data.volume != null) phys.push('volume ' + data.volume + ' cm³');
+      if (data.mass != null) phys.push('massa ' + data.mass + ' kg');
+      if (data.area != null) phys.push('area ' + data.area + ' cm²');
+      if (phys.length) rows += '<div class="kv"><span>Proprietà</span><b>' + esc(phys.join(' · ')) + '</b></div>';
+      if (data.materials && data.materials.length) {
+        rows += '<div class="kv"><span>Materiali</span><b>' + esc(data.materials.join(', ')) + '</b></div>';
+      }
+      if (data.parameters && data.parameters.length) {
+        rows += '<p class="hint">Parametri Fusion:</p><div class="file-box">' + data.parameters.map(function (p) {
+          return esc(p.name) + ' = ' + esc(p.value + (p.unit ? ' ' + p.unit : ''));
+        }).join('<br>') + '</div>';
+      }
+    } else {
+      rows = '<p class="hint">Nessun modello Fusion collegato a questa parte. Apri il file in Fusion, seleziona questa parte e premi “Collega modello Fusion attivo”: il nome del file Fusion e quello della parte restano sincronizzati.</p>';
+    }
+    return '<div class="card">' +
+      '<h2>Fusion 360</h2>' + rows +
+      '<div class="actions">' +
+      '<button class="primary" data-action="linkFusionActive"' + (ui.hasDesign ? '' : ' disabled') + '>' +
+      (linked ? 'Ricollega modello Fusion attivo' : 'Collega modello Fusion attivo') + '</button>' +
+      '<button data-action="syncFusion"' + (ui.hasDesign && linked ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
+      '<button data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
+      '</div>' +
+      '<p class="hint">Collegando il file Fusion il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
+      '</div>';
+  }
+
   function renderFiles() {
     var host = document.getElementById('tab-files');
     if (!host) return;
@@ -518,10 +564,12 @@
       '</div>' +
       '<p class="hint">L\'inserimento nel modello supporta STEP/STP, IGES, SAT, SMT, F3D e DXF. Il diagramma conserva il nome logico del file; il percorso locale resta su questo computer.</p>' +
       '</div>' +
+      renderFusionCard(part) +
       '<div class="card">' +
       '<h2>Elenco varianti</h2>' +
-      '<p class="hint">Esporta un CSV con tutte le parti della pagina, i file, le priorità e i 5 parametri (nome e valore).</p>' +
+      '<p class="hint">Esporta un CSV con tutte le parti della pagina, i file, le priorità e i 5 parametri (nome e valore), oppure i dati letti dai modelli Fusion collegati.</p>' +
       '<div class="actions"><button data-action="exportVariants">Esporta elenco CSV</button>' +
+      '<button data-action="exportFusionData">Esporta dati Fusion CSV</button>' +
       '<button data-action="openDataFolder">Apri cartella dati</button></div>' +
       '</div>';
   }

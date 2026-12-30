@@ -351,6 +351,34 @@ def _conn_values(conn, names):
     return values
 
 
+def _part_name(conn):
+    """Nome visibile della parte: quello scelto a mano, quello bloccato o l'automatico."""
+    if not isinstance(conn, dict):
+        return ''
+    if conn.get('fileManual') is True:
+        name = str(conn.get('manualFile') or '').strip()
+        if name:
+            return name
+    if conn.get('fileLocked') is True:
+        name = str(conn.get('lockedFile') or '').strip()
+        if name:
+            return name
+    return str(conn.get('file') or '').strip()
+
+
+def _parse_json_object(value):
+    if isinstance(value, dict):
+        return value
+    text = str(value or '').strip()
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def _part_summary(page, conn, index):
     target = index.get(conn.get('targetBoxId')) or {}
     source = index.get(conn.get('srcBoxId')) or {}
@@ -360,7 +388,7 @@ def _part_summary(page, conn, index):
     target_level = target.get('level') or {}
     return {
         'id': conn.get('id'),
-        'file': conn.get('file') or '',
+        'file': _part_name(conn),
         'title': target_box.get('title') or 'Parte',
         'source': source_box.get('title') or '',
         'phase': target_phase.get('name') or '',
@@ -369,7 +397,12 @@ def _part_summary(page, conn, index):
         'failed': bool(conn.get('failed')),
         'score': conn.get('score', 0),
         'notes': conn.get('notes') or '',
-        'disconnected': bool(conn.get('disconnected'))
+        'disconnected': bool(conn.get('disconnected')),
+        'fusionName': str(conn.get('fusionName') or ''),
+        'fusionDocId': str(conn.get('fusionDocId') or ''),
+        'fusionUpdatedAt': str(conn.get('fusionUpdatedAt') or ''),
+        'fusionLinked': bool(conn.get('fusionDocId') or conn.get('fusionName') or conn.get('fusionData')),
+        'fusionData': _parse_json_object(conn.get('fusionData'))
     }
 
 
@@ -472,6 +505,10 @@ def _load_payload(payload, source, path=''):
                 _log('Rinominati in Fusion: {}'.format(', '.join(renamed)))
         except Exception:
             _log('Rinomina automatica non eseguita: {}'.format(traceback.format_exc()), 'warn')
+    try:
+        _auto_sync_fusion()
+    except Exception:
+        _log('Sincronizzazione Fusion automatica non eseguita: {}'.format(traceback.format_exc()), 'warn')
 
 
 def _page_name(state):
@@ -1177,6 +1214,496 @@ def _export_variants_csv():
 
 
 # --------------------------------------------------------------------------
+# Fusion 360: nomi sincronizzati e dati del modello
+# --------------------------------------------------------------------------
+
+def _clean_doc_name(name):
+    text = str(name or '').strip()
+    text = re.sub(r'\.f3d$', '', text, flags=re.I)
+    text = re.sub(r'\s+v\d+$', '', text, flags=re.I)
+    return text.strip()
+
+
+def _active_document():
+    try:
+        return _app.activeDocument if _app else None
+    except Exception:
+        return None
+
+
+def _document_info(doc):
+    info = {'name': '', 'id': ''}
+    if not doc:
+        return info
+    try:
+        info['name'] = _clean_doc_name(doc.name)
+    except Exception:
+        pass
+    try:
+        data_file = doc.dataFile
+        if data_file is not None:
+            info['id'] = str(data_file.id or '')
+            if not info['name']:
+                info['name'] = _clean_doc_name(data_file.name)
+    except Exception:
+        pass
+    return info
+
+
+def _rename_document(doc, new_name):
+    """Rinomina il documento Fusion (file). Ritorna il nome precedente se cambiato."""
+    new_name = _clean_doc_name(new_name)
+    if not doc or not new_name:
+        return ''
+    current = _clean_doc_name(doc.name)
+    if current == new_name:
+        return ''
+    errors = []
+    done = False
+    data_file = None
+    try:
+        data_file = doc.dataFile
+    except Exception:
+        data_file = None
+    if data_file is not None:
+        try:
+            data_file.name = new_name
+            done = True
+        except Exception as exc:
+            errors.append(str(exc))
+    if not done or _clean_doc_name(doc.name) != new_name:
+        try:
+            doc.name = new_name
+            if _clean_doc_name(doc.name) == new_name:
+                done = True
+        except Exception as exc:
+            errors.append(str(exc))
+    if not done:
+        raise RuntimeError('; '.join(errors) or 'rinomina non supportata dal documento')
+    return current
+
+
+def _extract_fusion_data(design=None):
+    """Legge dal modello Fusion i dati utili da salvare sulla parte del diagramma."""
+    data = {}
+    if design is None:
+        try:
+            design = _get_design(required=False)
+        except Exception:
+            design = None
+    if not design:
+        return data
+    doc = _active_document()
+    info = _document_info(doc)
+    data['document'] = info.get('name') or ''
+    data['updatedAt'] = _now_iso()
+    try:
+        units = design.unitsManager
+        data['units'] = str(units.defaultLengthUnits or '') if units else ''
+    except Exception:
+        data['units'] = ''
+
+    parameters = []
+    try:
+        user_params = design.userParameters
+        for i in range(user_params.count):
+            p = user_params.item(i)
+            parameters.append({
+                'name': str(p.name or ''),
+                'value': _param_value_text(p),
+                'unit': str(p.unit or ''),
+                'expression': str(p.expression or '')
+            })
+    except Exception:
+        pass
+    data['parameters'] = parameters
+    try:
+        data['allParameters'] = int(design.allParameters.count)
+    except Exception:
+        pass
+
+    root = None
+    try:
+        root = design.rootComponent
+    except Exception:
+        root = None
+    stats = {'bodies': 0, 'volume': 0.0, 'mass': 0.0, 'area': 0.0}
+    materials = []
+    seen_materials = set()
+
+    def scan_component(comp):
+        if comp is None:
+            return
+        try:
+            bodies_coll = comp.bRepBodies
+            count = int(bodies_coll.count)
+        except Exception:
+            return
+        for j in range(count):
+            stats['bodies'] += 1
+            try:
+                body = bodies_coll.item(j)
+            except Exception:
+                continue
+            try:
+                stats['volume'] += float(body.volume or 0.0)
+            except Exception:
+                pass
+            try:
+                props = body.physicalProperties
+                if props is not None:
+                    try:
+                        stats['mass'] += float(props.mass or 0.0)
+                    except Exception:
+                        pass
+                    try:
+                        stats['area'] += float(props.area or 0.0)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            try:
+                material = body.material
+                if material is not None and material.name and material.name not in seen_materials:
+                    seen_materials.add(material.name)
+                    materials.append(str(material.name))
+            except Exception:
+                pass
+
+    occurrences = 0
+    if root is not None:
+        scan_component(root)
+        try:
+            occs = root.allOccurrences
+            occurrences = int(occs.count)
+            for i in range(occurrences):
+                try:
+                    occ = occs.item(i)
+                    scan_component(occ.component)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        try:
+            data['componentName'] = str(root.name or '')
+        except Exception:
+            pass
+
+    data['bodies'] = stats['bodies']
+    data['components'] = occurrences + 1
+    if stats['bodies'] > 0:
+        data['volume'] = round(stats['volume'], 3)
+        data['mass'] = round(stats['mass'], 4)
+        data['area'] = round(stats['area'], 3)
+    data['materials'] = materials
+    bbox = None
+    if root is not None:
+        try:
+            box = root.boundingBox
+            if box is not None:
+                mn = box.minPoint
+                mx = box.maxPoint
+                bbox = {
+                    'x': round(abs(float(mx.x) - float(mn.x)) * 10.0, 3),
+                    'y': round(abs(float(mx.y) - float(mn.y)) * 10.0, 3),
+                    'z': round(abs(float(mx.z) - float(mn.z)) * 10.0, 3)
+                }
+        except Exception:
+            bbox = None
+    if bbox:
+        data['bbox'] = bbox
+    return data
+
+
+def _fusion_field_path(page_id, part_id, field):
+    return 'pages/{}/connections/{}/{}'.format(page_id, part_id, field)
+
+
+def _set_conn_fields(state, page_id, part_id, fields):
+    page = _find_page(state, page_id)
+    conn = _find_conn(page, part_id)
+    if conn is None or not page:
+        return False
+    changed = False
+    for key, value in fields.items():
+        if conn.get(key) != value:
+            conn[key] = value
+            _bump(state, _fusion_field_path(page.get('id'), conn.get('id'), key))
+            changed = True
+    return changed
+
+
+def _mutate_state(mutator):
+    """Applica una modifica allo stato attivo (cloud con controllo versione, file o cache)."""
+    if not _bridge or not _valid_state(_bridge.get('state')):
+        raise RuntimeError('Nessun diagramma caricato.')
+    source = _bridge.get('source')
+    if source == 'cloud' and _cloud_ready():
+        last_error = None
+        for _attempt in range(3):
+            row = _fetch_cloud_row()
+            state = _deep_copy(row.get('state'))
+            if not _valid_state(state):
+                raise RuntimeError('Il diagramma cloud non e\' valido.')
+            changed, messages = mutator(state)
+            if not changed:
+                _bridge['state'] = state
+                _bridge['updatedAt'] = row.get('updated_at') or _now_iso()
+                _save_cache()
+                return messages
+            updated = _patch_cloud_row(state, row.get('updated_at'), _page_name(state))
+            if updated is None:
+                last_error = 'conflitto di sincronizzazione'
+                continue
+            _bridge['state'] = state
+            _bridge['updatedAt'] = updated.get('updated_at') or _now_iso()
+            _bridge['source'] = 'cloud'
+            _save_cache()
+            _ensure_selection()
+            return messages
+        raise RuntimeError('Impossibile salvare sul cloud ({}). Riprova.'.format(last_error or 'errore sconosciuto'))
+    state = _deep_copy(_bridge.get('state'))
+    changed, messages = mutator(state)
+    _bridge['state'] = state
+    if changed:
+        _bridge['updatedAt'] = _now_iso()
+        if _bridge.get('path'):
+            _write_bridge_file()
+        _save_cache()
+        _ensure_selection()
+    return messages
+
+
+def _doc_matches_conn(doc_info, conn):
+    linked_id = str(conn.get('fusionDocId') or '')
+    linked_name = str(conn.get('fusionName') or '')
+    if not (linked_id or linked_name):
+        return False
+    doc_id = doc_info.get('id') or ''
+    doc_name = doc_info.get('name') or ''
+    if doc_id and linked_id:
+        return linked_id == doc_id
+    return bool(linked_name and linked_name == doc_name)
+
+
+def _sync_open_documents():
+    """Se una parte è stata rinominata nel diagramma, rinomina il documento Fusion aperto collegato."""
+    messages = []
+    state = _bridge.get('state') if _bridge else None
+    if not _valid_state(state) or not _app:
+        return messages
+    try:
+        docs = _app.documents
+        doc_count = int(docs.count)
+    except Exception:
+        return messages
+    updates = []
+    for i in range(doc_count):
+        try:
+            d = docs.item(i)
+        except Exception:
+            continue
+        di = _document_info(d)
+        if not di['name']:
+            continue
+        for pg in state.get('pages') or []:
+            for conn in pg.get('connections') or []:
+                if not _doc_matches_conn(di, conn):
+                    continue
+                part_name = _part_name(conn)
+                if not part_name or part_name == di['name']:
+                    continue
+                if str(conn.get('fusionName') or '') != di['name']:
+                    continue
+                try:
+                    previous = _rename_document(d, part_name)
+                    if previous:
+                        updates.append((pg.get('id'), conn.get('id'), {'fusionName': part_name}))
+                        messages.append('File Fusion rinominato: {} -> {}'.format(previous, part_name))
+                except Exception as exc:
+                    messages.append('Rinomina Fusion di {} non riuscita: {}'.format(di['name'], exc))
+    if updates:
+        def apply(next_state):
+            changed = False
+            for page_id, conn_id, fields in updates:
+                changed = _set_conn_fields(next_state, page_id, conn_id, fields) or changed
+            return changed, []
+        try:
+            _mutate_state(apply)
+        except Exception as exc:
+            messages.append('Salvataggio nomi Fusion non riuscito: {}'.format(exc))
+    return messages
+
+
+def _sync_fusion_bridge():
+    """Sincronizza il modello Fusion attivo con la parte collegata: nome e dati."""
+    messages = []
+    state = _bridge.get('state') if _bridge else None
+    if not _valid_state(state):
+        return messages
+    try:
+        design = _get_design(required=False)
+    except Exception:
+        design = None
+    if not design:
+        return messages
+    doc = _active_document()
+    info = _document_info(doc)
+    doc_name = info.get('name') or ''
+    if not doc_name:
+        return messages
+    target = None
+    pages = state.get('pages') or []
+    if _selected_page and _selected_part:
+        page = _find_page(state, _selected_page)
+        conn = _find_conn(page, _selected_part)
+        if conn is not None and _doc_matches_conn(info, conn):
+            target = (page, conn)
+    if target is None:
+        for pg in pages:
+            for conn in pg.get('connections') or []:
+                if _doc_matches_conn(info, conn):
+                    target = (pg, conn)
+                    break
+            if target is not None:
+                break
+    if target is None:
+        return messages
+    page, conn = target
+    page_id = page.get('id')
+    conn_id = conn.get('id')
+    part_name = _part_name(conn)
+    stored = str(conn.get('fusionName') or '')
+    rename_part_to = ''
+    if not part_name:
+        part_name = doc_name
+    if stored and stored != doc_name and stored == part_name:
+        # Il documento è stato rinominato in Fusion: aggiorna il nome della parte.
+        rename_part_to = doc_name
+        messages.append('Nome parte aggiornato da Fusion: {} -> {}'.format(part_name, doc_name))
+    elif part_name != doc_name:
+        # La parte è stata rinominata nel diagramma: rinomina il documento Fusion.
+        try:
+            previous = _rename_document(doc, part_name)
+            if previous:
+                messages.append('File Fusion rinominato: {} -> {}'.format(previous, part_name))
+            doc_name = _clean_doc_name(doc.name) or part_name
+        except Exception as exc:
+            messages.append('Rinomina Fusion non riuscita: {}'.format(exc))
+            doc_name = _clean_doc_name(doc.name) or doc_name
+    data = _extract_fusion_data(design)
+    data['document'] = doc_name
+    data['updatedAt'] = data.get('updatedAt') or _now_iso()
+    fields = {
+        'fusionName': doc_name,
+        'fusionDocId': info.get('id') or str(conn.get('fusionDocId') or ''),
+        'fusionUpdatedAt': data['updatedAt'],
+        'fusionData': json.dumps(data, ensure_ascii=False)
+    }
+    name_fields = {}
+    if rename_part_to:
+        name_fields = {
+            'fileManual': True,
+            'manualFile': rename_part_to,
+            'file': rename_part_to,
+            'fileLocked': False
+        }
+
+    def apply(next_state):
+        changed = _set_conn_fields(next_state, page_id, conn_id, fields)
+        if name_fields:
+            changed = _set_conn_fields(next_state, page_id, conn_id, name_fields) or changed
+        return changed, []
+
+    try:
+        _mutate_state(apply)
+    except Exception as exc:
+        messages.append('Salvataggio dati Fusion non riuscito: {}'.format(exc))
+    return messages
+
+
+def _auto_sync_fusion():
+    messages = []
+    if not _bridge or not _valid_state(_bridge.get('state')):
+        return messages
+    try:
+        design = _get_design(required=False)
+    except Exception:
+        design = None
+    if not design:
+        return messages
+    for step in (_sync_open_documents, _sync_fusion_bridge):
+        try:
+            for message in step():
+                if message and message not in messages:
+                    messages.append(message)
+        except Exception:
+            _log('Sincronizzazione Fusion non eseguita: {}'.format(traceback.format_exc()), 'warn')
+    for message in messages:
+        _log(message)
+    return messages
+
+
+def _export_fusion_csv():
+    state = _bridge.get('state') if _bridge else None
+    if not _valid_state(state):
+        raise RuntimeError('Nessun diagramma caricato.')
+    rows = []
+    for page in state.get('pages') or []:
+        index = _box_index(page)
+        for conn in page.get('connections') or []:
+            if conn.get('disconnected'):
+                continue
+            if not (conn.get('fusionDocId') or conn.get('fusionName') or conn.get('fusionData')):
+                continue
+            summary = _part_summary(page, conn, index)
+            data = _parse_json_object(conn.get('fusionData'))
+            bbox = data.get('bbox') if isinstance(data.get('bbox'), dict) else {}
+            params = []
+            for p in data.get('parameters') or []:
+                if not isinstance(p, dict):
+                    continue
+                value = ' '.join(x for x in [str(p.get('value') or ''), str(p.get('unit') or '')] if x)
+                params.append('{}={}'.format(p.get('name') or '', value))
+            def num(value, digits):
+                try:
+                    return _format_number(round(float(value), digits))
+                except Exception:
+                    return ''
+            rows.append([
+                page.get('name') or '',
+                summary['phase'],
+                summary['zone'],
+                summary['title'],
+                summary['file'],
+                conn.get('fusionName') or data.get('document') or '',
+                conn.get('fusionUpdatedAt') or data.get('updatedAt') or '',
+                data.get('bodies', ''),
+                data.get('components', ''),
+                num(data.get('volume'), 3),
+                num(data.get('mass'), 4),
+                num(data.get('area'), 3),
+                num(bbox.get('x'), 2),
+                num(bbox.get('y'), 2),
+                num(bbox.get('z'), 2),
+                ', '.join(data.get('materials') or []),
+                ' | '.join(params)
+            ])
+    if not rows:
+        raise RuntimeError('Nessuna parte collegata a Fusion 360.')
+    filename = 'dati_fusion_{}.csv'.format(time.strftime('%Y%m%d_%H%M'))
+    path = os.path.join(EXPORT_DIR, filename)
+    _ensure_dirs()
+    with io.open(path, 'w', encoding='utf-8-sig', newline='') as handle:
+        writer = csv.writer(handle, delimiter=';')
+        writer.writerow(['Pagina', 'Fase', 'Zona', 'Modifica', 'Parte', 'File Fusion', 'Aggiornato',
+                         'Corpi', 'Componenti', 'Volume (cm3)', 'Massa (kg)', 'Area (cm2)',
+                         'X (mm)', 'Y (mm)', 'Z (mm)', 'Materiali', 'Parametri Fusion'])
+        writer.writerows(rows)
+    return path
+
+
+# --------------------------------------------------------------------------
 # UI state per la palette
 # --------------------------------------------------------------------------
 
@@ -1509,6 +2036,89 @@ def _handle_action(action, payload):
         return _flash('success', 'Letti {} parametri da Fusion e salvati nel diagramma ({}).'.format(
             len(actual), where))
 
+    if action == 'linkFusionActive':
+        _require_bridge()
+        if not _selected_page or not _selected_part:
+            raise RuntimeError('Seleziona prima una parte.')
+        design = _get_design()
+        doc = _active_document()
+        info = _document_info(doc)
+        doc_name = info.get('name') or ''
+        if not doc_name:
+            raise RuntimeError('Nessun documento Fusion attivo.')
+        state = _bridge.get('state')
+        page = _find_page(state, _selected_page)
+        conn = _find_conn(page, _selected_part)
+        if conn is None:
+            raise RuntimeError('Parte non trovata nel diagramma.')
+        part_name = _part_name(conn)
+        messages = []
+        if part_name and part_name != doc_name:
+            try:
+                previous = _rename_document(doc, part_name)
+                if previous:
+                    messages.append('File Fusion rinominato: {} -> {}'.format(previous, part_name))
+                doc_name = _clean_doc_name(doc.name) or part_name
+            except Exception as exc:
+                messages.append('Rinomina Fusion non riuscita: {}'.format(exc))
+                doc_name = _clean_doc_name(doc.name) or doc_name
+        data = _extract_fusion_data(design)
+        data['document'] = doc_name
+        data['updatedAt'] = data.get('updatedAt') or _now_iso()
+        fields = {
+            'fusionName': doc_name,
+            'fusionDocId': info.get('id') or '',
+            'fusionUpdatedAt': data['updatedAt'],
+            'fusionData': json.dumps(data, ensure_ascii=False)
+        }
+        if not part_name:
+            fields['fileManual'] = True
+            fields['manualFile'] = doc_name
+            fields['file'] = doc_name
+            fields['fileLocked'] = False
+        page_id = _selected_page
+        conn_id = _selected_part
+
+        def apply(next_state):
+            return _set_conn_fields(next_state, page_id, conn_id, fields), []
+
+        _mutate_state(apply)
+        text = 'Modello Fusion collegato: {}'.format(doc_name)
+        if messages:
+            text += ' · ' + ' · '.join(messages)
+        return _flash('success', text)
+
+    if action == 'syncFusion':
+        _require_bridge()
+        messages = []
+        for message in _sync_open_documents():
+            if message and message not in messages:
+                messages.append(message)
+        for message in _sync_fusion_bridge():
+            if message and message not in messages:
+                messages.append(message)
+        if not messages:
+            messages = ['Modello Fusion già sincronizzato.']
+        return _flash('success', 'Fusion: ' + ' · '.join(messages))
+
+    if action == 'unlinkFusion':
+        _require_bridge()
+        if not _selected_page or not _selected_part:
+            raise RuntimeError('Seleziona prima una parte.')
+        fields = {'fusionName': '', 'fusionDocId': '', 'fusionUpdatedAt': '', 'fusionData': ''}
+        page_id = _selected_page
+        conn_id = _selected_part
+
+        def apply(next_state):
+            return _set_conn_fields(next_state, page_id, conn_id, fields), []
+
+        _mutate_state(apply)
+        return _flash('success', 'Collegamento Fusion rimosso.')
+
+    if action == 'exportFusionData':
+        path = _export_fusion_csv()
+        return _flash('success', 'Dati Fusion esportati: {}'.format(path))
+
     if action == 'pickVariantFile':
         _require_bridge()
         path = _pick_file('Scegli il file della variante', 'File supportati (*.step;*.stp;*.iges;*.igs;*.sat;*.smt;*.f3d;*.dxf;*.py;*.json;*.txt);;Tutti i file (*.*)')
@@ -1556,8 +2166,13 @@ def _handle_action(action, payload):
     if action == 'refreshNames':
         _require_bridge()
         renamed = _auto_rename_fusion()
+        synced = _auto_sync_fusion()
+        parts = []
         if renamed:
-            return _flash('success', 'Rinominati in Fusion: {}.'.format(', '.join(renamed)))
+            parts.append('Rinominati in Fusion: {}'.format(', '.join(renamed)))
+        parts.extend(synced)
+        if parts:
+            return _flash('success', ' · '.join(parts))
         return _flash('info', 'Nomi gia\' allineati.')
 
     return _flash('warn', 'Azione sconosciuta: {}'.format(action))

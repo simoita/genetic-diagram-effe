@@ -62,6 +62,15 @@ La chiave anon è pubblica per definizione; **non** usare mai la `service_role`.
   - **Riallinea nomi**: rinomina i parametri Fusion già esistenti senza crearne.
 - **Diagramma**: esplora fasi, zone e parti; un clic seleziona la variante.
 - **File**: collega il file locale della variante, aprilo o inseriscilo nel modello.
+  Nella scheda **Fusion 360** collega il modello attivo alla parte selezionata
+  (**Collega modello Fusion attivo**): il nome del documento Fusion e il nome della
+  parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
+  il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
+  **Sincronizza con Fusion** rilegge nome e dati del modello; **Scollega** toglie il
+  collegamento. I dati letti dal modello (parametri utente, corpi, componenti,
+  dimensioni, volume, massa, area, materiali) vengono salvati sulla parte e
+  compaiono nel dettaglio della parte nell'app web, che li esporta anche in CSV.
+  **Esporta dati Fusion CSV** crea un CSV con tutte le parti collegate della pagina.
 - **Impostazioni**: unità, rinomina automatica e aggiornamento dal cloud ogni 25 secondi.
 
 ### Rinomina globale

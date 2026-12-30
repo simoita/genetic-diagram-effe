@@ -1866,10 +1866,19 @@ select.input option { background: #0b1424; color: var(--ink); }
   font-family: var(--font-mono); font-size: .65rem; color: #93c5fd;
   background: #0b1220; padding: .1rem .3rem; border-radius: .25rem;
 }
-.fusion-actions { display: flex; margin: .5rem 0; }
-.fusion-actions .btn { width: 100%; justify-content: center; }
+.fusion-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+.fusion-actions .btn { flex: 1 1 100%; justify-content: center; }
 .fusion-info { font-size: .65rem; color: #6f81a3; margin: .25rem 0 0; }
 .fusion-note { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid #26334d; }
+.fusion-part-info { display: flex; flex-direction: column; gap: .3rem; font-size: .68rem; }
+.fusion-part-row { display: flex; justify-content: space-between; gap: .6rem; }
+.fusion-part-row span { color: #8aa0c2; }
+.fusion-part-row b { color: #e6eefc; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.fusion-part-params { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid #26334d; }
+.fusion-part-sub { font-size: .6rem; text-transform: uppercase; letter-spacing: .05em; color: #8aa0c2; margin-bottom: .25rem; }
+.fusion-part-param { display: flex; justify-content: space-between; gap: .6rem; padding: .1rem 0; }
+.fusion-part-param span { color: #bfdbfe; font-family: monospace; }
+.fusion-part-param b { color: #e6eefc; font-weight: 600; text-align: right; }
 .fusion-settings {
   margin-top: 1rem; padding: .75rem; border: 1px solid #26334d;
   border-radius: .6rem; background: rgba(15, 23, 42, .55);
@@ -2206,6 +2215,7 @@ html { color-scheme: dark; }
 .legend-dot.doing { background: var(--status-doing); box-shadow: 0 0 8px rgba(59,130,246,.55); }
 .legend-dot.done { background: var(--status-done); box-shadow: 0 0 8px rgba(34,197,94,.55); }
 .legend-dot.failed { background: var(--status-failed); box-shadow: 0 0 8px rgba(239,68,68,.55); }
+.legend-dot.cancelled { background: #991b1b; box-shadow: 0 0 8px rgba(153,27,27,.55); }
 .progress-text { min-width: 7.5rem; }
 .progress-fill.complete { background: linear-gradient(90deg, #4ade80, #22c55e); }
 

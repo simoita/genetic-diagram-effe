@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261228g">
+<link rel="stylesheet" href="styles.css?v=20261230a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -133,6 +133,7 @@
 <span><i class="legend-dot doing"></i>In corso <b data-status-count="in-progress">0</b></span>
 <span><i class="legend-dot done"></i>Fatto <b data-status-count="done">0</b></span>
 <span><i class="legend-dot failed"></i>Fallito <b data-status-count="failed">0</b></span>
+<span><i class="legend-dot cancelled"></i>Annullato <b data-status-count="cancelled">0</b></span>
 </div>
 </section>
 <section class="mobile-menu-section">
@@ -166,6 +167,7 @@
     <span class="legend-item"><span class="legend-dot doing"></span>In corso <b data-status-count="in-progress">0</b></span>
     <span class="legend-item"><span class="legend-dot done"></span>Fatto <b data-status-count="done">0</b></span>
     <span class="legend-item"><span class="legend-dot failed"></span>Fallito <b data-status-count="failed">0</b></span>
+    <span class="legend-item"><span class="legend-dot cancelled"></span>Annullato <b data-status-count="cancelled">0</b></span>
   </div>
   <span class="focus-hint" title="Clicca il mirino su una fase, zona, modifica o parte per segnare dove stai lavorando">◎ mirino = focus</span>
 </div>
@@ -227,6 +229,10 @@
   </div>
 </div>
 <div class="form-group"><label class="label" for="spaceFile">Nome File</label><div class="space-file-row"><input type="text" class="input" id="spaceFile" title="Puoi scrivere un nome tuo: le parti create a valle partiranno da questo"><button type="button" class="btn btn-secondary btn-sm" id="spaceFileAutoBtn" onclick="resetPartFileNameToAuto()" title="Riporta il nome a quello automatico">↺ Automatico</button></div><p class="form-section-text" id="spaceFileHint" style="margin:.35rem 0 0"></p></div>
+<div class="form-section hidden" id="spaceFusionSection">
+  <div class="form-section-header">Fusion 360</div>
+  <div id="spaceFusionInfo" class="fusion-part-info"></div>
+</div>
 <div class="form-row">
 <div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed');toggleSpaceScoreField(this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option><option value="cancelled">Annullato</option></select></div>
 <div class="form-group"><label class="label" for="spaceScore">Punteggio Strada (0–100)</label><input type="number" class="input" id="spaceScore" step="1" min="0" max="100" value="0" title="Punteggio da 0 a 100" style="font-family:monospace"></div>
@@ -382,6 +388,7 @@
   <p class="form-section-text">Esporta il diagramma con le coordinate del cloud per l'add-in Cascade Bridge. I nomi dei parametri vengono allineati anche nel modello Fusion.</p>
   <div class="fusion-settings-actions">
     <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionBridge()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte Fusion</button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionDataCsv()" title="Esporta un CSV con i dati letti dai file Fusion collegati alle parti">Esporta dati Fusion</button>
     <button type="button" class="btn btn-ghost btn-sm" onclick="closeSettingsModal();openFusionModal();">Istruzioni</button>
   </div>
 </div>
@@ -466,12 +473,15 @@
     <div class="fusion-step"><span class="fusion-step-num">1</span><div><b>Installa l'add-in</b><p>Esegui <code>fusion360\installa_addin.bat</code>, poi in Fusion apri <b>Strumenti → Add-in → Script e Add-in</b>, scheda Add-in, seleziona <b>Cascade Bridge</b> e premi Run.</p></div></div>
     <div class="fusion-step"><span class="fusion-step-num">2</span><div><b>Scarica il ponte</b><p>Il file contiene il diagramma e le coordinate del cloud: caricalo nella palette con <b>Carica JSON</b>, oppure scegli la cartella progetto nelle impostazioni dell'add-in per collegarti direttamente a Supabase.</p></div></div>
     <div class="fusion-step"><span class="fusion-step-num">3</span><div><b>Sincronizza</b><p>In Fusion premi <b>Salva e applica a Fusion</b>. I parametri vengono creati o aggiornati; se rinomini un parametro nel diagramma, Fusion rinomina lo stesso parametro e aggiorna tutte le espressioni che lo usano.</p></div></div>
+    <div class="fusion-step"><span class="fusion-step-num">4</span><div><b>Collega il file Fusion alla parte</b><p>Nella palette apri <b>File</b>, seleziona la parte e premi <b>Collega modello Fusion attivo</b>: il nome del file Fusion e quello della parte restano sincronizzati (se cambi il nome sulla parte, cambia anche il file Fusion, e viceversa) e i dati del modello vengono salvati sulla parte.</p></div></div>
   </div>
   <div class="fusion-actions">
     <button class="btn btn-primary" onclick="exportFusionBridge()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte Fusion (.json)</button>
+    <button class="btn btn-secondary" onclick="exportFusionDataCsv()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Esporta dati Fusion (.csv)</button>
   </div>
   <p class="fusion-info" id="fusionBridgeInfo"></p>
   <p class="form-section-text fusion-note"><b>Rinomina globale:</b> cambiando il nome di un parametro nelle impostazioni o nel dettaglio di una parte, il nuovo nome viene applicato subito a tutte le parti del diagramma, comprese quelle create prima. L'add-in riporta la rinomina in Fusion, dove il parametro mantiene il valore e tutte le espressioni collegate continuano a funzionare.</p>
+  <p class="form-section-text fusion-note"><b>File e dati Fusion:</b> quando una parte è collegata a un modello Fusion, il suo nome e quello del file Fusion si sincronizzano. I dati letti dal modello (parametri, corpi, componenti, dimensioni, volume, massa, materiali) compaiono nel dettaglio della parte e si esportano con <b>Esporta dati Fusion</b>.</p>
 </div>
 <div class="modal-actions modal-actions-end"><button type="button" class="btn btn-secondary" onclick="closeFusionModal()">Chiudi</button></div>
 </div>
@@ -626,6 +636,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20261228g"></script>
+<script defer src="app.js?v=20261230a"></script>
 </body>
 </html>
