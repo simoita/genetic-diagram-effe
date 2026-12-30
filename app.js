@@ -2953,7 +2953,25 @@ function syncPartsWithPreviousLevel(pg){
       if(!prev || !prev.boxes.length || !lv.boxes.length) return;
       const expected=totalOutlets(flow, prev.boxes);
       const hasPreserved=prev.boxes.some(b=>(flow.preservedOutlets.get(b.id)||[]).length>0);
-      const complete=!hasPreserved && lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
+      // Verifica anche l'allineamento dei srcSpaceIndex: se le parti esistenti
+      // non corrispondono agli outlet validi (anche solo per conteggio degli
+      // indici), non considerare il livello completo.
+      const validOutlets=new Set();
+      prev.boxes.forEach(b=>{
+        const outs=flow.outlets.get(b.id)||[];
+        const off=flow.cancelledOutlets?flow.cancelledOutlets.get(b.id):null;
+        outs.forEach(o=>{ if(!(off&&off.has(o))) validOutlets.add(o); });
+        (flow.preservedOutlets.get(b.id)||[]).forEach(o=>validOutlets.add(o));
+      });
+      const actualIndices=new Set();
+      lv.boxes.forEach(b=>{
+        (pg.connections||[]).forEach(c=>{
+          if(c.targetBoxId===b.id && !c.disconnected) actualIndices.add(Number(c.srcSpaceIndex)||0);
+        });
+      });
+      let indicesMatch = actualIndices.size===validOutlets.size;
+      if(indicesMatch){ for(const v of validOutlets){ if(!actualIndices.has(v)){ indicesMatch=false; break; } } }
+      const complete=!hasPreserved && indicesMatch && lv.boxes.every(b=>(incomingCounts.get(b.id)||0)===expected);
       if(complete) return;
       const before=pg.connections.length;
       connectLevelToLevel(pg, prev, lv, true);
@@ -4031,7 +4049,7 @@ function buildExistingPartKeys(pg){
   (pg.connections||[]).forEach(c=>map.set(partFlowKey(c.srcBoxId,c.srcSpaceIndex,c.targetBoxId),c));
   return map;
 }
-function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing){
+function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing, status){
   const key=partFlowKey(srcBox.id,outlet,targetBox.id);
   const existing=existingByKey.get(key);
   if(existing){
@@ -4045,7 +4063,7 @@ function connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, on
   const conn={
     id:uid('conn'), srcBoxId:srcBox.id, srcSpaceIndex:outlet, targetBoxId:targetBox.id,
     file:autoRoadFileName(srcBox,targetBox), priority:null,
-    score:0, notes:'', disconnected:false, status:'todo',
+    score:0, notes:'', disconnected:false, status:status||'todo',
     tableValues:createDefaultTableValues(),
     _multiIndex:mi
   };
@@ -4080,7 +4098,12 @@ function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing, shared){
     const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
     targetLevel.boxes.forEach(targetBox=>{
       outlets.forEach(outlet=>{
-        if(off && off.has(outlet)) return;
+        if(off && off.has(outlet)){
+          // La strada annullata prosegue: crea la parte annullata a valle
+          // invece di saltarla, così il percorso cancellato resta visibile.
+          connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing, 'cancelled');
+          return;
+        }
         connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
       });
     });
