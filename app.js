@@ -3002,7 +3002,15 @@ function buildFlowIndex(pg){
     outlets.set(bid,idx);
     preservedOutlets.set(bid,kept);
   });
-  return {index, bySrc:lookup.bySrc, byTarget, sortedByTarget:lookup.sortedByTarget, rootIds, failedBoxes, spaceCounts, outlets, preservedOutlets};
+  // Uscite che partono da una parte annullata: non creano parti nuove a
+  // valle, ma lasciano passare quelle gia' In corso o Fatte.
+  const cancelledOutlets=new Map();
+  lookup.sortedByTarget.forEach((spaces,bid)=>{
+    const set=new Set();
+    spaces.forEach((c,i)=>{ if(normalizeStatus(c.status)==='cancelled') set.add(i); });
+    if(set.size) cancelledOutlets.set(bid,set);
+  });
+  return {index, bySrc:lookup.bySrc, byTarget, sortedByTarget:lookup.sortedByTarget, rootIds, failedBoxes, spaceCounts, outlets, preservedOutlets, cancelledOutlets};
 }
 function autoRoadFileName(srcBox, tgtBox){
   const slug=s=>String(s||'nodo').toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'')||'nodo';
@@ -3208,7 +3216,9 @@ function preservePartsAcrossNewObligation(pg, prevLevel, obligationLevel, nextLe
   const existingByKey=buildExistingPartKeys(pg);
   const counts=new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
+    const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
     (flow.outlets.get(srcBox.id)||[]).forEach(outlet=>{
+      if(off && off.has(outlet)) return;
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, obBox);
     });
   });
@@ -3778,7 +3788,9 @@ function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing, shared){
   const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
     const outlets=flow.outlets.get(srcBox.id)||[];
+    const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
     outlets.forEach(outlet=>{
+      if(off && off.has(outlet)) return;
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
     });
   });
@@ -3791,8 +3803,10 @@ function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing, shared){
   const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
     const outlets=flow.outlets.get(srcBox.id)||[];
+    const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
     targetLevel.boxes.forEach(targetBox=>{
       outlets.forEach(outlet=>{
+        if(off && off.has(outlet)) return;
         connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
       });
     });
@@ -3803,10 +3817,12 @@ function connectBoxToLevel(pg, srcBox, nextLevel, shared){
   if(!srcBox || !nextLevel) return;
   const flow=shared ? shared.flow : buildFlowIndex(pg);
   const outlets=flow.outlets.get(srcBox.id)||[];
+  const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
   const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
   const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   nextLevel.boxes.forEach(tgtBox=>{
     outlets.forEach(outlet=>{
+      if(off && off.has(outlet)) return;
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, tgtBox);
     });
   });
@@ -4512,14 +4528,27 @@ function cascadeCancelledParts(pg){
   const queue=[];
   (pg.connections||[]).forEach(c=>{ if(normalizeStatus(c.status)==='cancelled') queue.push(c); });
   let changed=false;
+  const removeIds=new Set();
   while(queue.length){
     const cur=queue.shift();
     (children.get(cur.id)||[]).forEach(c=>{
-      if(normalizeStatus(c.status)==='cancelled') return;
-      c.status='cancelled';
-      changed=true;
-      queue.push(c);
+      if(removeIds.has(c.id)) return;
+      const st=normalizeStatus(c.status);
+      if(st==='cancelled') return;
+      // Diventa annullata solo se era gia' In corso o Fatto: le altre parti
+      // collegate a una parte annullata non vengono create.
+      if(st==='in-progress' || st==='done'){
+        c.status='cancelled';
+        changed=true;
+        queue.push(c);
+      }else{
+        removeIds.add(c.id);
+      }
     });
+  }
+  if(removeIds.size){
+    pg.connections=pg.connections.filter(c=>!removeIds.has(c.id));
+    changed=true;
   }
   return changed;
 }
