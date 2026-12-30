@@ -5050,6 +5050,25 @@ body {
   line-height: 1.2;
 }
 .level-move-btn { padding: .1rem .35rem; min-width: 0; font-size: .7rem; line-height: 1; }
+/* Parte fallita: scheda compatta, molto più piccola della scheda normale.
+   Resta cliccabile per aprire il dettaglio con il motivo del fallimento. */
+.space-card.failed-compact {
+  padding: .28rem .5rem;
+  min-height: 0;
+  border-radius: .45rem;
+  opacity: .72;
+  transition: padding .2s ease, opacity .2s ease;
+}
+.space-card.failed-compact:hover:not(.focus-active *) { transform: none; }
+.space-card.failed-compact .space-header { margin-bottom: 0; gap: .35rem; }
+.space-card.failed-compact .space-file { font-size: .6rem; }
+.space-card.failed-compact .space-source,
+.space-card.failed-compact .space-notes,
+.space-card.failed-compact .space-table,
+.space-card.failed-compact .space-fail-reason { display: none; }
+.space-card.failed-compact .space-number { width: 1rem; height: 1rem; font-size: .52rem; top: -.3rem; right: -.25rem; }
+.space-card.failed-compact .status-select { min-height: 18px; padding: .06rem 1.1rem .06rem .4rem; font-size: .5rem; }
+.space-card.failed-compact .prio-btn-small { padding: 1px 4px; font-size: .52rem; }
 .ghost-part-tag {
   display: inline-block;
   font-size: .55rem;
