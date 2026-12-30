@@ -2962,12 +2962,17 @@ function buildFlowIndex(pg){
   index.forEach((info,bid)=>{
     const spaces=lookup.sortedByTarget.get(bid)||[];
     if(failedBoxes.has(bid)){
-      outlets.set(bid,[]);
-      // Una modifica fallita nasconde le sue uscite ma non cancella le parti
-      // gia' create: tornano se la modifica viene riattivata.
-      const kept=[];
+      // Una modifica fallita nasconde le uscite normali, ma le parti
+      // annullate continuano la catena di strade. Le altre uscite restano
+      // conservate e tornano se la modifica viene riattivata.
+      const idx=[], kept=[];
       if(!spaces.length){ if(rootIds.has(bid)) kept.push(0); }
-      else spaces.forEach((c,i)=>{ if(!c.disconnected) kept.push(i); });
+      else spaces.forEach((c,i)=>{
+        if(c.disconnected) return;
+        if(normalizeStatus(c.status)==='cancelled') idx.push(i);
+        else kept.push(i);
+      });
+      outlets.set(bid,idx);
       preservedOutlets.set(bid,kept);
       return;
     }
@@ -2984,6 +2989,10 @@ function buildFlowIndex(pg){
       // Una parte fallita, fantasma o nascosta non genera nuove parti a
       // valle; quelle gia' collegate restano dormienti e ricompaiono quando
       // la parte a monte torna attiva.
+      if(normalizeStatus(c.status)==='cancelled'){
+        idx.push(i);
+        return;
+      }
       if(normalizeStatus(c.status)==='failed' || failedBoxes.has(c.srcBoxId) || (!obligation && inactive.has(c.id))){
         kept.push(i);
         return;
@@ -3199,7 +3208,6 @@ function preservePartsAcrossNewObligation(pg, prevLevel, obligationLevel, nextLe
   const existingByKey=buildExistingPartKeys(pg);
   const counts=new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
-    if(normalizeStatus(srcBox.status)==='failed') return;
     (flow.outlets.get(srcBox.id)||[]).forEach(outlet=>{
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, obBox);
     });
@@ -3613,9 +3621,13 @@ function ensurePartFileNames(options){
       if(normalizeStatus(c.status)!=='todo' && c.fileLocked!==true){
         // Il nome corrente diventa quello definitivo, anche se in seguito
         // la parte tornasse "Da fare". Se il nome è vuoto (es. dopo un
-        // ripristino) viene calcolato e bloccato nella fase automatica.
+        // ripristino) o è ancora il segnaposto di una strada appena creata,
+        // viene calcolato e bloccato nella fase automatica.
         const visible=cleanPartFileName(c.file);
         if(!visible) return;
+        const sb=ctx.boxIndex.get(c.srcBoxId), tb=ctx.boxIndex.get(c.targetBoxId);
+        const placeholder=(sb&&tb)?autoRoadFileName(sb.box,tb.box):'';
+        if(visible===placeholder) return;
         c.fileLocked=true;
         c.lockedFile=visible;
         changed=true;
@@ -3765,7 +3777,6 @@ function connectLevelToBox(pg, prevLevel, targetBox, onlyMissing, shared){
   const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
   const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
-    if(normalizeStatus(srcBox.status)==='failed') return;
     const outlets=flow.outlets.get(srcBox.id)||[];
     outlets.forEach(outlet=>{
       connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, targetBox, onlyMissing);
@@ -3779,7 +3790,6 @@ function connectLevelToLevel(pg, prevLevel, targetLevel, onlyMissing, shared){
   const existingByKey=shared ? shared.existingByKey : buildExistingPartKeys(pg);
   const counts=shared ? shared.counts : new Map(flow.spaceCounts);
   prevLevel.boxes.forEach(srcBox=>{
-    if(normalizeStatus(srcBox.status)==='failed') return;
     const outlets=flow.outlets.get(srcBox.id)||[];
     targetLevel.boxes.forEach(targetBox=>{
       outlets.forEach(outlet=>{
@@ -4143,8 +4153,9 @@ function reindexAllBoxParts(pg){
   if(!pg || !Array.isArray(pg.connections) || !Array.isArray(pg.phases)) return null;
   const lookup=buildConnectionLookup(pg);
   const cmp=(a,b)=>{
-    const af=normalizeStatus(a.status)==='failed', bf=normalizeStatus(b.status)==='failed';
-    if(af!==bf) return af?1:-1;
+    const statusRank=s=>{ s=normalizeStatus(s); return s==='failed'?1:(s==='cancelled'?2:0); };
+    const ar=statusRank(a.status), br=statusRank(b.status);
+    if(ar!==br) return ar-br;
     const ap=Number(a.priority), bp=Number(b.priority);
     const av=Number.isFinite(ap)&&ap>0?ap:Infinity;
     const bv=Number.isFinite(bp)&&bp>0?bp:Infinity;
@@ -4361,7 +4372,7 @@ function recalculatePriorities(pg, opts){
     if(!firstBox) return;
     (lookup.byTarget.get(firstBox.id)||[]).forEach(c=>{
       if(c.disconnected) return;
-      if(normalizeStatus(c.status)==='failed') return;
+      if(normalizeStatus(c.status)==='failed' || normalizeStatus(c.status)==='cancelled') return;
       const srcPart=sourcePartFromLookup(lookup,c);
       if(!srcPart || normalizeStatus(srcPart.status)==='failed') return;
       const st=normalizeStatus(srcPart.status);
@@ -4395,16 +4406,22 @@ function recalculatePriorities(pg, opts){
       const obligationBlock=isObligationBox(box);
       const targetFailed=!obligationBlock && normalizeStatus(box.status)==='failed';
       const singleZone=isSingleModificationLevel(lv);
-      const targetRank=targetFailed?null:(obligationBlock?1:(Number(box.priority)||null));
+      const baseRank=targetFailed?null:(obligationBlock?1:(Number(box.priority)||null));
       (lookup.byTarget.get(box.id)||[]).forEach(c=>{
+        const partCancelled=normalizeStatus(c.status)==='cancelled';
+        // Una parte annullata prosegue la catena di strade anche dentro una
+        // modifica fallita: continua ad avere priorità e uscite.
+        const targetRank=partCancelled?(baseRank!=null?baseRank:1):baseRank;
         const srcPart=sourcePartFromLookup(lookup,c);
         const srcInfo=index.get(c.srcBoxId)||null;
-        const sourceFailed=(srcInfo&&normalizeStatus(srcInfo.box.status)==='failed') || (srcPart&&normalizeStatus(srcPart.status)==='failed');
+        const srcCancelled=!!(srcPart&&normalizeStatus(srcPart.status)==='cancelled');
+        const sourceFailed=((srcInfo&&normalizeStatus(srcInfo.box.status)==='failed')&&!srcCancelled) || (srcPart&&normalizeStatus(srcPart.status)==='failed');
         let sourceValue=null;
         if(srcPart) sourceValue=effectiveById.has(srcPart.id)?effectiveById.get(srcPart.id):null;
         else if(srcInfo) sourceValue=Number(srcInfo.box.priority)||1;
         else sourceValue=1;
-        const canCompute=(!c.disconnected && !inactiveIds.has(c.id) && !targetFailed && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
+        const targetBlocked=targetFailed && !partCancelled;
+        const canCompute=(!c.disconnected && !inactiveIds.has(c.id) && !targetBlocked && (singleZone || targetRank!==null) && !sourceFailed && normalizeStatus(c.status)!=='failed' && sourceValue!==null && Number.isFinite(sourceValue));
         const theoretical=canCompute ? (singleZone ? sourceValue : sourceValue*targetRank) : null;
         const value=theoretical===null?null:effectivePartPriority(theoretical,c.score);
         if(value!==null) effectiveById.set(c.id,value);
@@ -4419,11 +4436,15 @@ function recalculatePriorities(pg, opts){
   lastRecalcCache={pg, lookup:finalLookup, ghostState, inactiveIds};
   return changed;
 }
-// ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO =====
+// ===== STATI: DA FARE / IN CORSO / FATTO / FALLITO / ANNULLATO =====
+// "Annullato" esiste solo per le parti: nasce quando la modifica a cui
+// arrivano fallisce dopo che erano Fatte, o a valle di una parte annullata.
 const STATUS_VALUES=['todo','in-progress','done','failed'];
-function normalizeStatus(s){ return s==='todo'||s==='in-progress'||s==='done'||s==='failed'?s:'todo'; }
-function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':s==='failed'?'Fallito':'Da fare'; }
+const PART_STATUS_VALUES=['todo','in-progress','done','failed','cancelled'];
+function normalizeStatus(s){ return s==='todo'||s==='in-progress'||s==='done'||s==='failed'||s==='cancelled'?s:'todo'; }
+function statusLabel(s){ s=normalizeStatus(s); return s==='done'?'Fatto':s==='in-progress'?'In corso':s==='failed'?'Fallito':s==='cancelled'?'Annullato':'Da fare'; }
 function nextStatus(s){ const i=STATUS_VALUES.indexOf(normalizeStatus(s)); return STATUS_VALUES[(i+1)%STATUS_VALUES.length]; }
+function nextPartStatus(s){ const i=PART_STATUS_VALUES.indexOf(normalizeStatus(s)); return PART_STATUS_VALUES[(i+1)%PART_STATUS_VALUES.length]; }
 // Gli stati sono liberi in entrambi i sensi: anche un elemento "Fatto" può
 // tornare a "Da fare" o "In corso", a qualsiasi livello della gerarchia.
 function isDoneStatus(status){
@@ -4437,10 +4458,13 @@ function parentHierarchyDone(phase, level, box){
 const STATUS_OPTIONS_CACHE={};
 function statusSelectMarkup(status, kind, id, titlePrefix){
   const s=normalizeStatus(status);
-  let options=STATUS_OPTIONS_CACHE[s];
+  const isPart=kind==='conn';
+  const cacheKey=(isPart?'part:':'')+s;
+  let options=STATUS_OPTIONS_CACHE[cacheKey];
   if(!options){
-    options=STATUS_VALUES.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
-    STATUS_OPTIONS_CACHE[s]=options;
+    const values=isPart?PART_STATUS_VALUES:STATUS_VALUES;
+    options=values.map(v=>`<option value="${v}"${v===s?' selected':''}>${statusLabel(v)}</option>`).join('');
+    STATUS_OPTIONS_CACHE[cacheKey]=options;
   }
   // Il menu a discesa personalizzato si apre con delega globale (vedi in fondo
   // al file): niente involucro, freccia e pulsante trasparente per ogni select.
@@ -4453,7 +4477,7 @@ function completeDescendants(pg, kind, id){
   const lookup=buildConnectionLookup(pg);
   const mark=ent=>{ if(ent && !isObligationLevel(ent) && !isObligationBox(ent) && normalizeStatus(ent.status)!=='failed') ent.status='done'; };
   const markPart=part=>{
-    if(!part || normalizeStatus(part.status)==='failed') return;
+    if(!part || normalizeStatus(part.status)==='failed' || normalizeStatus(part.status)==='cancelled') return;
     setPartStatusWithPassThrough(pg, part, 'done', lookup);
   };
   const byTarget=lookup.byTarget;
@@ -4471,8 +4495,38 @@ function completeDescendants(pg, kind, id){
     completeBoxParts(id);
   }
 }
+// L'annullamento scende a valle: ogni parte collegata a una parte annullata
+// diventa annullata, anche attraverso le obbligazioni.
+function cascadeCancelledParts(pg){
+  if(!pg || !Array.isArray(pg.connections)) return false;
+  const lookup=buildConnectionLookup(pg);
+  const children=new Map();
+  (pg.connections||[]).forEach(c=>{
+    if(c.disconnected) return;
+    const src=sourcePartFromLookup(lookup,c);
+    if(!src || src.id===c.id) return;
+    let arr=children.get(src.id);
+    if(!arr){ arr=[]; children.set(src.id,arr); }
+    arr.push(c);
+  });
+  const queue=[];
+  (pg.connections||[]).forEach(c=>{ if(normalizeStatus(c.status)==='cancelled') queue.push(c); });
+  let changed=false;
+  while(queue.length){
+    const cur=queue.shift();
+    (children.get(cur.id)||[]).forEach(c=>{
+      if(normalizeStatus(c.status)==='cancelled') return;
+      c.status='cancelled';
+      changed=true;
+      queue.push(c);
+    });
+  }
+  return changed;
+}
 // Il fallimento scende lungo la gerarchia: se il padre è fallito, tutte le
-// parti sotto sono fallite. "Fatto" invece non blocca i discendenti.
+// parti sotto sono fallite. Le parti che erano Fatte (o già Annullate)
+// diventano invece Annullate e restano nella catena delle strade. "Fatto"
+// non blocca i discendenti.
 function enforceStatusConstraints(pg){
   if(!pg||!Array.isArray(pg.phases)||!Array.isArray(pg.connections)) return false;
   let changed=false;
@@ -4485,6 +4539,12 @@ function enforceStatusConstraints(pg){
   // Un padre fallito fa fallire tutti i discendenti; "Fatto" non li forza.
   const forceFromParent=(ent,parentStatus)=>{
     if(ent && parentStatus==='failed') force(ent,'failed');
+  };
+  const forcePartFromParent=(c,parentStatus)=>{
+    if(!c || parentStatus!=='failed') return;
+    const current=normalizeStatus(c.status);
+    if(current==='done' || current==='cancelled') force(c,'cancelled');
+    else force(c,'failed');
   };
   const byTarget=buildConnectionLookup(pg).byTarget;
   pg.phases.forEach(ph=>{
@@ -4501,12 +4561,13 @@ function enforceStatusConstraints(pg){
         forceFromParent(b,lv.status);
         (byTarget.get(b.id)||[]).forEach(c=>{
           force(c);
-          forceFromParent(c,b.status);
+          forcePartFromParent(c,b.status);
         });
       });
     });
   });
   pg.connections.forEach(c=>force(c));
+  if(cascadeCancelledParts(pg)) changed=true;
   return changed;
 }
 function sourcePartOf(pg, part, lookup, depth){
@@ -4539,17 +4600,19 @@ function ghostPartState(pg, lookup){
     if(memo.has(c.id)) return memo.get(c.id);
     memo.set(c.id,'normal');
     let st='normal';
+    // Una parte annullata resta visibile e continua la catena: non diventa
+    // mai fantasma o nascosta.
+    if(normalizeStatus(c.status)==='cancelled'){ memo.set(c.id,st); return st; }
     const srcInfo=lk.index?lk.index.get(c.srcBoxId):null;
-    if(srcInfo && !isObligationBox(srcInfo.box) && normalizeStatus(srcInfo.box.status)==='failed'){
+    const src=sourcePartFromLookup(lk,c);
+    const srcCancelled=!!(src && normalizeStatus(src.status)==='cancelled');
+    if(srcInfo && !isObligationBox(srcInfo.box) && normalizeStatus(srcInfo.box.status)==='failed' && !srcCancelled){
       st='hidden';
-    }else{
-      const src=sourcePartFromLookup(lk,c);
-      if(src && src.id!==c.id){
-        const srcState=stateOf(src);
-        if(srcState==='ghost' || srcState==='hidden') st='hidden';
-        else if(normalizeStatus(src.status)==='failed') st='hidden';
-        else if(normalizeStatus(src.status)==='todo') st='ghost';
-      }
+    }else if(src && src.id!==c.id){
+      const srcState=stateOf(src);
+      if(srcState==='ghost' || srcState==='hidden') st='hidden';
+      else if(normalizeStatus(src.status)==='failed') st='hidden';
+      else if(normalizeStatus(src.status)==='todo') st='ghost';
     }
     memo.set(c.id,st);
     return st;
@@ -4612,7 +4675,7 @@ function cyclePartStatus(cid){
   const pg=getCurrentPage(); const c=pg.connections.find(x=>x.id===cid);
   if(!c) return;
   const info=buildBoxIndex(pg).get(c.targetBoxId);
-  const next=nextStatus(c.status);
+  const next=nextPartStatus(c.status);
   setPartStatusWithPassThrough(pg,c,next);
   if(next==='in-progress' && info && normalizeStatus(info.box.status)==='todo') info.box.status='in-progress';
   enforceStatusConstraints(pg); saveAppState(); renderDiagram();
@@ -4817,7 +4880,7 @@ function updateSpaceFileUi(c){
       : 'Parte di passaggio di una zona a modifica singola: nome, stato e priorità seguono automaticamente la parte precedente.')
     : (manual
       ? 'Nome scelto a mano: le parti create a valle partiranno da questo nome. Usa "Automatico" per ripristinare il nome derivato.'
-      : 'Automatico: deriva dal nome file della parte precedente collegata e si blocca quando la parte passa a In corso, Fatto o Fallito. Due parti non possono avere lo stesso nome.');
+      : 'Automatico: deriva dal nome file della parte precedente collegata e si blocca quando la parte passa a In corso, Fatto, Fallito o Annullato. Due parti non possono avere lo stesso nome.');
   const btn=document.getElementById('spaceFileAutoBtn');
   if(btn){ btn.disabled=!manual; btn.title=manual?'Riporta il nome a quello automatico':'Il nome è già automatico'; }
 }
@@ -8434,17 +8497,18 @@ function renderDiagram(){
             const kcst=normalizeStatus(cn.status);
             const kLocked=boxParentLocked||bst==='done';
             const kFail=kcst==='failed';
-            const kGhost=!kFail && ghostParts.has(cn.id);
+            const kCancel=kcst==='cancelled';
+            const kGhost=!kFail && !kCancel && ghostParts.has(cn.id);
             pfkeys.push(cn.id+'\u001f'+focusConnClass(focus,ph,lv,bx,cn,focusSet)+'\u001f'+(isFocused('conn',cn.id)?1:0));
             if(kGhost){
               pkeys.push(['g',cn.id,si,ghostZoneNumber.get(cn.id)||(si+1)].join('\u001f'));
             } else {
               const kVal=Number(cn.priority);
               const kBand=kFail?0:priorityBandValue(kVal, priorityData.maxByLevel.get(lv.id));
-              const kPbc=kFail?'#ef4444':priorityBandColor(kBand);
-              const kFade=kFail?.58:priorityAttenuation(kBand||1);
+              const kPbc=(kFail||kCancel)?'#ef4444':priorityBandColor(kBand);
+              const kFade=kFail?.58:(kCancel?1:priorityAttenuation(kBand||1));
               const kScore=normalizePartScore(cn.score);
-              const kTitle=kFail?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(kVal)?'Priorità calcolata: '+kVal+' · punteggio '+kScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo');
+              const kTitle=kCancel?'Parte annullata: la strada prosegue a valle':(kFail?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(kVal)?'Priorità calcolata: '+kVal+' · punteggio '+kScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo'));
               const kTv=cn.tableValues&&cn.tableValues.length?cn.tableValues.map(t=>t.name+'\u001d'+t.value).join('\u001e'):'';
               pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
             }
@@ -8478,7 +8542,8 @@ function renderDiagram(){
             const cst=normalizeStatus(cn.status);
             const partParentLocked=boxParentLocked||bst==='done';
             const failedPart=cst==='failed';
-            const ghostPart=!failedPart && ghostParts.has(cn.id);
+            const cancelledPart=cst==='cancelled';
+            const ghostPart=!failedPart && !cancelledPart && ghostParts.has(cn.id);
             if(ghostPart){
               const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row"><span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
               spHTML+=ghostHTML;
@@ -8487,11 +8552,11 @@ function renderDiagram(){
             }
             const partValue=Number(cn.priority);
             const partBand=failedPart||ghostPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
-            const pb=failedPart?'failed-border':'';
-            const pbc=failedPart?'#ef4444':(ghostPart?'#64748b':priorityBandColor(partBand));
-            const partFade=failedPart?.58:(ghostPart?.35:priorityAttenuation(partBand||1));
+            const pb=failedPart?'failed-border':(cancelledPart?'cancelled-border':'');
+            const pbc=(failedPart||cancelledPart)?'#ef4444':(ghostPart?'#64748b':priorityBandColor(partBand));
+            const partFade=failedPart?.58:(cancelledPart?1:(ghostPart?.35:priorityAttenuation(partBand||1)));
             const partScore=normalizePartScore(cn.score);
-            const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo'));
+            const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(cancelledPart?'Parte annullata: la strada prosegue a valle':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo')));
             if(failedPart) failedSpaces++;
             let tpv='';
             if(cn.tableValues&&cn.tableValues.length){
@@ -8651,7 +8716,7 @@ function updateProgressBar(pg, inactiveSet){
 }
 
 function updateStatusCounts(pg, inactiveSet){
-  const counts={'todo':0,'in-progress':0,'done':0,'failed':0};
+  const counts={'todo':0,'in-progress':0,'done':0,'failed':0,'cancelled':0};
   const bump=items=>(items||[]).forEach(item=>{ counts[normalizeStatus(item.status)]++; });
   bump(pg.phases||[]);
   (pg.phases||[]).forEach(ph=>{
@@ -8885,8 +8950,10 @@ function drawSVGConnections(){
     const parts=partsByBox.get(cn.srcBoxId)||[];
     const outPart=srcObligation ? null : (parts.length ? parts[(cn.srcSpaceIndex||0)%parts.length] : null);
     // La strada parte dalla parte a sinistra: la sua fascia decide colore e
-    // spessore. Una parte fallita non ha uscite, quindi non genera strade.
-    const sourceFailed = !srcObligation && (normalizeStatus(info.box.status)==='failed' || (outPart && normalizeStatus(outPart.status)==='failed'));
+    // spessore. Una parte fallita non ha uscite, quindi non genera strade;
+    // una parte annullata invece le prosegue anche da una modifica fallita.
+    const outCancelled = !!(outPart && normalizeStatus(outPart.status)==='cancelled');
+    const sourceFailed = !srcObligation && ((normalizeStatus(info.box.status)==='failed' && !outCancelled) || (outPart && normalizeStatus(outPart.status)==='failed'));
     if(sourceFailed) return;
     let sourcePriority, sourceBand;
     if(srcObligation){
@@ -9650,7 +9717,8 @@ const SELECT_STATUS_META = {
   todo: { label: 'Da fare', color: '#facc15' },
   'in-progress': { label: 'In corso', color: '#60a5fa' },
   done: { label: 'Fatto', color: '#4ade80' },
-  failed: { label: 'Fallito', color: '#f87171' }
+  failed: { label: 'Fallito', color: '#f87171' },
+  cancelled: { label: 'Annullato', color: '#f87171' }
 };
 let selectMenuActive = null;
 let selectMenuIndex = -1;
