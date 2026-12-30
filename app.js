@@ -3655,10 +3655,21 @@ function singleZoneFirstBox(lv){
 function passThroughSourcePart(pg, part, lookup){
   if(!pg || !part) return null;
   const info=buildBoxIndex(pg).get(part.targetBoxId);
-  if(!info || !isSingleModificationLevel(info.level)) return null;
-  const firstBox=singleZoneFirstBox(info.level);
-  if(!firstBox || firstBox.id!==info.box.id) return null;
-  return sourcePartFromLookup(lookup || buildConnectionLookup(pg), part);
+  if(!info) return null;
+  // Le zone a modifica singola sono passaggi trasparenti: la parte che esce
+  // prosegue la parte che entra.
+  if(isSingleModificationLevel(info.level)){
+    const firstBox=singleZoneFirstBox(info.level);
+    if(!firstBox || firstBox.id!==info.box.id) return null;
+    return sourcePartFromLookup(lookup || buildConnectionLookup(pg), part);
+  }
+  // L'obbligazione e' trasparente allo stesso modo: la parte che entra
+  // prosegue sulla stessa uscita, quindi un cambio di stato si propaga
+  // anche alla parte a monte e attiva le parti fantasma a valle.
+  if(isObligationBox(info.box)){
+    return sourcePartFromLookup(lookup || buildConnectionLookup(pg), part);
+  }
+  return null;
 }
 function setPartStatusWithPassThrough(pg, part, status, lookup){
   if(!pg || !part) return;
@@ -4646,16 +4657,22 @@ function recalculatePriorities(pg, opts){
   // quindi ne eredita anche lo stato (la priorità è calcolata più sotto).
   let lookup=buildConnectionLookup(pg);
   pg.phases.forEach(ph=>(ph.levels||[]).forEach(lv=>{
-    if(!isSingleModificationLevel(lv)) return;
-    const firstBox=singleZoneFirstBox(lv);
-    if(!firstBox) return;
-    (lookup.byTarget.get(firstBox.id)||[]).forEach(c=>{
-      if(c.disconnected) return;
-      if(normalizeStatus(c.status)==='failed' || normalizeStatus(c.status)==='cancelled') return;
-      const srcPart=sourcePartFromLookup(lookup,c);
-      if(!srcPart || normalizeStatus(srcPart.status)==='failed') return;
-      const st=normalizeStatus(srcPart.status);
-      if(c.status!==st){ c.status=st; changed=true; }
+    // Zone a modifica singola e obbligazioni sono passaggi trasparenti:
+    // la parte che esce prosegue la parte che entra, quindi lo stato si
+    // sincronizza con la sorgente a monte.
+    const isObl=isObligationLevel(lv);
+    if(!isSingleModificationLevel(lv) && !isObl) return;
+    const targetBoxes=isObl ? (lv.boxes||[]).filter(b=>isObligationBox(b)) : [singleZoneFirstBox(lv)].filter(Boolean);
+    targetBoxes.forEach(box=>{
+      if(!box) return;
+      (lookup.byTarget.get(box.id)||[]).forEach(c=>{
+        if(c.disconnected) return;
+        if(normalizeStatus(c.status)==='failed' || normalizeStatus(c.status)==='cancelled') return;
+        const srcPart=sourcePartFromLookup(lookup,c);
+        if(!srcPart || normalizeStatus(srcPart.status)==='failed') return;
+        const st=normalizeStatus(srcPart.status);
+        if(c.status!==st){ c.status=st; changed=true; }
+      });
     });
   }));
 
@@ -4848,10 +4865,6 @@ function cascadeCancelledParts(pg){
       if(physical && physical.id!==c.id) addChild(physical.id,c);
     }
   });
-  const targetIsObligation=c=>{
-    const info=lookup.index.get(c.targetBoxId);
-    return !!(info && isObligationBox(info.box));
-  };
   const queue=[];
   (pg.connections||[]).forEach(c=>{ if(normalizeStatus(c.status)==='cancelled') queue.push(c); });
   const visited=new Set();
