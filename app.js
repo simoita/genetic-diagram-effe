@@ -3551,11 +3551,29 @@ function samePartNameAllowed(pg,a,b){
   const sourceId=x=>{ const s=sourcePartOf(pg,x); return s?s.id:null; };
   return (isPassThroughPart(pg,a) && sourceId(a)===b.id) || (isPassThroughPart(pg,b) && sourceId(b)===a.id);
 }
+// Nome della parte sorgente: se la parte precedente e' nascosta o fantasma
+// non ha un nome file visibile, quindi si risale lungo la catena fino alla
+// prima parte che ne ha uno. Cosi' una parte annullata non prende mai il
+// nome dalla modifica che la precede (es. "Canale parallelo_1j").
+function resolveSourceNameFromChain(ctx, conn, nameOf){
+  if(!ctx || !conn || !nameOf) return null;
+  let part=sourcePartFromPartsByBox(ctx.partsByBox, conn, ctx.boxIndex);
+  let guard=0;
+  while(part && guard++<20){
+    const name=cleanPartFileName(nameOf(part));
+    if(name) return {name, part};
+    const prev=sourcePartFromPartsByBox(ctx.partsByBox, part, ctx.boxIndex);
+    if(!prev || prev.id===part.id) break;
+    part=prev;
+  }
+  return null;
+}
 function autoPartFileName(pg, conn, ctx, nameOf){
   const tInfo=ctx.boxIndex.get(conn.targetBoxId);
   if(!tInfo) return '';
-  const srcPart=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,conn,ctx.boxIndex) : sourcePartOf(pg, conn);
-  const sourceName=(srcPart && nameOf) ? cleanPartFileName(nameOf(srcPart)) : '';
+  const resolvedSource=resolveSourceNameFromChain(ctx, conn, nameOf);
+  const sourceName=resolvedSource ? resolvedSource.name : '';
+  const sourceBoxInfo=resolvedSource ? ctx.boxIndex.get(resolvedSource.part.targetBoxId) : null;
   const sInfo=effectiveSourceBoxInfo(ctx.boxIndex, ctx.sourceByBox, conn) || ctx.boxIndex.get(conn.srcBoxId);
   if(isSingleModificationLevel(tInfo.level)){
     // La zona singola non apre un nuovo livello: aggiunge solo una lettera
@@ -3569,7 +3587,7 @@ function autoPartFileName(pg, conn, ctx, nameOf){
   const num=ctx.levelNumber.get(tInfo.level.id)||(tInfo.levelIdx+1);
   const seg=num+partLetter(ctx.ordinal.get(conn.id)||0);
   if(sourceName){
-    const sep=(sInfo && sInfo.phaseIdx===tInfo.phaseIdx) ? '.' : '_';
+    const sep=((sourceBoxInfo||sInfo) && (sourceBoxInfo||sInfo).phaseIdx===tInfo.phaseIdx) ? '.' : '_';
     return sourceName+sep+seg;
   }
   return (sInfo?sInfo.box.title:'Macchina')+'_'+seg;
@@ -3628,12 +3646,60 @@ function ensurePartFileNames(options){
     contexts.set(pg,ctx);
     inactiveByPage.set(pg,ctx.inactive);
     const inactive=inactiveByPage.get(pg);
+    // Ripara i nomi bloccati in passato con il vecchio ripiego sul titolo
+    // della modifica quando la parte a monte non aveva nome (nascosta o
+    // fantasma), e i nomi a valle che li hanno ereditati.
+    const badLegacyIds=new Set(), badLegacyName=new Map();
+    const escRe=s=>String(s||'').replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    const legacyFallback=(c)=>{
+      if(!c || c.fileManual===true || c.fileLocked!==true) return false;
+      const cur=cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file);
+      if(!cur) return false;
+      const src=sourcePartFromPartsByBox(ctx.partsByBox,c,ctx.boxIndex);
+      if(!src || cleanPartFileName(src.file)) return false;
+      const tInfo=ctx.boxIndex.get(c.targetBoxId);
+      const sInfo=effectiveSourceBoxInfo(ctx.boxIndex, ctx.sourceByBox, c) || ctx.boxIndex.get(c.srcBoxId);
+      const title=(sInfo && sInfo.box && sInfo.box.title)||'';
+      if(!tInfo || !title) return false;
+      if(isSingleModificationLevel(tInfo.level)){
+        return new RegExp('^'+escRe(title)+'(?:_[a-z\\u2019]+)?$').test(cur);
+      }
+      return new RegExp('^'+escRe(title)+'_\\d+[a-z\\u2019]*$').test(cur);
+    };
     pg.connections.forEach(c=>{
+      if(!legacyFallback(c)) return;
+      badLegacyIds.add(c.id);
+      badLegacyName.set(c.id,cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file));
+    });
+    const badRoots=[...badLegacyName.values()].filter(Boolean);
+    if(badRoots.length){
+      pg.connections.forEach(c=>{
+        if(!c || c.fileManual===true || badLegacyIds.has(c.id)) return;
+        const cur=cleanPartFileName(c.lockedFile)||cleanPartFileName(c.file);
+        if(!cur) return;
+        const fromBadRoot=badRoots.some(old=>{
+          if(cur===old) return true;
+          if(!cur.startsWith(old) || cur.length<=old.length) return false;
+          const ch=cur[old.length];
+          return ch==='.' || ch==='_' || (ch>='a' && ch<='z') || ch==='’';
+        });
+        if(!fromBadRoot) return;
+        badLegacyIds.add(c.id);
+        badLegacyName.set(c.id,cur);
+      });
+    }
+    pg.connections.forEach(c=>{
+      // Un nome scelto a mano vince sempre e non viene mai bloccato.
+      if(c.fileManual===true) return;
+      if(badLegacyIds.has(c.id)){
+        if(c.fileLocked){ c.fileLocked=false; changed=true; }
+        if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
+        if(c.file){ c.file=''; changed=true; }
+        return;
+      }
       // Le parti fantasma (e quelle nascoste a valle) non hanno nome file:
       // lo ricevono quando la parte a monte si attiva.
       if(inactive.has(c.id)) return;
-      // Un nome scelto a mano vince sempre e non viene mai bloccato.
-      if(c.fileManual===true) return;
       // Il passaggio dentro l'obbligazione non è una parte visibile.
       if(isObligationTargetConn(ctx,c)) return;
       // La prima modifica di una zona singola segue sempre la parte a monte.
@@ -3722,8 +3788,8 @@ function ensurePartFileNames(options){
         if(c.fileManual===true || c.fileLocked===true) return;
         if(isPassThroughPart(pg,c,ctx)){
           // Zona singola, prima modifica: nome identico alla parte a monte.
-          const src=ctx && ctx.sourceByBox ? sourcePartFromPartsByBox(ctx.sourceByBox,c,ctx.boxIndex) : sourcePartOf(pg,c);
-          const srcName=src ? (resolved.get(src.id)||cleanPartFileName(src.file)) : '';
+          const resolvedSrc=resolveSourceNameFromChain(ctx,c,part=>resolved.get(part.id)||cleanPartFileName(part.file));
+          const srcName=resolvedSrc ? resolvedSrc.name : '';
           if(srcName){
             if(c.file!==srcName){ c.file=srcName; changed=true; }
             if(c.lockedFile!=null){ delete c.lockedFile; changed=true; }
