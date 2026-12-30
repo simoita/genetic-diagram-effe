@@ -3215,12 +3215,22 @@ function preservePartsAcrossNewObligation(pg, prevLevel, obligationLevel, nextLe
   const flow=buildFlowIndex(pg);
   const existingByKey=buildExistingPartKeys(pg);
   const counts=new Map(flow.spaceCounts);
-  prevLevel.boxes.forEach(srcBox=>{
-    const off=flow.cancelledOutlets ? flow.cancelledOutlets.get(srcBox.id) : null;
-    (flow.outlets.get(srcBox.id)||[]).forEach(outlet=>{
-      if(off && off.has(outlet)) return;
-      connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, obBox);
-    });
+  // Una parte di passaggio per ogni strada che attraversa il confine, anche
+  // se la sua uscita e' annullata: la strada annullata non deve fermarsi.
+  const slots=new Map();
+  oldParts.forEach(c=>{
+    const key=c.srcBoxId+'|'+(Number(c.srcSpaceIndex)||0);
+    if(!slots.has(key)) slots.set(key,[]);
+    slots.get(key).push(c);
+  });
+  slots.forEach((parts,key)=>{
+    const sep=key.indexOf('|');
+    const srcBox=prevLevel.boxes.find(b=>b.id===key.slice(0,sep));
+    if(!srcBox) return;
+    const outlet=Number(key.slice(sep+1))||0;
+    const created=connectFlowAdd(pg, existingByKey, counts, srcBox, outlet, obBox);
+    const pass=existingByKey.get(partFlowKey(srcBox.id,outlet,obBox.id));
+    if(created && pass) pass.status=normalizeStatus(parts[0].status);
   });
   const lookup=reindexAllBoxParts(pg)||buildConnectionLookup(pg);
   const obParts=lookup.sortedByTarget.get(obBox.id)||[];
@@ -4511,30 +4521,104 @@ function completeDescendants(pg, kind, id){
     completeBoxParts(id);
   }
 }
+// Toglie delle parti e, a catena, tutte le parti che partivano fisicamente
+// da esse. Riallinea anche srcSpaceIndex delle parti rimaste, così le strade
+// non finiscono mai collegate alla parte sbagliata (per esempio attraverso
+// un'obbligazione).
+function removePartsWithLinks(pg, initialIds){
+  if(!pg || !Array.isArray(pg.connections)) return false;
+  const remove=new Set(initialIds||[]);
+  if(!remove.size) return false;
+  const lookup=buildConnectionLookup(pg);
+  const childMap=new Map();
+  (pg.connections||[]).forEach(c=>{
+    const parts=lookup.sortedByTarget.get(c.srcBoxId)||[];
+    if(!parts.length) return;
+    const src=parts[(Number(c.srcSpaceIndex)||0)%parts.length];
+    if(!src) return;
+    let arr=childMap.get(src.id);
+    if(!arr){ arr=[]; childMap.set(src.id,arr); }
+    arr.push(c);
+  });
+  const queue=[...remove];
+  while(queue.length){
+    const id=queue.shift();
+    (childMap.get(id)||[]).forEach(c=>{
+      if(remove.has(c.id)) return;
+      remove.add(c.id);
+      queue.push(c.id);
+    });
+  }
+  const newIndexByBox=new Map();
+  lookup.sortedByTarget.forEach((parts,bid)=>{
+    const map=new Map();
+    let n=0;
+    parts.forEach(p=>{ if(!remove.has(p.id)) map.set(p.id,n++); });
+    newIndexByBox.set(bid,map);
+  });
+  let removedAny=false;
+  const kept=[];
+  (pg.connections||[]).forEach(c=>{
+    if(remove.has(c.id)){ removedAny=true; return; }
+    const oldParts=lookup.sortedByTarget.get(c.srcBoxId)||[];
+    if(oldParts.length){
+      const oldSrc=oldParts[(Number(c.srcSpaceIndex)||0)%oldParts.length];
+      const nextIdx=oldSrc ? (newIndexByBox.get(c.srcBoxId)||new Map()).get(oldSrc.id) : undefined;
+      if(nextIdx===undefined){ removedAny=true; return; }
+      if(c.srcSpaceIndex!==nextIdx) c.srcSpaceIndex=nextIdx;
+    }
+    kept.push(c);
+  });
+  if(removedAny) pg.connections=kept;
+  return removedAny;
+}
 // L'annullamento scende a valle: ogni parte collegata a una parte annullata
 // diventa annullata, anche attraverso le obbligazioni.
 function cascadeCancelledParts(pg){
   if(!pg || !Array.isArray(pg.connections)) return false;
   const lookup=buildConnectionLookup(pg);
   const children=new Map();
+  const addChild=(key,c)=>{
+    let arr=children.get(key);
+    if(!arr){ arr=[]; children.set(key,arr); }
+    if(!arr.includes(c)) arr.push(c);
+  };
   (pg.connections||[]).forEach(c=>{
     if(c.disconnected) return;
     const src=sourcePartFromLookup(lookup,c);
-    if(!src || src.id===c.id) return;
-    let arr=children.get(src.id);
-    if(!arr){ arr=[]; children.set(src.id,arr); }
-    arr.push(c);
+    if(src && src.id!==c.id) addChild(src.id,c);
+    // Anche il collegamento fisico diretto, utile per i passaggi fittizi
+    // dentro le obbligazioni.
+    const parts=lookup.sortedByTarget.get(c.srcBoxId)||[];
+    if(parts.length){
+      const physical=parts[(Number(c.srcSpaceIndex)||0)%parts.length];
+      if(physical && physical.id!==c.id) addChild(physical.id,c);
+    }
   });
+  const targetIsObligation=c=>{
+    const info=lookup.index.get(c.targetBoxId);
+    return !!(info && isObligationBox(info.box));
+  };
   const queue=[];
   (pg.connections||[]).forEach(c=>{ if(normalizeStatus(c.status)==='cancelled') queue.push(c); });
-  let changed=false;
+  const visited=new Set();
   const removeIds=new Set();
+  let changed=false;
   while(queue.length){
     const cur=queue.shift();
+    if(!cur || visited.has(cur.id)) continue;
+    visited.add(cur.id);
     (children.get(cur.id)||[]).forEach(c=>{
-      if(removeIds.has(c.id)) return;
+      if(removeIds.has(c.id) || visited.has(c.id)) return;
       const st=normalizeStatus(c.status);
       if(st==='cancelled') return;
+      if(targetIsObligation(c)){
+        // Il passaggio dell'obbligazione e' fittizio: segue la strada
+        // annullata e non viene mai soppresso.
+        c.status='cancelled';
+        changed=true;
+        return;
+      }
       // Diventa annullata solo se era gia' In corso o Fatto: le altre parti
       // collegate a una parte annullata non vengono create.
       if(st==='in-progress' || st==='done'){
@@ -4546,10 +4630,7 @@ function cascadeCancelledParts(pg){
       }
     });
   }
-  if(removeIds.size){
-    pg.connections=pg.connections.filter(c=>!removeIds.has(c.id));
-    changed=true;
-  }
+  if(removeIds.size && removePartsWithLinks(pg, removeIds)) changed=true;
   return changed;
 }
 // Il fallimento scende lungo la gerarchia: se il padre è fallito, tutte le
@@ -8582,7 +8663,7 @@ function renderDiagram(){
             const partValue=Number(cn.priority);
             const partBand=failedPart||ghostPart?0:priorityBandValue(partValue, priorityData.maxByLevel.get(lv.id));
             const pb=failedPart?'failed-border':(cancelledPart?'cancelled-border':'');
-            const pbc=(failedPart||cancelledPart)?'#ef4444':(ghostPart?'#64748b':priorityBandColor(partBand));
+            const pbc=(failedPart||cancelledPart)?(cancelledPart?'#b91c1c':'#ef4444'):(ghostPart?'#64748b':priorityBandColor(partBand));
             const partFade=failedPart?.58:(cancelledPart?1:(ghostPart?.35:priorityAttenuation(partBand||1)));
             const partScore=normalizePartScore(cn.score);
             const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(cancelledPart?'Parte annullata: la strada prosegue a valle':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo')));

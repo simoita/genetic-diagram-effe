@@ -757,8 +757,8 @@ select.input option { background: #0b1424; color: var(--ink); }
 .space-card.failed-border .connector-out { display: none; }
 /* Parte annullata: sempre rossa, ma la sua uscita resta accesa perché la
    strada prosegue a valle. */
-.cancelled-border { border-left-color: #ef4444 !important; }
-.space-card.cancelled-border:hover:not(.focus-active *) { box-shadow: 0 4px 16px -2px rgba(239,68,68,.3); }
+.cancelled-border { border-left-color: #991b1b !important; }
+.space-card.cancelled-border:hover:not(.focus-active *) { box-shadow: 0 4px 16px -2px rgba(153,27,27,.4); }
 .space-card.p1-border:hover:not(.focus-active *) { box-shadow: 0 4px 16px -2px rgba(34,197,94,.3); }
 .space-card.p2-border:hover:not(.focus-active *) { box-shadow: 0 4px 16px -2px rgba(59,130,246,.3); }
 .space-card.p3-border:hover:not(.focus-active *) { box-shadow: 0 4px 16px -2px rgba(168,85,247,.3); }
@@ -2090,7 +2090,7 @@ html { color-scheme: dark; }
 .status-select.status-in-progress { color: #fff; border-color: #1d4ed8; background-color: #3b82f6; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #60a5fa, #3b82f6); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
 .status-select.status-done { color: #04170c; border-color: #15803d; background-color: #22c55e; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2307101f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #4ade80, #22c55e); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
 .status-select.status-failed { color: #fff; border-color: #b91c1c; background-color: #ef4444; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #f87171, #ef4444); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
-.status-select.status-cancelled { color: #fff; border-color: #b91c1c; background-color: #ef4444; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #f87171, #ef4444); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
+.status-select.status-cancelled { color: #fff; border-color: #7f1d1d; background-color: #991b1b; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"), linear-gradient(180deg, #b91c1c, #991b1b); background-repeat: no-repeat, no-repeat; background-position: right .45rem center, center; background-size: 7px 5px, 100% 100%; }
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -2114,7 +2114,7 @@ html { color-scheme: dark; }
 .status-in-progress { color: #60a5fa; border-color: rgba(59,130,246,.4); background: rgba(59,130,246,.12); }
 .status-done { color: #4ade80; border-color: rgba(34,197,94,.4); background: rgba(34,197,94,.14); }
 .status-failed { color: #f87171; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.14); }
-.status-cancelled { color: #f87171; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.14); }
+.status-cancelled { color: #fca5a5; border-color: rgba(153,27,27,.6); background: rgba(127,29,29,.28); }
 .status-chip:hover { filter: brightness(1.15); }
 .status-toggle { font-family: inherit; cursor: pointer; }
 .badge.status-toggle { justify-content: center; }
@@ -2161,8 +2161,8 @@ html { color-scheme: dark; }
 }
 .status-cancelled {
   color: #fff;
-  border-color: #b91c1c;
-  background: linear-gradient(180deg, #f87171, #ef4444);
+  border-color: #7f1d1d;
+  background: linear-gradient(180deg, #b91c1c, #991b1b);
 }
 .status-chip .status-dot { background: currentColor; opacity: .6; }
 
@@ -2273,7 +2273,7 @@ html { color-scheme: dark; }
 .sdot-in-progress { background: var(--status-doing); }
 .sdot-done { background: var(--status-done); }
 .sdot-failed { background: var(--status-failed); }
-.sdot-cancelled { background: var(--status-failed); }
+.sdot-cancelled { background: #991b1b; }
 .focus-sep { color: #4b5f80; font-size: .7rem; line-height: 1; }
 .focus-now { flex: none; padding: .16rem .55rem; border-radius: 999px; border: 1px solid; font-size: .57rem; font-weight: 800; white-space: nowrap; }
 .focus-actions { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; margin-left: auto; }
@@ -4542,7 +4542,7 @@ body {
 .nice-select-option[data-status="in-progress"] .nice-select-dot { background: #60a5fa; }
 .nice-select-option[data-status="done"] .nice-select-dot { background: #4ade80; }
 .nice-select-option[data-status="failed"] .nice-select-dot { background: #f87171; }
-.nice-select-option[data-status="cancelled"] .nice-select-dot { background: #f87171; }
+.nice-select-option[data-status="cancelled"] .nice-select-dot { background: #991b1b; }
 .nice-select-option[aria-disabled="true"] .nice-select-dot { background: #64748b; box-shadow: none; }
 .nice-select-label {
   min-width: 0;
