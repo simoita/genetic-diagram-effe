@@ -69,6 +69,8 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
   (**Collega modello Fusion attivo**): il nome del documento Fusion e il nome della
   parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
   il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
+  Il collegamento è legato allo specifico file Fusion: se fai **Salva con nome**, il
+  nuovo file non resta collegato alla parte.
   **Sincronizza con Fusion** rilegge nome e dati del modello; **Scollega** toglie il
   collegamento. I dati letti dal modello (parametri utente, corpi, componenti,
   dimensioni, volume, massa, area, materiali) vengono salvati sulla parte e

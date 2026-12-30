@@ -42,6 +42,7 @@ PALETTE_DIR = os.path.join(ADDIN_DIR, 'palette')
 DATA_DIR = os.path.join(os.path.expanduser('~'), 'CascadeBridge')
 SETTINGS_FILE = os.path.join(DATA_DIR, 'settings.json')
 CACHE_FILE = os.path.join(DATA_DIR, 'last_bridge.json')
+LOG_FILE = os.path.join(DATA_DIR, 'log.txt')
 EXPORT_DIR = os.path.join(DATA_DIR, 'exports')
 
 PALETTE_ID = 'CascadeBridgePalette'
@@ -108,6 +109,15 @@ def _log(text, level='info'):
         del _last_log[:-60]
     try:
         print('[Cascade Bridge] {}'.format(text))
+    except Exception:
+        pass
+    try:
+        if not os.path.isdir(DATA_DIR):
+            os.makedirs(DATA_DIR)
+        if os.path.isfile(LOG_FILE) and os.path.getsize(LOG_FILE) > 300000:
+            os.remove(LOG_FILE)
+        with io.open(LOG_FILE, 'a', encoding='utf-8') as handle:
+            handle.write('{} {} {}\n'.format(time.strftime('%Y-%m-%d %H:%M:%S'), level, text))
     except Exception:
         pass
 
@@ -230,7 +240,7 @@ def _cloud_ready():
 def _http_json(method, url, headers, body=None):
     data = None
     if body is not None:
-        data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+        data = _json_safe_dumps(body).encode('utf-8')
     request = urllib.request.Request(url, data=data, method=method)
     for name, value in headers.items():
         request.add_header(name, value)
@@ -1292,6 +1302,32 @@ def _rename_document(doc, new_name):
     return current
 
 
+def _finite_number(value, digits=None):
+    """Numero finito (niente NaN/Infinity: il cloud rifiuta il JSON non valido)."""
+    try:
+        number = float(value)
+    except Exception:
+        return None
+    if number != number or number in (float('inf'), float('-inf')):
+        return None
+    if digits is not None:
+        number = round(number, digits)
+    return number
+
+
+def _json_safe_dumps(value):
+    """json.dumps senza NaN/Infinity, che il database rifiuterebbe."""
+    def clean(item):
+        if isinstance(item, float):
+            return item if item == item and item not in (float('inf'), float('-inf')) else None
+        if isinstance(item, dict):
+            return {key: clean(val) for key, val in item.items()}
+        if isinstance(item, list):
+            return [clean(val) for val in item]
+        return item
+    return json.dumps(clean(value), ensure_ascii=False, allow_nan=False)
+
+
 def _extract_fusion_data(design=None):
     """Legge dal modello Fusion i dati utili da salvare sulla parte del diagramma."""
     data = {}
@@ -1355,20 +1391,20 @@ def _extract_fusion_data(design=None):
             except Exception:
                 continue
             try:
-                stats['volume'] += float(body.volume or 0.0)
+                volume_value = _finite_number(body.volume)
+                if volume_value is not None:
+                    stats['volume'] += volume_value
             except Exception:
                 pass
             try:
                 props = body.physicalProperties
                 if props is not None:
-                    try:
-                        stats['mass'] += float(props.mass or 0.0)
-                    except Exception:
-                        pass
-                    try:
-                        stats['area'] += float(props.area or 0.0)
-                    except Exception:
-                        pass
+                    mass_value = _finite_number(props.mass)
+                    if mass_value is not None:
+                        stats['mass'] += mass_value
+                    area_value = _finite_number(props.area)
+                    if area_value is not None:
+                        stats['area'] += area_value
             except Exception:
                 pass
             try:
@@ -1401,9 +1437,15 @@ def _extract_fusion_data(design=None):
     data['bodies'] = stats['bodies']
     data['components'] = occurrences + 1
     if stats['bodies'] > 0:
-        data['volume'] = round(stats['volume'], 3)
-        data['mass'] = round(stats['mass'], 4)
-        data['area'] = round(stats['area'], 3)
+        volume_total = _finite_number(stats['volume'], 3)
+        mass_total = _finite_number(stats['mass'], 4)
+        area_total = _finite_number(stats['area'], 3)
+        if volume_total is not None:
+            data['volume'] = volume_total
+        if mass_total is not None:
+            data['mass'] = mass_total
+        if area_total is not None:
+            data['area'] = area_total
     data['materials'] = materials
     bbox = None
     if root is not None:
@@ -1412,11 +1454,11 @@ def _extract_fusion_data(design=None):
             if box is not None:
                 mn = box.minPoint
                 mx = box.maxPoint
-                bbox = {
-                    'x': round(abs(float(mx.x) - float(mn.x)) * 10.0, 3),
-                    'y': round(abs(float(mx.y) - float(mn.y)) * 10.0, 3),
-                    'z': round(abs(float(mx.z) - float(mn.z)) * 10.0, 3)
-                }
+                bbox_x = _finite_number(abs(float(mx.x) - float(mn.x)) * 10.0, 3)
+                bbox_y = _finite_number(abs(float(mx.y) - float(mn.y)) * 10.0, 3)
+                bbox_z = _finite_number(abs(float(mx.z) - float(mn.z)) * 10.0, 3)
+                if bbox_x is not None and bbox_y is not None and bbox_z is not None:
+                    bbox = {'x': bbox_x, 'y': bbox_y, 'z': bbox_z}
         except Exception:
             bbox = None
     if bbox:
@@ -1490,8 +1532,10 @@ def _doc_matches_conn(doc_info, conn):
         return False
     doc_id = doc_info.get('id') or ''
     doc_name = doc_info.get('name') or ''
-    if doc_id and linked_id:
-        return linked_id == doc_id
+    if linked_id:
+        # Il collegamento e' legato a uno specifico file Fusion: dopo "Salva con
+        # nome" il nuovo file ha un altro id e non deve restare collegato alla parte.
+        return bool(doc_id) and linked_id == doc_id
     return bool(linked_name and linked_name == doc_name)
 
 
@@ -1607,7 +1651,7 @@ def _sync_fusion_bridge():
         'fusionName': doc_name,
         'fusionDocId': info.get('id') or str(conn.get('fusionDocId') or ''),
         'fusionUpdatedAt': data['updatedAt'],
-        'fusionData': json.dumps(data, ensure_ascii=False)
+        'fusionData': _json_safe_dumps(data)
     }
     name_fields = {}
     if rename_part_to:
@@ -2071,6 +2115,8 @@ def _handle_action(action, payload):
             except Exception as exc:
                 messages.append('Rinomina Fusion non riuscita: {}'.format(exc))
                 doc_name = _clean_doc_name(doc.name) or doc_name
+        info = _document_info(doc)
+        doc_name = info.get('name') or doc_name
         data = _extract_fusion_data(design)
         data['document'] = doc_name
         data['updatedAt'] = data.get('updatedAt') or _now_iso()
@@ -2078,7 +2124,7 @@ def _handle_action(action, payload):
             'fusionName': doc_name,
             'fusionDocId': info.get('id') or '',
             'fusionUpdatedAt': data['updatedAt'],
-            'fusionData': json.dumps(data, ensure_ascii=False)
+            'fusionData': _json_safe_dumps(data)
         }
         if not part_name:
             fields['fileManual'] = True
@@ -2225,6 +2271,8 @@ class _HtmlHandler(adsk.core.HTMLEventHandler):
                     payload = json.loads(html_args.data)
                 except Exception:
                     payload = {}
+            if html_args.action not in ('refreshCloud', 'ready'):
+                _log('Azione palette: {}'.format(html_args.action))
             extra = _handle_action(html_args.action, payload)
             if not isinstance(extra, dict):
                 extra = {}

@@ -548,13 +548,14 @@
     }
     return '<div class="card">' +
       '<h2>Fusion 360</h2>' + rows +
+      (ui.hasDesign ? '' : '<p class="hint">Nessun modello Fusion attivo: apri un file in Fusion e riprova.</p>') +
       '<div class="actions">' +
-      '<button class="primary" data-action="linkFusionActive"' + (ui.hasDesign ? '' : ' disabled') + '>' +
+      '<button class="primary" data-action="linkFusionActive">' +
       (linked ? 'Ricollega modello Fusion attivo' : 'Collega modello Fusion attivo') + '</button>' +
       '<button data-action="syncFusion"' + (ui.hasDesign && linked ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
       '<button data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
       '</div>' +
-      '<p class="hint">Collegando il file Fusion il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
+      '<p class="hint">Collegando il file Fusion aperto il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. Il collegamento è legato a questo specifico file: se fai “Salva con nome”, il nuovo file non resta collegato alla parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
       '</div>';
   }
 
