@@ -2166,9 +2166,100 @@ const buildBoxIndex = pg => { const map=new Map(); if(!pg || !Array.isArray(pg.p
 // ===== CRONOLOGIA MODIFICHE =====
 // Ogni modifica salvata crea una voce con titolo. Si può tornare indietro,
 // avanti o saltare a una voce. Le scorciatoie sono Ctrl+Z e Ctrl+Y (o
-// Ctrl+Shift+Z). Le istantanee restano in memoria per la sessione.
+// Ctrl+Shift+Z). Le istantanee restano nel browser (IndexedDB) e si
+// ritrovano anche dopo un ricaricamento completo della pagina.
 const EDIT_HISTORY_LIMIT = 40;
+const EDIT_HISTORY_DB = 'cascade_diagram_edit_history';
+const EDIT_HISTORY_STORE = 'entries';
+const EDIT_HISTORY_META_STORE = 'meta';
+const EDIT_HISTORY_META_KEY = 'meta';
 const editHistory = { entries: [], index: -1, applying: false };
+let editHistorySeq = 0;
+let editHistoryStorageReady = false;
+let editHistoryDbPromise = null;
+function makeEditHistoryEntry(title, state, at){
+  editHistorySeq++;
+  return {
+    id: 'hist_' + Date.now().toString(36) + '_' + editHistorySeq + '_' + Math.random().toString(36).slice(2, 7),
+    seq: editHistorySeq,
+    title: title || 'Modifica diagramma',
+    state,
+    at: at || Date.now()
+  };
+}
+function openEditHistoryDb(){
+  if(typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if(editHistoryDbPromise) return editHistoryDbPromise;
+  editHistoryDbPromise = new Promise(resolve => {
+    let req;
+    try { req = indexedDB.open(EDIT_HISTORY_DB, 1); }
+    catch(e) { resolve(null); return; }
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if(!db.objectStoreNames.contains(EDIT_HISTORY_STORE)) db.createObjectStore(EDIT_HISTORY_STORE, { keyPath: 'id' });
+      if(!db.objectStoreNames.contains(EDIT_HISTORY_META_STORE)) db.createObjectStore(EDIT_HISTORY_META_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+    req.onblocked = () => resolve(null);
+  });
+  return editHistoryDbPromise;
+}
+function normalizeStoredEditHistoryEntry(row){
+  if(!row || !row.id || typeof row.state !== 'string' || !row.state) return null;
+  try {
+    const parsed = JSON.parse(row.state);
+    if(!parsed || !Array.isArray(parsed.pages) || !parsed.pages.length) return null;
+  } catch(e) { return null; }
+  const seq = Number(row.seq) || 0;
+  const at = Number(row.at) || 0;
+  return {
+    id: String(row.id),
+    seq,
+    title: String(row.title || 'Modifica diagramma'),
+    state: row.state,
+    at: at || Date.now()
+  };
+}
+function loadEditHistoryRows(){
+  return openEditHistoryDb().then(db => {
+    if(!db) return null;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction([EDIT_HISTORY_STORE, EDIT_HISTORY_META_STORE], 'readonly');
+        const entriesReq = tx.objectStore(EDIT_HISTORY_STORE).getAll();
+        const metaReq = tx.objectStore(EDIT_HISTORY_META_STORE).get(EDIT_HISTORY_META_KEY);
+        tx.oncomplete = () => {
+          const rows = Array.isArray(entriesReq.result) ? entriesReq.result : [];
+          const entries = rows.map(normalizeStoredEditHistoryEntry).filter(Boolean)
+            .sort((a, b) => (a.seq - b.seq) || (a.at - b.at));
+          resolve({ entries, meta: metaReq.result || null });
+        };
+        tx.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
+      } catch(e) { resolve(null); }
+    });
+  }).catch(() => null);
+}
+function persistEditHistoryChanges(changes){
+  if(!editHistoryStorageReady) return;
+  const c = changes || {};
+  const put = Array.isArray(c.put) ? c.put : [];
+  const remove = Array.isArray(c.remove) ? c.remove : [];
+  openEditHistoryDb().then(db => {
+    if(!db) return;
+    try {
+      const tx = db.transaction([EDIT_HISTORY_STORE, EDIT_HISTORY_META_STORE], 'readwrite');
+      const entriesStore = tx.objectStore(EDIT_HISTORY_STORE);
+      remove.forEach(id => { if(id) entriesStore.delete(id); });
+      put.forEach(entry => {
+        if(!entry || !entry.id) return;
+        entriesStore.put({ id: entry.id, seq: entry.seq, title: entry.title, state: entry.state, at: entry.at });
+      });
+      tx.objectStore(EDIT_HISTORY_META_STORE).put({ index: editHistory.index, seq: editHistorySeq, updatedAt: Date.now() }, EDIT_HISTORY_META_KEY);
+    } catch(e) {}
+  }).catch(() => {});
+}
 const HISTORY_TITLES = {
   renameParamEverywhere: 'Rinomina parametro',
   addNewPage: 'Nuova pagina',
@@ -2281,13 +2372,99 @@ function updateHistoryUI(){
     return `<button type="button" class="${cls}" onclick="goToHistoryEntry(${idx})" title="${escapeHtml(entry.title||'Modifica')}"><span class="history-item-dot" aria-hidden="true"></span><span class="history-item-copy"><b>${escapeHtml(entry.title||'Modifica diagramma')}</b><small>${escapeHtml(time+currentLabel)}</small></span></button>`;
   }).reverse().join('');
 }
-function resetEditHistory(title){
-  try{
-    const snapshot=editHistorySnapshot();
-    editHistory.entries=snapshot?[{ title:title||'Stato iniziale', state:snapshot, at:Date.now() }]:[];
-    editHistory.index=editHistory.entries.length-1;
-  }catch(e){ editHistory.entries=[]; editHistory.index=-1; }
+function editHistoryStatesMatch(a, b){
+  if(a === b) return true;
+  if(!a || !b) return false;
+  try {
+    const pa = JSON.parse(a), pb = JSON.parse(b);
+    if(!pa || !pb) return false;
+    if(pa.activePageIndex !== pb.activePageIndex){
+      pa.activePageIndex = 0;
+      pb.activePageIndex = 0;
+    }
+    return JSON.stringify(pa) === JSON.stringify(pb);
+  } catch(e) { return false; }
+}
+// Unisce la cronologia trovata nel browser con lo stato e le modifiche
+// avvenute mentre veniva caricata (per esempio l'aggiornamento dal Cloud).
+function reconcileLoadedEditHistory(seed, activeExtras, storedEntries, storedMeta){
+  const stored = Array.isArray(storedEntries) ? storedEntries : [];
+  const extras = Array.isArray(activeExtras) ? activeExtras : [];
+  if(!stored.length){
+    const entries = [];
+    if(seed) entries.push(seed);
+    extras.forEach(ex => entries.push(ex));
+    if(entries.length > EDIT_HISTORY_LIMIT) entries.splice(0, entries.length - EDIT_HISTORY_LIMIT);
+    return { entries, index: entries.length - 1, added: entries.slice(), removed: [] };
+  }
+  const maxStoredSeq = stored.reduce((max, e) => Math.max(max, Number(e.seq) || 0), 0);
+  editHistorySeq = Math.max(editHistorySeq, maxStoredSeq, Number(storedMeta && storedMeta.seq) || 0);
+  const nextEntry = entry => {
+    editHistorySeq++;
+    return Object.assign({}, entry, { seq: editHistorySeq });
+  };
+  let entries = stored.slice();
+  let index = Number.isInteger(storedMeta && storedMeta.index) ? storedMeta.index : entries.length - 1;
+  index = Math.max(0, Math.min(entries.length - 1, index));
+  const added = [], removed = [];
+  let baseIndex = -1;
+  if(seed){
+    if(editHistoryStatesMatch(entries[index].state, seed.state)) baseIndex = index;
+    else baseIndex = entries.findIndex(e => editHistoryStatesMatch(e.state, seed.state));
+  }
+  if(baseIndex >= 0){
+    if(extras.length){
+      const future = entries.slice(baseIndex + 1);
+      if(future.length){
+        removed.push(...future.map(e => e.id));
+        entries = entries.slice(0, baseIndex + 1);
+      }
+      extras.forEach(ex => { const fresh = nextEntry(ex); entries.push(fresh); added.push(fresh); });
+      index = entries.length - 1;
+    } else {
+      // Si riparte dalla voce che corrisponde allo stato attuale: le voci
+      // successive restano disponibili per "Avanti".
+      index = baseIndex;
+    }
+  } else {
+    // Lo stato attuale e' cambiato rispetto alla cronologia salvata: si
+    // conserva tutto il passato e si aggiunge lo stato attuale in fondo.
+    if(seed){ const fresh = nextEntry(seed); entries.push(fresh); added.push(fresh); }
+    extras.forEach(ex => { const fresh = nextEntry(ex); entries.push(fresh); added.push(fresh); });
+    index = entries.length - 1;
+  }
+  if(entries.length > EDIT_HISTORY_LIMIT){
+    const cut = entries.splice(0, entries.length - EDIT_HISTORY_LIMIT);
+    removed.push(...cut.map(e => e.id));
+    index = Math.max(0, index - cut.length);
+  }
+  return { entries, index, added: added.filter(e => entries.includes(e)), removed };
+}
+async function loadEditHistoryFromStorage(){
+  const seed = editHistory.entries[0] || null;
+  const stored = await loadEditHistoryRows();
+  if(!stored){
+    editHistoryStorageReady = false;
+    return;
+  }
+  const activeExtras = editHistory.entries.slice(1, Math.max(1, editHistory.index + 1));
+  const result = reconcileLoadedEditHistory(seed, activeExtras, stored.entries, stored.meta);
+  editHistory.entries = result.entries;
+  editHistory.index = result.index;
+  editHistoryStorageReady = true;
   updateHistoryUI();
+  persistEditHistoryChanges({ put: result.added, remove: result.removed });
+}
+function initEditHistory(){
+  editHistoryStorageReady = false;
+  editHistorySeq = 0;
+  let snapshot = '';
+  try { snapshot = editHistorySnapshot(); } catch(e) { snapshot = ''; }
+  const entry = snapshot ? makeEditHistoryEntry('Stato iniziale', snapshot, Date.now()) : null;
+  editHistory.entries = entry ? [entry] : [];
+  editHistory.index = entry ? 0 : -1;
+  updateHistoryUI();
+  loadEditHistoryFromStorage().catch(() => {});
 }
 function pushEditHistoryEntry(title, coalesce){
   if(editHistory.applying) return false;
@@ -2296,26 +2473,35 @@ function pushEditHistoryEntry(title, coalesce){
   const current=editHistory.entries[editHistory.index];
   if(current && current.state===snapshot) return false;
   if(!editHistory.entries.length){
-    editHistory.entries=[{ title:'Stato iniziale', state:snapshot, at:Date.now() }];
+    const initial=makeEditHistoryEntry('Stato iniziale', snapshot, Date.now());
+    editHistory.entries=[initial];
     editHistory.index=0;
     updateHistoryUI();
+    persistEditHistoryChanges({ put:[initial] });
     return false;
   }
   const now=Date.now();
   if(coalesce && editHistory.index===editHistory.entries.length-1 && current && current.title===title && (now-current.at)<1200){
-    editHistory.entries[editHistory.index]={ title:current.title, state:snapshot, at:now };
+    const updated=Object.assign({}, current, { state:snapshot, at:now });
+    editHistory.entries[editHistory.index]=updated;
     updateHistoryUI();
+    persistEditHistoryChanges({ put:[updated] });
     return true;
   }
+  const removed=[];
   if(editHistory.index<editHistory.entries.length-1){
+    removed.push(...editHistory.entries.slice(editHistory.index+1).map(e=>e.id).filter(Boolean));
     editHistory.entries=editHistory.entries.slice(0, editHistory.index+1);
   }
-  editHistory.entries.push({ title:title||'Modifica diagramma', state:snapshot, at:now });
+  const entry=makeEditHistoryEntry(title||'Modifica diagramma', snapshot, now);
+  editHistory.entries.push(entry);
   if(editHistory.entries.length>EDIT_HISTORY_LIMIT){
-    editHistory.entries.splice(0, editHistory.entries.length-EDIT_HISTORY_LIMIT);
+    const cut=editHistory.entries.splice(0, editHistory.entries.length-EDIT_HISTORY_LIMIT);
+    removed.push(...cut.map(e=>e.id).filter(Boolean));
   }
   editHistory.index=editHistory.entries.length-1;
   updateHistoryUI();
+  persistEditHistoryChanges({ put:[entry], remove:removed });
   return true;
 }
 function recordEditHistory(){
@@ -2348,6 +2534,7 @@ function applyEditHistoryIndex(idx, message){
     editHistory.applying=false;
   }
   updateHistoryUI();
+  persistEditHistoryChanges({});
   if(message) showToast(message,'info');
   return true;
 }
@@ -2491,7 +2678,7 @@ const showToast = (msg,type='info',duration=2500) => {
 function initAppState(){
   const saved = localStorage.getItem('cascade_diagram_app');
   if(saved){
-    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; ensureAccessUsers(); restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); resetEditHistory('Stato iniziale'); return; }
+    try{ appState=JSON.parse(saved); if(!Array.isArray(appState.pages)||!appState.pages.length) throw new Error('stato locale non valido'); if(appState.activePageIndex>=appState.pages.length) appState.activePageIndex=0; ensureAccessUsers(); restoreParamNamesFromStorage(); alignParamNamesAcrossParts(appState); localDocWasBlank=false; prepareLocalStateAfterLoad(); renderTabs(); renderDiagram(); initEditHistory(); return; }
     catch(e){ console.error(e); }
   }
   localDocWasBlank = true;
@@ -2506,7 +2693,7 @@ function initAppState(){
     saveAppState();
   }
   renderTabs(); renderDiagram();
-  resetEditHistory('Stato iniziale');
+  initEditHistory();
 }
 function createDefaultPage(name){
   const p0=uid('box'), p1a=uid('box'), p1b=uid('box'), c1=uid('conn'), c2=uid('conn');
