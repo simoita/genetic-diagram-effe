@@ -2301,7 +2301,10 @@ def _show_palette():
         raise RuntimeError('File palette mancante: {}'.format(html_path))
     palette = _ui.palettes.itemById(PALETTE_ID)
     if not palette:
-        palette = _ui.palettes.add(PALETTE_ID, PALETTE_NAME, html_path, True, True, True, 480, 760, True)
+        # Percorso relativo al file .py con barre in avanti: Fusion lo trasforma
+        # in un URL valido anche se il percorso di Windows contiene spazi o "\.
+        html_url = 'palette/index.html'
+        palette = _ui.palettes.add(PALETTE_ID, PALETTE_NAME, html_url, True, True, True, 480, 760, True)
         try:
             palette.dockingState = adsk.core.PaletteDockingStates.PaletteDockStateRight
         except Exception:
