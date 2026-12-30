@@ -194,11 +194,29 @@
   var autoTimer = null;
   var flashTimer = null;
   var busyTimer = null;
+  var pendingSend = [];
+  var adskTimer = null;
+  var adskAttempts = 0;
 
   function esc(value) {
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+  }
+
+  function adskReady() {
+    return !!(window.adsk && typeof window.adsk.fusionSendData === 'function');
+  }
+
+  function sendNow(action, payload) {
+    try {
+      var result = window.adsk.fusionSendData(action, JSON.stringify(payload));
+      if (result && typeof result.then === 'function') {
+        result.then(null, function () {});
+      }
+    } catch (err) {
+      showBanner('error', 'Comunicazione con Fusion non riuscita: ' + err);
+    }
   }
 
   function send(action, extra) {
@@ -212,14 +230,12 @@
     setFooter('Sincronizzazione…', false);
     if (busyTimer) clearTimeout(busyTimer);
     busyTimer = setTimeout(function () { busy = false; document.body.classList.remove('busy'); }, 30000);
-    try {
-      if (window.adsk && typeof window.adsk.fusionSendData === 'function') {
-        window.adsk.fusionSendData(action, JSON.stringify(payload));
-      } else {
-        showBanner('error', 'Questa palette va aperta dentro Fusion 360 (Add-in > Cascade Bridge).');
-      }
-    } catch (err) {
-      showBanner('error', 'Comunicazione con Fusion non riuscita: ' + err);
+    if (adskReady()) {
+      sendNow(action, payload);
+    } else {
+      // Nel nuovo browser di Fusion l'oggetto adsk arriva poco dopo il caricamento
+      // della pagina: metto l'azione in coda e la invio appena è disponibile.
+      pendingSend.push({ action: action, payload: payload });
     }
   }
 
@@ -717,8 +733,30 @@
     }
   });
 
+  function waitForFusion() {
+    adskTimer = null;
+    if (!adskReady()) {
+      adskAttempts += 1;
+      if (adskAttempts >= 100) {
+        pendingSend = [];
+        busy = false;
+        document.body.classList.remove('busy');
+        setFooter('Fusion non collegato', false);
+        showBanner('error', 'Questa palette va aperta dentro Fusion 360 (Add-in > Cascade Bridge).');
+        return;
+      }
+      adskTimer = setTimeout(waitForFusion, 100);
+      return;
+    }
+    sendNow('ready', {});
+    while (pendingSend.length) {
+      var item = pendingSend.shift();
+      sendNow(item.action, item.payload);
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
-    send('ready', {});
+    waitForFusion();
   });
 })();
 </script>
