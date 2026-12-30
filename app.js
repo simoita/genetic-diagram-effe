@@ -4865,13 +4865,6 @@ function cascadeCancelledParts(pg){
       if(removeIds.has(c.id) || visited.has(c.id)) return;
       const st=normalizeStatus(c.status);
       if(st==='cancelled') return;
-      if(targetIsObligation(c)){
-        // Il passaggio dell'obbligazione e' fittizio: segue la strada
-        // annullata e non viene mai soppresso.
-        c.status='cancelled';
-        changed=true;
-        return;
-      }
       // Diventa annullata solo se era gia' In corso o Fatto: le altre parti
       // collegate a una parte annullata non vengono create.
       if(st==='in-progress' || st==='done'){
