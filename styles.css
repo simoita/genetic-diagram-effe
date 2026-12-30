@@ -1866,6 +1866,10 @@ select.input option { background: #0b1424; color: var(--ink); }
   font-family: var(--font-mono); font-size: .65rem; color: #93c5fd;
   background: #0b1220; padding: .1rem .3rem; border-radius: .25rem;
 }
+.fusion-downloads { display: flex; flex-wrap: wrap; gap: .5rem; margin: .9rem 0 .7rem; }
+.fusion-downloads .btn { flex: 1 1 160px; justify-content: center; text-decoration: none; }
+.fusion-file-links { font-size: .62rem; line-height: 1.6; word-break: break-word; }
+.fusion-file-links a { color: #7dd3fc; text-decoration: underline; }
 .fusion-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
 .fusion-actions .btn { flex: 1 1 100%; justify-content: center; }
 .fusion-info { font-size: .65rem; color: #6f81a3; margin: .25rem 0 0; }

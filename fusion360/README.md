@@ -2,54 +2,57 @@
 
 Add-in Fusion 360 che collega direttamente il diagramma condiviso all'app web.
 
-- legge e scrive lo **stesso documento Supabase** dell'app (merge per campo e controllo di versione);
+- si collega da solo al **documento Supabase** dell'app, senza file JSON da caricare (merge per campo e controllo di versione);
 - in alternativa carica il file **`cascade_fusion_bridge.json`** esportato dall'app;
 - crea e aggiorna i **parametri utente** di Fusion;
 - **rinomina i parametri** in Fusion: Fusion aggiorna da solo tutte le espressioni e le feature che li usano;
 - legge i valori da Fusion e li riscrive nel diagramma (cloud o file);
 - collega i **file delle varianti** e li inserisce nel modello (STEP, IGES, SAT, SMT, F3D, DXF);
-- esporta un CSV con tutte le varianti e i loro 5 parametri.
+- collega il **modello Fusion attivo** alla parte del diagramma: nomi sincronizzati e dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) salvati sulla parte;
+- esporta un CSV con tutte le varianti e i loro 5 parametri, e un CSV con i dati Fusion.
 
-## Installazione (Windows)
+## File sul sito
+
+Tutti i file dell'add-in sono scaricabili dal sito dell'app
+(https://simoita.github.io/genetic-diagram-effe/), anche dal riquadro
+**Fusion 360** dell'app:
+
+- `fusion360/installa_addin.bat` — installazione automatica per Windows;
+- `fusion360/CascadeBridge.zip` — tutti i file dell'add-in in un solo file;
+- `fusion360/CascadeBridge/CascadeBridge.py` — codice dell'add-in;
+- `fusion360/CascadeBridge/CascadeBridge.manifest` — descrizione dell'add-in;
+- `fusion360/CascadeBridge/palette/index.html` — interfaccia della palette;
+- `fusion360/README.md` — queste istruzioni.
+
+## Installazione (Windows, un clic)
 
 1. Chiudi Fusion 360.
-2. Esegui `fusion360\installa_addin.bat`.
-   Il file copia la cartella interna `CascadeBridge` (con `.py`, `.manifest` e
-   `palette`) in
+2. Scarica `installa_addin.bat` dal sito e aprilo con doppio clic.
+   Il file scarica da solo i file dell'add-in dal sito e li copia in
    `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\CascadeBridge`.
 3. Apri Fusion 360 → **Strumenti → Add-in → Script e Add-in** → scheda **Add-in**.
-4. Seleziona **CascadeBridge** (è il nome della cartella) e premi **Run**.
+4. Seleziona **CascadeBridge** e premi **Run**.
 5. Nella scheda **Strumenti**, pannello **Script e Add-in**, compare il comando **Cascade Bridge**.
+
+Installazione su macOS: scarica `CascadeBridge.zip`, estrai la cartella
+`CascadeBridge` e copiala in
+`~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/`.
 
 La cartella deve contenere direttamente `CascadeBridge.py`, `CascadeBridge.manifest`
 e `palette\index.html`. Fusion non accetta il solo file `.py`: installa la cartella
 `CascadeBridge`, non la cartella `fusion360` che la contiene.
 
-Installazione manuale (Windows o Mac): copia la cartella `CascadeBridge` (quella
-interna a `fusion360`) in
-
-- Windows: `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\`
-- macOS: `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/`
-
 ## Primo collegamento
 
-Apri la palette e vai in **Impostazioni**.
+Non serve nessun file JSON: l'add-in contiene già la configurazione pubblica del
+diagramma condiviso e si collega da solo al cloud appena apri la palette.
 
-**Metodo A — cartella progetto (consigliato)**
-1. Premi **Sfoglia…** e scegli la cartella `Diagramma cascata`
-   (quella che contiene `runme.html`, `app.js` e `supabase-config.js`).
-2. L'add-in legge da solo URL, chiave publishable e ID del diagramma.
-3. Premi **Salva impostazioni**.
+Se la palette non si collega, premi **Collegati al cloud** nella scheda
+**Parametri**. Il file ponte `cascade_fusion_bridge.json` (**Carica JSON** nella
+palette) resta solo come alternativa facoltativa se il cloud non è raggiungibile.
 
-**Metodo B — file ponte**
-1. Nell'app web premi **Fusion 360** nella barra e scarica `cascade_fusion_bridge.json`.
-2. Nella palette premi **Carica JSON** e apri il file.
-
-**Metodo C — manuale**
-Inserisci URL Supabase, chiave publishable/anon e ID diagramma
-(`00000000-0000-0000-0000-000000000000` nel progetto attuale).
-
-La chiave anon è pubblica per definizione; **non** usare mai la `service_role`.
+La chiave publishable/anon è pubblica per definizione; **non** usare mai la
+`service_role`.
 
 ## Uso
 

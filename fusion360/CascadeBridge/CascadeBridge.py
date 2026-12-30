@@ -51,14 +51,19 @@ CMD_NAME = 'Cascade Bridge'
 PANEL_ID = 'SolidScriptsAddinsPanel'
 
 DEFAULT_DIAGRAM_ID = '00000000-0000-0000-0000-000000000000'
+# Configurazione pubblica del diagramma condiviso: gli stessi valori publici
+# di supabase-config.js e di app.js. Cosi' l'add-in si collega al cloud appena
+# installato, senza caricare nessun file JSON e senza impostare cartelle.
+DEFAULT_SUPABASE_URL = 'https://siybpiiibtkoolergbcg.supabase.co'
+DEFAULT_SUPABASE_KEY = 'sb_publishable_uWCXM2Uttv-qvcMUUrAmhg_BSAZaKgf'
 DEFAULT_NAMES = ['Parametro A', 'Parametro B', 'Parametro C', 'Parametro D', 'Parametro E']
 SYNC_GROUP = 'CascadeBridge'
 SYNC_ATTR = 'param_map'
 
 DEFAULT_SETTINGS = {
     'project_dir': '',
-    'supabase_url': '',
-    'supabase_key': '',
+    'supabase_url': DEFAULT_SUPABASE_URL,
+    'supabase_key': DEFAULT_SUPABASE_KEY,
     'diagram_id': DEFAULT_DIAGRAM_ID,
     'unit': 'mm',
     'auto_rename': True,
@@ -158,6 +163,10 @@ def _load_settings():
         _log('Impostazioni non leggibili: {}'.format(traceback.format_exc()), 'warn')
     if not isinstance(data.get('variant_files'), dict):
         data['variant_files'] = {}
+    if not str(data.get('supabase_url') or '').strip():
+        data['supabase_url'] = DEFAULT_SUPABASE_URL
+    if not str(data.get('supabase_key') or '').strip():
+        data['supabase_key'] = DEFAULT_SUPABASE_KEY
     if not isinstance(data.get('diagram_id'), str) or not data.get('diagram_id'):
         data['diagram_id'] = DEFAULT_DIAGRAM_ID
     _settings = data

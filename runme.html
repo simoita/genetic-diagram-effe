@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261230b">
+<link rel="stylesheet" href="styles.css?v=20261230c">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -385,9 +385,11 @@
 </div>
 <div class="fusion-settings">
   <div class="form-section-header">Fusion 360</div>
-  <p class="form-section-text">Esporta il diagramma con le coordinate del cloud per l'add-in Cascade Bridge. I nomi dei parametri vengono allineati anche nel modello Fusion.</p>
+  <p class="form-section-text">Scarica l'add-in Cascade Bridge dal sito: si collega da solo al diagramma nel cloud, senza file JSON. I nomi dei parametri vengono allineati anche nel modello Fusion.</p>
   <div class="fusion-settings-actions">
-    <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionBridge()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte Fusion</button>
+    <a class="btn btn-primary btn-sm" href="fusion360/installa_addin.bat" download>Scarica installazione (Windows)</a>
+    <a class="btn btn-secondary btn-sm" href="fusion360/CascadeBridge.zip" download>Scarica add-in (.zip)</a>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Ponte JSON (opzionale)</button>
     <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionDataCsv()" title="Esporta un CSV con i dati letti dai file Fusion collegati alle parti">Esporta dati Fusion</button>
     <button type="button" class="btn btn-ghost btn-sm" onclick="closeSettingsModal();openFusionModal();">Istruzioni</button>
   </div>
@@ -468,16 +470,21 @@
 <button class="modal-close" onclick="closeFusionModal()">✕</button>
 </div>
 <div class="modal-content fusion-content">
-  <p class="form-section-text">Collega il diagramma direttamente a Fusion 360: parametri, valori delle varianti e file restano allineati nelle due direzioni.</p>
+  <p class="form-section-text">Collega il diagramma a Fusion 360 in pochi passi. L'add-in si collega da solo al diagramma nel cloud: non serve nessun file JSON.</p>
+  <div class="fusion-downloads">
+    <a class="btn btn-primary" href="fusion360/installa_addin.bat" download>Scarica installazione (Windows)</a>
+    <a class="btn btn-secondary" href="fusion360/CascadeBridge.zip" download>Scarica add-in (.zip)</a>
+    <a class="btn btn-secondary" href="fusion360/README.md" target="_blank" rel="noopener">Istruzioni</a>
+  </div>
+  <p class="form-section-text fusion-file-links">Tutti i file dell'add-in sul sito: <a href="fusion360/installa_addin.bat" download>installa_addin.bat</a> · <a href="fusion360/CascadeBridge.zip" download>CascadeBridge.zip</a> · <a href="fusion360/CascadeBridge/CascadeBridge.py" download>CascadeBridge.py</a> · <a href="fusion360/CascadeBridge/CascadeBridge.manifest" download>CascadeBridge.manifest</a> · <a href="fusion360/CascadeBridge/palette/index.html" download>palette/index.html</a> · <a href="fusion360/README.md" target="_blank" rel="noopener">README.md</a> · <a href="fusion360/" target="_blank" rel="noopener">pagina download</a></p>
   <div class="fusion-steps">
-    <div class="fusion-step"><span class="fusion-step-num">1</span><div><b>Installa l'add-in</b><p>Esegui <code>fusion360\installa_addin.bat</code>, poi in Fusion apri <b>Strumenti → Add-in → Script e Add-in</b>, scheda Add-in, seleziona <b>Cascade Bridge</b> e premi Run.</p></div></div>
-    <div class="fusion-step"><span class="fusion-step-num">2</span><div><b>Scarica il ponte</b><p>Il file contiene il diagramma e le coordinate del cloud: caricalo nella palette con <b>Carica JSON</b>, oppure scegli la cartella progetto nelle impostazioni dell'add-in per collegarti direttamente a Supabase.</p></div></div>
-    <div class="fusion-step"><span class="fusion-step-num">3</span><div><b>Sincronizza</b><p>In Fusion premi <b>Salva e applica a Fusion</b>. I parametri vengono creati o aggiornati; se rinomini un parametro nel diagramma, Fusion rinomina lo stesso parametro e aggiorna tutte le espressioni che lo usano.</p></div></div>
-    <div class="fusion-step"><span class="fusion-step-num">4</span><div><b>Collega il file Fusion alla parte</b><p>Nella palette apri <b>File</b>, seleziona la parte e premi <b>Collega modello Fusion attivo</b>: il nome del file Fusion e quello della parte restano sincronizzati (se cambi il nome sulla parte, cambia anche il file Fusion, e viceversa) e i dati del modello vengono salvati sulla parte.</p></div></div>
+    <div class="fusion-step"><span class="fusion-step-num">1</span><div><b>Installa l'add-in</b><p><b>Windows:</b> scarica e apri <code>installa_addin.bat</code>: copia da solo l'add-in nella cartella di Fusion. <b>Mac:</b> scarica <code>CascadeBridge.zip</code>, estrai la cartella <code>CascadeBridge</code> e mettila in <code>~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/</code>.</p></div></div>
+    <div class="fusion-step"><span class="fusion-step-num">2</span><div><b>Avvia l'add-in in Fusion</b><p>In Fusion apri <b>Strumenti → Add-in → Script e Add-in</b>, scheda <b>Add-in</b>, seleziona <b>Cascade Bridge</b> e premi <b>Run</b>. Apri la palette: si collega da sola al diagramma nel cloud, senza caricare file.</p></div></div>
+    <div class="fusion-step"><span class="fusion-step-num">3</span><div><b>Collega il file Fusion alla parte</b><p>Nella palette apri <b>File</b>, seleziona la parte e premi <b>Collega modello Fusion attivo</b>: nome del file Fusion e nome della parte restano sincronizzati e i dati del modello vengono salvati sulla parte. In <b>Parametri</b>, <b>Salva e applica a Fusion</b> aggiorna i parametri del modello.</p></div></div>
   </div>
   <div class="fusion-actions">
-    <button class="btn btn-primary" onclick="exportFusionBridge()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte Fusion (.json)</button>
     <button class="btn btn-secondary" onclick="exportFusionDataCsv()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Esporta dati Fusion (.csv)</button>
+    <button class="btn btn-ghost" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte JSON (opzionale)</button>
   </div>
   <p class="fusion-info" id="fusionBridgeInfo"></p>
   <p class="form-section-text fusion-note"><b>Rinomina globale:</b> cambiando il nome di un parametro nelle impostazioni o nel dettaglio di una parte, il nuovo nome viene applicato subito a tutte le parti del diagramma, comprese quelle create prima. L'add-in riporta la rinomina in Fusion, dove il parametro mantiene il valore e tutte le espressioni collegate continuano a funzionare.</p>

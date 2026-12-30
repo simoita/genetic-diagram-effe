@@ -149,7 +149,7 @@
     <h1>Cascade Bridge</h1>
     <span id="sourcePill" class="pill">—</span>
     <span class="spacer"></span>
-    <button class="small" data-action="pickBridgeFile" title="Apri un file ponte JSON esportato dall'app">Carica JSON</button>
+    <button class="small" data-action="pickBridgeFile" title="Apri un file ponte JSON esportato dall'app (opzionale: la palette si collega già da sola al cloud)">Carica JSON</button>
     <button class="small" data-action="refreshCloud" title="Rileggi il diagramma dal cloud">Aggiorna</button>
   </div>
   <div class="selectors">
@@ -408,9 +408,10 @@
       bannerHtml =
         '<div class="card empty">' +
         '<h2>Collega il diagramma</h2>' +
-        '<p>Carica il file <b>cascade_fusion_bridge.json</b> esportato dall\'app, oppure configura Supabase nelle impostazioni per leggere e scrivere direttamente il diagramma condiviso.</p>' +
+        '<p>La palette si collega da sola al diagramma condiviso nel cloud: premi <b>Collegati al cloud</b>. Non serve caricare nessun file JSON. Il file ponte JSON è solo un\'alternativa se il cloud non è raggiungibile.</p>' +
         '<div class="actions">' +
-        '<button class="primary" data-action="pickBridgeFile">Carica file ponte</button>' +
+        '<button class="primary" data-action="refreshCloud">Collegati al cloud</button>' +
+        '<button data-action="pickBridgeFile">Carica file ponte (opzionale)</button>' +
         '<button data-action="openSettingsTab">Apri impostazioni</button>' +
         '</div></div>';
       host.innerHTML = bannerHtml;
@@ -608,7 +609,7 @@
 
       '<div class="card">' +
       '<h2>Come funziona</h2>' +
-      '<p class="hint">L\'add-in legge e scrive lo stesso documento Supabase dell\'app web, con merge per campo e controllo di versione. Se il cloud non è configurato puoi usare il file ponte esportato dall\'app.</p>' +
+      '<p class="hint">L\'add-in è già collegato al diagramma condiviso nel cloud: legge e scrive lo stesso documento Supabase dell\'app web, con merge per campo e controllo di versione. Non serve nessun file JSON. La cartella progetto e il file ponte sono solo alternative facoltative.</p>' +
       '<p class="hint">Rinominare un parametro in Fusion o nel diagramma aggiorna l\'altro lato: Fusion rinomina il parametro e tutte le espressioni che lo referenziano.</p>' +
       '</div>';
   }
