@@ -548,14 +548,16 @@
     }
     return '<div class="card">' +
       '<h2>Fusion 360</h2>' + rows +
-      (ui.hasDesign ? '' : '<p class="hint">Nessun modello Fusion attivo: apri un file in Fusion e riprova.</p>') +
+      (ui.hasDesign ? '' : (linked
+        ? '<p class="hint">Il file Fusion non è aperto in questo momento: il collegamento e i dati restano salvati. Quando riapri il file, la sincronizzazione riprende da sola.</p>'
+        : '<p class="hint">Nessun modello Fusion attivo: apri un file in Fusion e riprova.</p>')) +
       '<div class="actions">' +
       '<button class="primary" data-action="linkFusionActive">' +
       (linked ? 'Ricollega modello Fusion attivo' : 'Collega modello Fusion attivo') + '</button>' +
       '<button data-action="syncFusion"' + (ui.hasDesign && linked ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
       '<button data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
       '</div>' +
-      '<p class="hint">Collegando il file Fusion aperto il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. Il collegamento è legato a questo specifico file: se fai “Salva con nome”, il nuovo file non resta collegato alla parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
+      '<p class="hint">Collegando il file Fusion aperto il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. Il collegamento resta salvato anche quando Fusion o il diagramma sono chiusi: alla riapertura del file la sincronizzazione riprende da sola. Il collegamento è legato a questo specifico file: se fai “Salva con nome”, il nuovo file non resta collegato alla parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
       '</div>';
   }
 
