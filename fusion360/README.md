@@ -69,6 +69,7 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
   (**Collega modello Fusion attivo**): il nome del documento Fusion e il nome della
   parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
   il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
+  Quando una parte è collegata, nel diagramma compare l'etichetta arancione **Fusion** sulla scheda della parte; la palette mostra lo stato del collegamento nella scheda **Parametri**, nella scheda **File**, nell'elenco del **Diagramma** e nella barra in basso. Il pulsante Cascade Bridge usa l'icona del diagramma (cartella `resources`). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
   Il collegamento è legato allo specifico file Fusion: se fai **Salva con nome**, il
   nuovo file non resta collegato alla parte. Il collegamento resta salvato sul cloud
   anche quando Fusion o il diagramma sono chiusi: riaprendo lo stesso file Fusion la

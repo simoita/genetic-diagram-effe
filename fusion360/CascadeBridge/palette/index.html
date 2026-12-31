@@ -54,6 +54,13 @@
   .pill.cloud { color: #86efac; border-color: #1f6b3a; background: rgba(34,197,94,.08); }
   .pill.file { color: #93c5fd; border-color: #1e4a7a; background: rgba(59,130,246,.08); }
   .pill.cache { color: #fcd34d; border-color: #6b5510; background: rgba(234,179,8,.08); }
+  .fusion-tag {
+    font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px;
+    padding: 1px 5px; border-radius: 999px; border: 1px solid rgba(249,115,22,.6);
+    background: rgba(249,115,22,.16); color: #fdba74; white-space: nowrap; flex-shrink: 0;
+  }
+  .link-on { color: #86efac; }
+  .link-off { color: var(--muted); }
   .toolbar { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   button {
     font: inherit; cursor: pointer; color: var(--text);
@@ -384,7 +391,10 @@
       pill.className = 'pill ' + src[1];
     }
     document.getElementById('footerUpdated').textContent = ui.updatedAt ? ('agg. ' + formatDate(ui.updatedAt)) : '';
-    setFooter(ui.hasBridge ? ((ui.pages || []).length + ' pagine · ' + ((ui.designName || 'nessun modello'))) :
+    var fusionStatus = ui.selectedPart && ui.selectedPart.fusionLinked
+      ? ' · Fusion: collegata'
+      : ' · Fusion: non collegata';
+    setFooter(ui.hasBridge ? ((ui.pages || []).length + ' pagine · ' + ((ui.designName || 'nessun modello')) + fusionStatus) :
       'Nessun diagramma caricato', ui.hasBridge);
 
     renderSelectors();
@@ -454,6 +464,8 @@
       '<div class="kv"><span>Modello Fusion</span><b>' + esc(ui.hasDesign ? ui.designName : 'nessun Design attivo') + '</b></div>' +
       '<div class="kv"><span>Parametri utente</span><b>' + (ui.hasDesign ? ui.parameterCount : '—') + '</b></div>' +
       '<div class="kv"><span>Parte selezionata</span><b>' + esc(part ? (part.file || part.title) : '—') + '</b></div>' +
+      '<div class="kv"><span>Collegamento Fusion</span><b class="' + (part && part.fusionLinked ? 'link-on' : 'link-off') + '">' +
+      (part && part.fusionLinked ? ('Collegata' + (part.fusionName ? ' · ' + esc(part.fusionName) : '')) : 'Non collegata') + '</b></div>' +
       (ui.hasDesign ? '' : '<p class="hint">Apri un modello Fusion per creare o aggiornare i parametri.</p>') +
       '</div>' +
 
@@ -500,6 +512,7 @@
             var selected = part.id === ui.partId;
             return '<button class="part-row' + (selected ? ' selected' : '') + '" data-action="selectPart" data-part-id="' + esc(part.id) + '">' +
               '<span class="file" title="' + esc(part.file) + '">' + esc(part.file || '(senza file)') + '</span>' +
+              (part.fusionLinked ? '<span class="fusion-tag" title="Collegata a Fusion 360' + (part.fusionName ? ': ' + esc(part.fusionName) : '') + '">Fusion</span>' : '') +
               '<span class="prio">' + esc(part.priority) + '</span>' +
               '</button>';
           }).join('');
@@ -511,7 +524,7 @@
         '<div class="phase-name">' + esc(phase.name) + '</div>' + zones + '</div>';
     }).join('');
     host.innerHTML = '<div class="card">' + html + '</div>' +
-      '<p class="hint">Seleziona una parte per caricarne i parametri e collegare il file della variante.</p>';
+      '<p class="hint">Seleziona una parte per caricarne i parametri e collegare il file della variante. Il segno Fusion indica una parte collegata a Fusion 360.</p>';
   }
 
   function renderFusionCard(part) {
@@ -549,7 +562,9 @@
       rows = '<p class="hint">Nessun modello Fusion collegato a questa parte. Apri il file in Fusion, seleziona questa parte e premi “Collega modello Fusion attivo”: il nome del file Fusion e quello della parte restano sincronizzati.</p>';
     }
     return '<div class="card">' +
-      '<h2>Fusion 360</h2>' + rows +
+      '<h2>Fusion 360</h2>' +
+      '<div class="kv"><span>Stato collegamento</span><b class="' + (linked ? 'link-on' : 'link-off') + '">' + (linked ? 'Collegata a Fusion 360' : 'Non collegata') + '</b></div>' +
+      rows +
       (ui.hasDesign ? '' : (linked
         ? '<p class="hint">Il file Fusion non è aperto in questo momento: il collegamento e i dati restano salvati. Quando riapri il file, la sincronizzazione riprende da sola.</p>'
         : '<p class="hint">Nessun modello Fusion attivo: apri un file in Fusion e riprova.</p>')) +

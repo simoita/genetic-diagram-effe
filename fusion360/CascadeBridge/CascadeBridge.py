@@ -50,6 +50,8 @@ PALETTE_NAME = 'Cascade Bridge'
 CMD_ID = 'CascadeBridgeShow'
 CMD_NAME = 'Cascade Bridge'
 PANEL_ID = 'SolidScriptsAddinsPanel'
+# Icona del diagramma per il pulsante dell'add-in (cartella con 16x16, 32x32, 64x64).
+ICON_FOLDER = './resources'
 
 DEFAULT_DIAGRAM_ID = '00000000-0000-0000-0000-000000000000'
 # Configurazione pubblica del diagramma condiviso: gli stessi valori publici
@@ -1646,13 +1648,13 @@ def _sync_fusion_bridge():
             doc_name = _clean_doc_name(doc.name) or doc_name
     data = _extract_fusion_data(design)
     data['document'] = doc_name
-    data['updatedAt'] = data.get('updatedAt') or _now_iso()
-    fields = {
-        'fusionName': doc_name,
-        'fusionDocId': info.get('id') or str(conn.get('fusionDocId') or ''),
-        'fusionUpdatedAt': data['updatedAt'],
-        'fusionData': _json_safe_dumps(data)
-    }
+    stored_data = _parse_json_object(conn.get('fusionData'))
+    stored_cmp = dict(stored_data)
+    stored_cmp.pop('updatedAt', None)
+    new_cmp = dict(data)
+    new_cmp.pop('updatedAt', None)
+    stored_id = str(conn.get('fusionDocId') or '')
+    new_id = info.get('id') or stored_id
     name_fields = {}
     if rename_part_to:
         name_fields = {
@@ -1661,9 +1663,29 @@ def _sync_fusion_bridge():
             'file': rename_part_to,
             'fileLocked': False
         }
+    # Salva nel cloud solo se il file Fusion ha cambiato davvero qualcosa:
+    # così il diagramma non riceve aggiornamenti continui inutili.
+    content_changed = (
+        stored_cmp != new_cmp or
+        str(conn.get('fusionName') or '') != doc_name or
+        stored_id != new_id or
+        not str(conn.get('fusionUpdatedAt') or '')
+    )
+    if not content_changed:
+        if not name_fields:
+            return messages
+        fields = {}
+    else:
+        data['updatedAt'] = data.get('updatedAt') or _now_iso()
+        fields = {
+            'fusionName': doc_name,
+            'fusionDocId': new_id,
+            'fusionUpdatedAt': data['updatedAt'],
+            'fusionData': _json_safe_dumps(data)
+        }
 
     def apply(next_state):
-        changed = _set_conn_fields(next_state, page_id, conn_id, fields)
+        changed = _set_conn_fields(next_state, page_id, conn_id, fields) if fields else False
         if name_fields:
             changed = _set_conn_fields(next_state, page_id, conn_id, name_fields) or changed
         return changed, []
@@ -2387,7 +2409,7 @@ def run(context):
             command_definition = _ui.commandDefinitions.addButtonDefinition(
                 CMD_ID, CMD_NAME,
                 'Apre il ponte tra il Diagramma Cascata e Fusion: parametri, valori e file delle varianti.',
-                ''
+                ICON_FOLDER
             )
             on_created = _ShowCommandCreatedHandler()
             command_definition.commandCreated.add(on_created)
