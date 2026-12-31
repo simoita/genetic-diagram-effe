@@ -569,7 +569,16 @@
       return;
     }
     var part = ui.selectedPart;
+    var partOptions = (ui.parts || []).map(function (p) {
+      return '<option value="' + esc(p.id) + '"' + (p.id === ui.partId ? ' selected' : '') + '>' +
+        esc(p.file || p.title) + (p.failed ? ' [FAIL]' : '') + '</option>';
+    }).join('');
     host.innerHTML =
+      '<div class="card">' +
+      '<h2>Parte da collegare</h2>' +
+      '<div class="selectors"><label class="field"><span>Parte / variante</span><select id="filePartSelect">' + partOptions + '</select></label></div>' +
+      '<p class="hint">Scegli qui la parte, poi usa “Scegli file…” per il file della variante o “Collega modello Fusion attivo” per il file aperto in Fusion.</p>' +
+      '</div>' +
       '<div class="card">' +
       '<h2>File della variante</h2>' +
       '<div class="kv"><span>Nome nel diagramma</span><b>' + esc(part.file || '—') + '</b></div>' +
@@ -728,6 +737,15 @@
     } else if (target.id === 'partSelect') {
       if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
         renderSelectors();
+        return;
+      }
+      dirty = false;
+      draft = null;
+      send('selectPart', { pageId: ui.pageId, partId: target.value });
+    } else if (target.id === 'filePartSelect') {
+      if (!target.value) return;
+      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
+        renderFiles();
         return;
       }
       dirty = false;

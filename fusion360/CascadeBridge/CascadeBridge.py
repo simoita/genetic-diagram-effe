@@ -2265,15 +2265,20 @@ class _HtmlHandler(adsk.core.HTMLEventHandler):
     def notify(self, args):
         try:
             html_args = adsk.core.HTMLEventArgs.cast(args)
+            action = html_args.action or ''
+            # Con il nuovo browser di Fusion sendInfoToHTML e' asincrono: la
+            # risposta del JavaScript arriva come evento "response". Non e' un'azione.
+            if action == 'response' or not action:
+                return
             payload = {}
             if html_args.data:
                 try:
                     payload = json.loads(html_args.data)
                 except Exception:
                     payload = {}
-            if html_args.action not in ('refreshCloud', 'ready'):
-                _log('Azione palette: {}'.format(html_args.action))
-            extra = _handle_action(html_args.action, payload)
+            if action not in ('refreshCloud', 'ready'):
+                _log('Azione palette: {}'.format(action))
+            extra = _handle_action(action, payload)
             if not isinstance(extra, dict):
                 extra = {}
         except Exception:
