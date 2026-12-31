@@ -222,8 +222,10 @@
   function send(action, extra) {
     var payload = extra || {};
     if (ui) {
-      payload.pageId = ui.pageId;
-      payload.partId = ui.partId;
+      // Aggiungi pagina e parte correnti solo se l'azione non le indica gia':
+      // selectPage e selectPart devono poter mandare la nuova scelta.
+      if (!('pageId' in payload)) payload.pageId = ui.pageId;
+      if (!('partId' in payload)) payload.partId = ui.partId;
     }
     busy = true;
     document.body.classList.add('busy');
@@ -733,7 +735,7 @@
       }
       dirty = false;
       draft = null;
-      send('selectPage', { pageId: target.value });
+      send('selectPage', { pageId: target.value, partId: null });
     } else if (target.id === 'partSelect') {
       if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
         renderSelectors();
