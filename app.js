@@ -5258,7 +5258,6 @@ function openSpaceModal(cid){
   toggleFailReasonField('spaceFailReasonGroup',st==='failed');
   document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
-  renderSpaceFusionInfo(c);
   closeBaricentroViewer();
   switchSpaceModalTab('details');
   renderSpaceBaricentroInfo(c);
