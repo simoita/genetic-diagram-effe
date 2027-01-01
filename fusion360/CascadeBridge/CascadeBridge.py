@@ -410,9 +410,9 @@ def _baricentro_upload_step(file_path, file_id, file_name):
         parts.append(b'\r\n')
 
     add_field('fileId', file_id)
-    add_field('permissions[]', 'read("users")')
-    add_field('permissions[]', 'update("users")')
-    add_field('permissions[]', 'delete("users")')
+    add_field('permissions[]', 'read("team:baricentro")')
+    add_field('permissions[]', 'update("team:baricentro")')
+    add_field('permissions[]', 'delete("team:baricentro")')
     parts.append(('--' + boundary + '\r\n').encode('utf-8'))
     safe_name = re.sub(r'[^A-Za-z0-9._ -]+', '_', str(file_name or 'parte.step')).strip() or 'parte.step'
     parts.append(('Content-Disposition: form-data; name="file"; filename="{}"\r\n'.format(safe_name)).encode('utf-8'))
