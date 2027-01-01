@@ -5442,6 +5442,41 @@ body {
 .baricentro-viewer-error p { margin: 0; }
 .baricentro-viewer-error a { color: #7dd3fc; text-decoration: underline; }
 
+/* Schede del modale parte: Dati parte / Baricentro */
+.space-modal-tabs {
+  display: flex;
+  gap: .3rem;
+  padding: 0 .85rem;
+  margin: 0 0 .2rem;
+  border-bottom: 1px solid #26334d;
+}
+.space-modal-tab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #9fb2cf;
+  font: inherit;
+  font-size: .74rem;
+  font-weight: 600;
+  padding: .5rem .7rem .45rem;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.space-modal-tab:hover { color: #e2ecff; }
+.space-modal-tab.is-active { color: #86efac; border-bottom-color: #22c55e; }
+.space-modal-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  display: inline-block;
+  margin-left: .35rem;
+}
+.space-modal-tab-dot.hidden { display: none; }
+.baricentro-empty { margin: .15rem 0 0; font-size: .72rem; color: #8aa0c2; line-height: 1.5; }
+
 @media (max-width: 640px) {
   .baricentro-viewer { height: 260px; min-height: 260px; }
   .baricentro-actions .btn { flex: 1 1 100%; justify-content: center; }

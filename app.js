@@ -5260,6 +5260,7 @@ function openSpaceModal(cid){
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
   renderSpaceFusionInfo(c);
   closeBaricentroViewer();
+  switchSpaceModalTab('details');
   renderSpaceBaricentroInfo(c);
   baricentroSyncNow();
   // I nomi sono globali e possono essere aggiunti, rimossi o riordinati:
@@ -10701,18 +10702,23 @@ function formatBaricentroDate(iso){
 function renderSpaceBaricentroInfo(c){
   const section = document.getElementById('spaceBaricentroSection');
   const box = document.getElementById('spaceBaricentroInfo');
+  const empty = document.getElementById('spaceBaricentroEmpty');
   const actions = document.getElementById('spaceBaricentroActions');
   const download = document.getElementById('spaceBaricentroDownload');
+  const badge = document.getElementById('spaceTabBaricentroBadge');
   if(!section || !box) return;
   const payload = parseBaricentroData(c);
   if(!payload){
-    section.classList.add('hidden');
     box.innerHTML = '';
+    if(empty) empty.classList.remove('hidden');
     if(actions) actions.classList.add('hidden');
+    if(badge) badge.classList.add('hidden');
     if(download) download.removeAttribute('href');
+    if(baricentroViewerOpen && baricentroViewerConnId === (c && c.id)) closeBaricentroViewer();
     return;
   }
-  section.classList.remove('hidden');
+  if(empty) empty.classList.add('hidden');
+  if(badge) badge.classList.remove('hidden');
   const rows = [];
   const modelText = payload.name || payload.file || '—';
   rows.push(`<div class="fusion-part-row"><span>Modello</span><b>${escapeHtml(modelText)}</b></div>`);
@@ -10779,6 +10785,40 @@ function renderSpaceBaricentroInfo(c){
   }
   const openBtn = document.getElementById('spaceBaricentroOpen');
   if(openBtn) openBtn.textContent = baricentroViewerOpen && baricentroViewerConnId === (c && c.id) ? 'Chiudi modello 3D' : 'Apri modello 3D';
+  // Scheda Baricentro aperta: mostra subito il modello 3D appena c'è.
+  const panel = document.getElementById('spaceTabBaricentro');
+  if(hasModel && panel && !panel.classList.contains('hidden') && !(baricentroViewerOpen && baricentroViewerConnId === c.id)){
+    openBaricentroModel(true);
+  }
+}
+
+function switchSpaceModalTab(tab){
+  const isBar = tab === 'baricentro';
+  const details = document.getElementById('spaceTabDetails');
+  const panel = document.getElementById('spaceTabBaricentro');
+  const detailsBtn = document.getElementById('spaceTabDetailsBtn');
+  const barBtn = document.getElementById('spaceTabBaricentroBtn');
+  if(details) details.classList.toggle('hidden', isBar);
+  if(panel) panel.classList.toggle('hidden', !isBar);
+  if(detailsBtn){
+    detailsBtn.classList.toggle('is-active', !isBar);
+    detailsBtn.setAttribute('aria-selected', String(!isBar));
+  }
+  if(barBtn){
+    barBtn.classList.toggle('is-active', isBar);
+    barBtn.setAttribute('aria-selected', String(isBar));
+  }
+  if(!isBar){
+    if(baricentroViewerOpen) closeBaricentroViewer();
+    return;
+  }
+  const cid = (document.getElementById('spaceConnId') || {}).value;
+  const pg = getCurrentPage();
+  const c = pg && (pg.connections || []).find(x => x.id === cid);
+  if(c){
+    renderSpaceBaricentroInfo(c);
+    baricentroSyncNow();
+  }
 }
 
 function closeBaricentroViewer(){
@@ -10796,7 +10836,7 @@ function closeBaricentroViewer(){
   if(btn) btn.textContent = 'Apri modello 3D';
 }
 
-async function openBaricentroModel(){
+async function openBaricentroModel(force){
   const cid = (document.getElementById('spaceConnId') || {}).value;
   const pg = getCurrentPage();
   const c = pg && (pg.connections || []).find(x=>x.id === cid);
@@ -10809,6 +10849,7 @@ async function openBaricentroModel(){
     return;
   }
   if(baricentroViewerOpen && baricentroViewerConnId === cid){
+    if(force === true) return;
     closeBaricentroViewer();
     return;
   }

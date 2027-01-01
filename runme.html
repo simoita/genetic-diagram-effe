@@ -18,7 +18,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
 <script defer src="baricentro-cloud-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20270101a">
+<link rel="stylesheet" href="styles.css?v=20270102a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -223,6 +223,11 @@
 <form id="spaceForm" onsubmit="saveSpaceForm(event)">
 <input type="hidden" id="spaceConnId">
 <div class="modal-form-body">
+<div class="space-modal-tabs" role="tablist" aria-label="Scheda parte">
+  <button type="button" class="space-modal-tab is-active" id="spaceTabDetailsBtn" role="tab" aria-selected="true" aria-controls="spaceTabDetails" onclick="switchSpaceModalTab('details')">Dati parte</button>
+  <button type="button" class="space-modal-tab" id="spaceTabBaricentroBtn" role="tab" aria-selected="false" aria-controls="spaceTabBaricentro" onclick="switchSpaceModalTab('baricentro')">Baricentro <span id="spaceTabBaricentroBadge" class="space-modal-tab-dot hidden" aria-hidden="true"></span></button>
+</div>
+<div id="spaceTabDetails" class="space-modal-panel" role="tabpanel" aria-labelledby="spaceTabDetailsBtn">
 <div class="form-section part-summary">
   <div class="form-section-header">Percorso della parte</div>
   <div class="part-flow">
@@ -242,15 +247,6 @@
   <div class="form-section-header">Fusion 360</div>
   <div id="spaceFusionInfo" class="fusion-part-info"></div>
 </div>
-<div class="form-section hidden" id="spaceBaricentroSection">
-  <div class="form-section-header">Baricentro</div>
-  <div id="spaceBaricentroInfo" class="fusion-part-info"></div>
-  <div id="spaceBaricentroActions" class="baricentro-actions hidden">
-    <button type="button" class="btn btn-secondary btn-sm" id="spaceBaricentroOpen" onclick="openBaricentroModel()">Apri modello 3D</button>
-    <a class="btn btn-secondary btn-sm" id="spaceBaricentroDownload" target="_blank" rel="noopener">Scarica GLB</a>
-  </div>
-  <div id="spaceBaricentroViewer" class="baricentro-viewer hidden"></div>
-</div>
 <div class="form-row">
 <div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed');toggleSpaceScoreField(this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option><option value="cancelled">Annullato</option></select></div>
 <div class="form-group"><label class="label" for="spaceScore">Punteggio Strada (0–100)</label><input type="number" class="input" id="spaceScore" step="1" min="0" max="100" value="0" title="Punteggio da 0 a 100" style="font-family:monospace"></div>
@@ -263,6 +259,19 @@
   <div class="form-group"><label class="label"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" style="vertical-align:middle;margin-right:.3rem"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>5 valori personalizzati</label>
   <div class="table-input-head" aria-hidden="true"><span></span><span>Parametro</span><span>Valore</span></div>
   <div class="table-inputs" id="tableInputs"></div></div>
+</div>
+</div>
+<div id="spaceTabBaricentro" class="space-modal-panel hidden" role="tabpanel" aria-labelledby="spaceTabBaricentroBtn">
+  <div class="form-section" id="spaceBaricentroSection">
+    <div class="form-section-header">Baricentro · dati e modello 3D</div>
+    <p class="baricentro-empty" id="spaceBaricentroEmpty">Nessun dato Baricentro per questa parte. In Baricentro apri la macchina e premi “Carica su diagramma”; qui compaiono massa, peso, baricentro, riferimento STEM e il modello 3D.</p>
+    <div id="spaceBaricentroInfo" class="fusion-part-info"></div>
+    <div id="spaceBaricentroActions" class="baricentro-actions hidden">
+      <button type="button" class="btn btn-secondary btn-sm" id="spaceBaricentroOpen" onclick="openBaricentroModel()">Apri modello 3D</button>
+      <a class="btn btn-secondary btn-sm" id="spaceBaricentroDownload" target="_blank" rel="noopener">Scarica GLB</a>
+    </div>
+    <div id="spaceBaricentroViewer" class="baricentro-viewer hidden"></div>
+  </div>
 </div>
 </div>
 <div class="modal-actions">
@@ -661,6 +670,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20270101a"></script>
+<script defer src="app.js?v=20270102a"></script>
 </body>
 </html>
