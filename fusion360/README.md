@@ -9,7 +9,8 @@ Add-in Fusion 360 che collega direttamente il diagramma condiviso all'app web.
 - legge i valori da Fusion e li riscrive nel diagramma (cloud o file);
 - collega i **file delle varianti** e li inserisce nel modello (STEP, IGES, SAT, SMT, F3D, DXF);
 - collega il **modello Fusion attivo** alla parte del diagramma: nomi sincronizzati e dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) salvati sulla parte;
-- esporta un CSV con tutte le varianti e i loro 5 parametri, e un CSV con i dati Fusion.
+- esporta un CSV con tutte le varianti e i loro 5 parametri, e un CSV con i dati Fusion;
+- **invia il modello Fusion attivo in STEP al cloud di Baricentro** (scheda **Baricentro**), collegato alla parte del diagramma selezionata.
 
 ## File sul sito
 
@@ -96,6 +97,18 @@ Nota: Fusion non accetta spazi o caratteri speciali nei nomi dei parametri.
 L'add-in converte ad esempio `Parametro A` in `Parametro_A` e mostra il nome reale
 nella colonna **In Fusion**.
 
+## Baricentro: invio STEP da Fusion
+
+La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano.
+
+1. In Baricentro (pulsante **Cloud**) crea la struttura Appwrite con **Crea struttura e collega**. Servono Endpoint, Project ID e una chiave API Appwrite con permessi Database/Storage.
+2. Nella palette Cascade Bridge apri **Baricentro**, incolla Endpoint, Project ID e la stessa chiave API, Database `baricentro` e Bucket `baricentro-files`, poi premi **Salva e prova collegamento**.
+3. In Fusion apri il modello, seleziona nel diagramma la parte da collegare (facoltativo ma consigliato) e premi **Invia STEP a Baricentro**.
+
+L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro importa la macchina da solo entro circa 10 secondi (controlla il cloud ogni 10 secondi): compare tra le macchine con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
+
+Il file STEP esportato temporaneamente viene cancellato dopo l'invio. Limite: 50 MB per file (Appwrite Free).
+
 ## Unità
 
 In Impostazioni scegli l'unità con cui il diagramma esprime i valori (`mm` predefinita).
@@ -106,7 +119,7 @@ o riferimenti a parametri esistenti (es. `Larghezza / 2`).
 ## File e cartella dati
 
 Impostazioni, cache e CSV sono in `C:\Users\<utente>\CascadeBridge`
-(macOS: `~/CascadeBridge`). La palette ha **Apri cartella dati**.
+(macOS: `~/CascadeBridge`). La palette ha **Apri cartella dati**. La chiave API Appwrite per Baricentro resta in `settings.json` su questo PC: non è pubblica e non va condivisa.
 
 ## Problemi comuni
 

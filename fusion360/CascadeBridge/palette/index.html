@@ -169,6 +169,7 @@
   <button class="tab active" data-tab="params">Parametri</button>
   <button class="tab" data-tab="diagram">Diagramma</button>
   <button class="tab" data-tab="files">File</button>
+  <button class="tab" data-tab="baricentro">Baricentro</button>
   <button class="tab" data-tab="settings">Impostazioni</button>
 </nav>
 
@@ -178,6 +179,7 @@
   <section id="tab-params" class="active"></section>
   <section id="tab-diagram"></section>
   <section id="tab-files"></section>
+  <section id="tab-baricentro"></section>
   <section id="tab-settings"></section>
 </main>
 
@@ -401,6 +403,7 @@
     renderParams();
     renderDiagram();
     renderFiles();
+    renderBaricentro();
     renderSettings();
   }
 
@@ -481,6 +484,7 @@
       '<button data-action="applyFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Solo Fusion</button>' +
       '<button data-action="readFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Da Fusion al diagramma</button>' +
       '<button class="ghost" data-action="refreshNames"' + (ui.hasDesign ? '' : ' disabled') + '>Riallinea nomi</button>' +
+      '<button class="ghost" data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + ' title="Esporta il modello attivo in STEP e lo carica nel cloud di Baricentro">Invia STEP a Baricentro</button>' +
       '</div></div>' +
 
       '<div class="card">' +
@@ -573,6 +577,7 @@
       (linked ? 'Ricollega modello Fusion attivo' : 'Collega modello Fusion attivo') + '</button>' +
       '<button data-action="syncFusion"' + (ui.hasDesign && linked ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
       '<button data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
+      '<button data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + '>Invia STEP a Baricentro</button>' +
       '</div>' +
       '<p class="hint">Collegando il file Fusion aperto il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. Il collegamento resta salvato anche quando Fusion o il diagramma sono chiusi: alla riapertura del file la sincronizzazione riprende da sola. Il collegamento è legato a questo specifico file: se fai “Salva con nome”, il nuovo file non resta collegato alla parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
       '</div>';
@@ -617,6 +622,36 @@
       '<div class="actions"><button data-action="exportVariants">Esporta elenco CSV</button>' +
       '<button data-action="exportFusionData">Esporta dati Fusion CSV</button>' +
       '<button data-action="openDataFolder">Apri cartella dati</button></div>' +
+      '</div>';
+  }
+
+  function renderBaricentro() {
+    var host = document.getElementById('tab-baricentro');
+    if (!host || !ui) return;
+    var b = ui.baricentro || {};
+    var part = ui.selectedPart;
+    host.innerHTML =
+      '<div class="card">' +
+      '<h2>Invia STEP a Baricentro</h2>' +
+      '<div class="kv"><span>Modello Fusion attivo</span><b>' + esc(ui.hasDesign ? ui.designName : 'nessuno') + '</b></div>' +
+      '<div class="kv"><span>Parte del diagramma</span><b>' + esc(part ? (part.file || part.title) : (ui.designName || '—')) + '</b></div>' +
+      '<div class="kv"><span>Collegamento Baricentro</span><b class="' + (b.configured ? 'link-on' : 'link-off') + '">' + (b.configured ? 'Configurato' : 'Da configurare') + '</b></div>' +
+      (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
+      '<div class="actions"><button class="primary" data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
+      '<p class="hint">Esporta il modello Fusion attivo in STEP e lo carica nel cloud di Baricentro. Se hai selezionato una parte del diagramma, nome, ID parte e pagina partono con lo STEP: in Baricentro la macchina arriva da sola (entro circa 10 secondi) e già collegata alla parte giusta. Da lì assegni i materiali e premi “Carica su diagramma”.</p>' +
+      (ui.hasDesign ? '' : '<p class="hint">Apri un modello Fusion per inviare lo STEP.</p>') +
+      '</div>' +
+      '<div class="card">' +
+      '<h2>Collegamento Appwrite</h2>' +
+      '<div class="settings-grid">' +
+      '<label class="field wide"><span>Endpoint Appwrite</span><input type="text" id="setBarEndpoint" value="' + esc(b.endpoint || '') + '" placeholder="https://fra.cloud.appwrite.io/v1" spellcheck="false"></label>' +
+      '<label class="field"><span>Project ID</span><input type="text" id="setBarProject" value="' + esc(b.projectId || '') + '" spellcheck="false"></label>' +
+      '<label class="field"><span>Database ID</span><input type="text" id="setBarDb" value="' + esc(b.databaseId || 'baricentro') + '" spellcheck="false"></label>' +
+      '<label class="field wide"><span>Chiave API (segreta, resta su questo PC)</span><input type="password" id="setBarKey" value="' + esc(b.apiKey || '') + '" spellcheck="false"></label>' +
+      '<label class="field"><span>Bucket ID</span><input type="text" id="setBarBucket" value="' + esc(b.bucketId || 'baricentro-files') + '" spellcheck="false"></label>' +
+      '</div>' +
+      '<div class="actions"><button class="primary" data-action="saveBaricentroSettings">Salva e prova collegamento</button><button data-action="testBaricentro">Prova collegamento</button></div>' +
+      '<p class="hint">Gli stessi tre valori (Endpoint, Project ID, chiave API) si inseriscono in Baricentro → Cloud. La struttura (database, tabelle, bucket) va creata una volta da Baricentro con “Crea struttura e collega”. La chiave resta solo su questo PC e nel browser di Baricentro: non è pubblica.</p>' +
       '</div>';
   }
 
@@ -718,6 +753,19 @@
           unit: document.getElementById('setUnit').value,
           autoRename: document.getElementById('setAutoRename').checked,
           autoRefresh: document.getElementById('setAutoRefresh').checked
+        }
+      });
+      return;
+    }
+
+    if (action === 'saveBaricentroSettings') {
+      send('saveBaricentroSettings', {
+        baricentro: {
+          endpoint: document.getElementById('setBarEndpoint').value,
+          projectId: document.getElementById('setBarProject').value,
+          apiKey: document.getElementById('setBarKey').value,
+          databaseId: document.getElementById('setBarDb').value,
+          bucketId: document.getElementById('setBarBucket').value
         }
       });
       return;

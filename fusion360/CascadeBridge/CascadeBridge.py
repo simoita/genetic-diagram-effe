@@ -20,6 +20,7 @@ import adsk.core
 import adsk.fusion
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -32,6 +33,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 # --------------------------------------------------------------------------
 # Costanti
@@ -73,7 +75,14 @@ DEFAULT_SETTINGS = {
     'auto_refresh': True,
     'variant_files': {},
     'last_page_id': '',
-    'last_part_id': ''
+    'last_part_id': '',
+    'baricentro_endpoint': '',
+    'baricentro_project': '',
+    'baricentro_key': '',
+    'baricentro_db': 'baricentro',
+    'baricentro_bucket': 'baricentro-files',
+    'baricentro_last_sent': '',
+    'baricentro_last_name': ''
 }
 
 _handlers = []
@@ -181,6 +190,17 @@ def _load_settings():
         data['supabase_key'] = DEFAULT_SUPABASE_KEY
     if not isinstance(data.get('diagram_id'), str) or not data.get('diagram_id'):
         data['diagram_id'] = DEFAULT_DIAGRAM_ID
+    for key, fallback in (
+        ('baricentro_endpoint', ''),
+        ('baricentro_project', ''),
+        ('baricentro_key', ''),
+        ('baricentro_db', 'baricentro'),
+        ('baricentro_bucket', 'baricentro-files'),
+        ('baricentro_last_sent', ''),
+        ('baricentro_last_name', ''),
+    ):
+        if not str(data.get(key) or '').strip():
+            data[key] = fallback
     _settings = data
 
 
@@ -302,6 +322,242 @@ def _patch_cloud_row(state, expected_updated_at, name):
     if not rows:
         return None
     return rows[0]
+
+
+# --------------------------------------------------------------------------
+# Baricentro: caricamento STEP diretto su Appwrite Cloud
+# --------------------------------------------------------------------------
+
+def _baricentro_settings():
+    return {
+        'endpoint': str(_settings.get('baricentro_endpoint') or '').strip().rstrip('/'),
+        'project': str(_settings.get('baricentro_project') or '').strip(),
+        'key': str(_settings.get('baricentro_key') or '').strip(),
+        'db': str(_settings.get('baricentro_db') or 'baricentro').strip() or 'baricentro',
+        'bucket': str(_settings.get('baricentro_bucket') or 'baricentro-files').strip() or 'baricentro-files',
+    }
+
+
+def _baricentro_ready():
+    cfg = _baricentro_settings()
+    return bool(cfg['endpoint'] and cfg['project'] and cfg['key'])
+
+
+def _baricentro_request(method, path, body=None, timeout=60):
+    cfg = _baricentro_settings()
+    if not (cfg['endpoint'] and cfg['project'] and cfg['key']):
+        raise RuntimeError('Baricentro non configurato: inserisci Endpoint, Project ID e chiave API nella scheda Baricentro.')
+    url = cfg['endpoint'] + path
+    data = None
+    headers = {
+        'X-Appwrite-Project': cfg['project'],
+        'X-Appwrite-Key': cfg['key'],
+        'Accept': 'application/json',
+    }
+    if body is not None:
+        data = _json_safe_dumps(body).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    request = urllib.request.Request(url, data=data, method=method)
+    for name, value in headers.items():
+        request.add_header(name, value)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode('utf-8')
+    except urllib.error.HTTPError as exc:
+        detail = ''
+        try:
+            payload = json.loads(exc.read().decode('utf-8'))
+            detail = payload.get('message') or ''
+        except Exception:
+            pass
+        if exc.code in (401, 403):
+            raise RuntimeError('Appwrite: chiave API o Project ID non validi (HTTP {}).'.format(exc.code))
+        if exc.code == 404:
+            raise RuntimeError('Baricentro: struttura cloud non trovata. Apri Baricentro > Cloud > Crea struttura e collega.')
+        raise RuntimeError('Appwrite HTTP {}: {}'.format(exc.code, detail or exc.reason))
+    except urllib.error.URLError as exc:
+        raise RuntimeError('Connessione ad Appwrite non riuscita: {}'.format(exc.reason))
+    if not raw.strip():
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def _baricentro_test():
+    cfg = _baricentro_settings()
+    path = '/tablesdb/{}/tables/machines/rows?queries%5B%5D={}'.format(
+        urllib.parse.quote(cfg['db'], safe=''),
+        urllib.parse.quote('limit(1)', safe=''),
+    )
+    _baricentro_request('GET', path)
+    return True
+
+
+def _baricentro_upload_step(file_path, file_id, file_name):
+    cfg = _baricentro_settings()
+    boundary = '----CascadeBridge' + uuid.uuid4().hex
+    with io.open(file_path, 'rb') as handle:
+        content = handle.read()
+    parts = []
+
+    def add_field(name, value):
+        parts.append(('--' + boundary + '\r\n').encode('utf-8'))
+        parts.append(('Content-Disposition: form-data; name="{}"\r\n\r\n'.format(name)).encode('utf-8'))
+        parts.append(str(value).encode('utf-8'))
+        parts.append(b'\r\n')
+
+    add_field('fileId', file_id)
+    add_field('permissions[]', '[]')
+    parts.append(('--' + boundary + '\r\n').encode('utf-8'))
+    safe_name = re.sub(r'[^A-Za-z0-9._ -]+', '_', str(file_name or 'parte.step')).strip() or 'parte.step'
+    parts.append(('Content-Disposition: form-data; name="file"; filename="{}"\r\n'.format(safe_name)).encode('utf-8'))
+    parts.append(b'Content-Type: application/step\r\n\r\n')
+    parts.append(content)
+    parts.append(b'\r\n')
+    parts.append(('--' + boundary + '--\r\n').encode('utf-8'))
+    body = b''.join(parts)
+    url = cfg['endpoint'] + '/storage/buckets/{}/files'.format(urllib.parse.quote(cfg['bucket'], safe=''))
+    request = urllib.request.Request(url, data=body, method='POST')
+    request.add_header('X-Appwrite-Project', cfg['project'])
+    request.add_header('X-Appwrite-Key', cfg['key'])
+    request.add_header('Content-Type', 'multipart/form-data; boundary=' + boundary)
+    request.add_header('Accept', 'application/json')
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            raw = response.read().decode('utf-8')
+    except urllib.error.HTTPError as exc:
+        detail = ''
+        try:
+            payload = json.loads(exc.read().decode('utf-8'))
+            detail = payload.get('message') or ''
+        except Exception:
+            pass
+        raise RuntimeError('Caricamento STEP non riuscito (HTTP {}): {}'.format(exc.code, detail or exc.reason))
+    except urllib.error.URLError as exc:
+        raise RuntimeError('Connessione ad Appwrite non riuscita: {}'.format(exc.reason))
+    if not raw.strip():
+        return {}
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
+
+
+def _baricentro_delete_file(file_id):
+    cfg = _baricentro_settings()
+    try:
+        path = '/storage/buckets/{}/files/{}'.format(
+            urllib.parse.quote(cfg['bucket'], safe=''),
+            urllib.parse.quote(file_id, safe=''),
+        )
+        _baricentro_request('DELETE', path)
+    except Exception:
+        pass
+
+
+def _export_active_design_step(destination):
+    design = _get_design()
+    manager = design.exportManager
+    options = manager.createSTEPExportOptions(destination)
+    manager.execute(options)
+    if not os.path.isfile(destination) or os.path.getsize(destination) < 20:
+        raise RuntimeError('Fusion non ha creato il file STEP: esportazione non riuscita.')
+    return destination
+
+
+def _baricentro_send_step():
+    if not _baricentro_ready():
+        raise RuntimeError('Baricentro non configurato: apri la scheda Baricentro e inserisci Endpoint, Project ID e chiave API.')
+    design = _get_design()
+    doc = _active_document()
+    info = _document_info(doc)
+    doc_name = info.get('name') or _design_name(design) or 'Parte'
+    part_name = doc_name
+    part_id = ''
+    page_id = ''
+    state = _bridge.get('state') if _bridge else None
+    if _valid_state(state):
+        _ensure_selection()
+        page = _find_page(state, _selected_page)
+        conn = _find_conn(page, _selected_part)
+        if conn is not None:
+            part_name = _part_name(conn) or doc_name
+            part_id = str(conn.get('id') or '')
+            page_id = str(page.get('id') or '') if page else ''
+    _ensure_dirs()
+    export_path = os.path.join(EXPORT_DIR, 'baricentro_{}.step'.format(time.strftime('%Y%m%d_%H%M%S')))
+    _log('Esporto STEP per Baricentro: {}'.format(part_name))
+    _export_active_design_step(export_path)
+    try:
+        size = os.path.getsize(export_path)
+        if size > 50 * 1024 * 1024:
+            raise RuntimeError('Lo STEP supera 50 MB (limite Appwrite Free): {:.1f} MB.'.format(size / 1048576.0))
+        with io.open(export_path, 'rb') as handle:
+            raw = handle.read()
+        step_sha = hashlib.sha256(raw).hexdigest()
+        cfg = _baricentro_settings()
+        stamp_id = uuid.uuid4().hex[:24]
+        step_file_id = 'step-' + stamp_id
+        row_id = 'fusion-' + stamp_id
+        step_name = part_name if re.search(r'\.(step|stp)$', part_name, re.I) else (part_name + '.step')
+        _baricentro_upload_step(export_path, step_file_id, step_name)
+        now = _now_iso()
+        notes = 'Importata da Fusion 360'
+        if doc_name and doc_name != part_name:
+            notes += ' · ' + doc_name
+        meta = {
+            'id': row_id,
+            'name': part_name,
+            'fileName': step_name,
+            'fileSize': size,
+            'source': 'fusion',
+            'category': 'stem',
+            'hidden': False,
+            'notes': notes,
+            'partId': part_id,
+            'pageId': page_id,
+            'diagramPart': part_name,
+            'fusionDocId': info.get('id') or '',
+            'fusionName': doc_name,
+            'stem': {},
+            'aero': None,
+            'assignments': {}
+        }
+        data = {
+            'key': row_id,
+            'name': part_name,
+            'source': 'fusion',
+            'status': 'inbox',
+            'partId': part_id,
+            'pageId': page_id,
+            'stepFileId': step_file_id,
+            'stepName': step_name,
+            'stepSha': step_sha,
+            'fusionDocId': info.get('id') or '',
+            'fusionName': doc_name,
+            'meta': _json_safe_dumps(meta),
+            'createdAt': now,
+            'updatedAt': now,
+        }
+        path = '/tablesdb/{}/tables/machines/rows'.format(urllib.parse.quote(cfg['db'], safe=''))
+        try:
+            _baricentro_request('POST', path, {'rowId': row_id, 'data': data})
+        except Exception:
+            _baricentro_delete_file(step_file_id)
+            raise
+        _settings['baricentro_last_sent'] = now
+        _settings['baricentro_last_name'] = part_name
+        _save_settings()
+        _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
+        return {'name': part_name, 'size': size, 'rowId': row_id}
+    finally:
+        try:
+            if os.path.isfile(export_path):
+                os.remove(export_path)
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------------------
@@ -1786,6 +2042,7 @@ def _ui_state():
     state = _bridge.get('state') if _bridge else None
     valid = _valid_state(state)
     url, key, diagram_id = _cloud_settings()
+    bcfg = _baricentro_settings()
     payload = {
         'ok': True,
         'hasBridge': valid,
@@ -1796,6 +2053,16 @@ def _ui_state():
         'cloudConfigured': bool(url and key),
         'projectDir': _settings.get('project_dir') or '',
         'dataFolder': DATA_DIR,
+        'baricentro': {
+            'configured': _baricentro_ready(),
+            'endpoint': bcfg['endpoint'],
+            'projectId': bcfg['project'],
+            'apiKey': bcfg['key'],
+            'databaseId': bcfg['db'],
+            'bucketId': bcfg['bucket'],
+            'lastSent': _settings.get('baricentro_last_sent') or '',
+            'lastName': _settings.get('baricentro_last_name') or '',
+        },
         'settings': {
             'projectDir': _settings.get('project_dir') or '',
             'supabaseUrl': (url or ''),
@@ -2008,6 +2275,29 @@ def _handle_action(action, payload):
             except Exception:
                 pass
         return _flash('success', 'Impostazioni salvate.')
+
+    if action == 'saveBaricentroSettings':
+        data = payload.get('baricentro') if isinstance(payload.get('baricentro'), dict) else payload
+        _settings['baricentro_endpoint'] = str(data.get('endpoint') or '').strip().rstrip('/')
+        _settings['baricentro_project'] = str(data.get('projectId') or '').strip()
+        _settings['baricentro_key'] = str(data.get('apiKey') or '').strip()
+        _settings['baricentro_db'] = str(data.get('databaseId') or 'baricentro').strip() or 'baricentro'
+        _settings['baricentro_bucket'] = str(data.get('bucketId') or 'baricentro-files').strip() or 'baricentro-files'
+        _save_settings()
+        try:
+            _baricentro_test()
+        except Exception as exc:
+            return _flash('warn', 'Impostazioni Baricentro salvate, ma il collegamento non risponde: {}'.format(exc))
+        return _flash('success', 'Impostazioni Baricentro salvate: collegamento riuscito.')
+
+    if action == 'testBaricentro':
+        _baricentro_test()
+        return _flash('success', 'Collegamento a Baricentro riuscito.')
+
+    if action == 'sendToBaricentro':
+        result = _baricentro_send_step()
+        kb = max(1, int(round(result['size'] / 1024.0)))
+        return _flash('success', 'STEP inviato a Baricentro: «{}» ({} KB). In Baricentro arriva da solo entro pochi secondi.'.format(result['name'], kb))
 
     if action == 'pickProjectFolder':
         folder = _pick_folder('Scegli la cartella del progetto Diagramma Cascata')
