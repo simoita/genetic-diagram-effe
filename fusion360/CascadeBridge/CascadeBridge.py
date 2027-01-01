@@ -387,9 +387,10 @@ def _baricentro_request(method, path, body=None, timeout=60):
 
 def _baricentro_test():
     cfg = _baricentro_settings()
+    query = urllib.parse.quote(json.dumps({'method': 'limit', 'values': [1]}), safe='')
     path = '/tablesdb/{}/tables/machines/rows?queries%5B%5D={}'.format(
         urllib.parse.quote(cfg['db'], safe=''),
-        urllib.parse.quote('limit(1)', safe=''),
+        query,
     )
     _baricentro_request('GET', path)
     return True
@@ -409,7 +410,6 @@ def _baricentro_upload_step(file_path, file_id, file_name):
         parts.append(b'\r\n')
 
     add_field('fileId', file_id)
-    add_field('permissions[]', '[]')
     parts.append(('--' + boundary + '\r\n').encode('utf-8'))
     safe_name = re.sub(r'[^A-Za-z0-9._ -]+', '_', str(file_name or 'parte.step')).strip() or 'parte.step'
     parts.append(('Content-Disposition: form-data; name="file"; filename="{}"\r\n'.format(safe_name)).encode('utf-8'))
@@ -492,8 +492,8 @@ def _baricentro_send_step():
     _export_active_design_step(export_path)
     try:
         size = os.path.getsize(export_path)
-        if size > 50 * 1024 * 1024:
-            raise RuntimeError('Lo STEP supera 50 MB (limite Appwrite Free): {:.1f} MB.'.format(size / 1048576.0))
+        if size > 50000000:
+            raise RuntimeError('Lo STEP supera 50 MB (limite Appwrite Free): {:.1f} MB.'.format(size / 1000000.0))
         with io.open(export_path, 'rb') as handle:
             raw = handle.read()
         step_sha = hashlib.sha256(raw).hexdigest()
