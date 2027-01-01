@@ -1,0 +1,13 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Baricentro",
+  "description": {
+    "": "Baricentro STEP: esporta il modello Fusion attivo in STEP e lo invia al software Baricentro (massa, peso, baricentro)."
+  },
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "version": "1.0.0",
+  "runOnStartup": false,
+  "id": "BaricentroStepAddIn"
+}

@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Baricentro STEP</title>
+<style>
+  :root {
+    --bg: #0f1522;
+    --panel: #161f31;
+    --panel-2: #1c2740;
+    --border: #2a3a59;
+    --text: #e7eefc;
+    --dim: #a8b9d4;
+    --muted: #6f83a6;
+    --accent: #22c55e;
+    --warn: #eab308;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 12px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, #16223a, #121a2b);
+  }
+  .title-row { display: flex; align-items: center; gap: 8px; }
+  .logo {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--accent), #0ea5e9);
+    display: grid; place-items: center; color: #04170c; font-weight: 900; font-size: 12px;
+  }
+  h1 { font-size: 13px; margin: 0; letter-spacing: .2px; }
+  .pill {
+    font-size: 9px; text-transform: uppercase; letter-spacing: .5px;
+    padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border);
+    color: var(--dim); white-space: nowrap; margin-left: auto;
+  }
+  .pill.on { color: #86efac; border-color: #1f6b3a; background: rgba(34,197,94,.08); }
+  main { padding: 10px 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .card h2 {
+    font-size: 10px; text-transform: uppercase; letter-spacing: .6px;
+    color: var(--dim); margin: 0 0 8px 0;
+  }
+  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  .kv span { color: var(--muted); }
+  .kv b { font-weight: 600; text-align: right; word-break: break-word; }
+  label.field { display: block; margin-bottom: 8px; }
+  label.field span { display: block; color: var(--muted); font-size: 10px; margin-bottom: 3px; }
+  input {
+    width: 100%; font: inherit; color: var(--text);
+    background: #0d1422; border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px;
+  }
+  input:focus { outline: none; border-color: #3f5a85; }
+  button {
+    font: inherit; cursor: pointer; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; line-height: 1.2;
+  }
+  button:hover { border-color: #3f5a85; background: #22304d; }
+  button.primary {
+    width: 100%; background: var(--accent); color: #04170c;
+    border-color: #16a34a; font-weight: 700; padding: 9px 10px;
+  }
+  button.primary:hover { background: #2dd46b; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 6px; }
+  .row input { flex: 1; }
+  .hint { color: var(--muted); font-size: 10px; margin: 6px 0 0 0; }
+  .flash {
+    display: none; border-radius: 6px; padding: 7px 9px; font-size: 11px;
+    border: 1px solid var(--border);
+  }
+  .flash.show { display: block; }
+  .flash.ok { color: #bbf7d0; border-color: #1f6b3a; background: rgba(34,197,94,.1); }
+  .flash.error { color: #fecaca; border-color: #7f1d1d; background: rgba(239,68,68,.1); }
+  .log { margin-top: 6px; border-top: 1px solid var(--border); padding-top: 5px; }
+  .log-line { font-size: 9.5px; color: var(--muted); display: flex; gap: 6px; }
+  .log-line.error { color: #fca5a5; }
+  footer {
+    margin-top: auto; padding: 5px 10px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 9px;
+  }
+  body.busy { opacity: .65; pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-row">
+    <div class="logo">B</div>
+    <h1>Baricentro STEP</h1>
+    <span id="statusPill" class="pill">—</span>
+  </div>
+</header>
+<main>
+  <div id="flash" class="flash"></div>
+
+  <div class="card">
+    <h2>Modello attivo</h2>
+    <div class="kv"><span>Documento Fusion</span><b id="docName">—</b></div>
+    <label class="field" style="margin-top:8px">
+      <span>Nome in Baricentro (lascia vuoto per usare il nome del documento)</span>
+      <input type="text" id="nameInput" spellcheck="false" autocomplete="off">
+    </label>
+  </div>
+
+  <div class="card">
+    <h2>Accesso Baricentro</h2>
+    <label class="field">
+      <span>Password (resta solo su questo PC)</span>
+      <input type="password" id="passwordInput" autocomplete="off" spellcheck="false" placeholder="Password">
+    </label>
+    <div class="row">
+      <button id="saveButton" type="button">Salva password</button>
+    </div>
+    <p class="hint" id="authHint">Inserisci la password una volta: la sessione si rinnova da sola.</p>
+  </div>
+
+  <div class="card">
+    <h2>Invia STEP</h2>
+    <button id="sendButton" class="primary" type="button">Invia STEP a Baricentro</button>
+    <p class="hint">Esporta il modello Fusion attivo in STEP e lo carica nel cloud di Baricentro. Baricentro lo importa da solo entro circa 10 secondi e calcola massa, peso e baricentro.</p>
+    <div class="kv" style="margin-top:8px"><span>Ultimo invio</span><b id="lastSent">—</b></div>
+  </div>
+
+  <div class="card">
+    <h2>Registro</h2>
+    <div id="log" class="log"></div>
+  </div>
+</main>
+<footer id="footer">Baricentro STEP · add-in Fusion 360</footer>
+
+<script>
+(function () {
+  var ui = null;
+  var busy = false;
+  var pendingSend = [];
+  var adskAttempts = 0;
+  var adskTimer = null;
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+  }
+
+  function adskReady() {
+    return !!(window.adsk && typeof window.adsk.fusionSendData === 'function');
+  }
+
+  function sendNow(action, payload) {
+    try {
+      var result = window.adsk.fusionSendData(action, JSON.stringify(payload || {}));
+      if (result && typeof result.then === 'function') result.then(null, function () {});
+    } catch (err) {
+      showFlash('error', 'Comunicazione con Fusion non riuscita: ' + err);
+      setBusy(false);
+    }
+  }
+
+  function send(action, payload) {
+    if (adskReady()) sendNow(action, payload);
+    else pendingSend.push({ action: action, payload: payload });
+  }
+
+  function setBusy(value) {
+    busy = value;
+    document.body.classList.toggle('busy', !!value);
+  }
+
+  function showFlash(level, text) {
+    var el = document.getElementById('flash');
+    if (!text) { el.className = 'flash'; el.textContent = ''; return; }
+    el.className = 'flash show ' + (level === 'ok' ? 'ok' : 'error');
+    el.textContent = text;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function render() {
+    if (!ui) return;
+    var pill = document.getElementById('statusPill');
+    pill.textContent = ui.configured ? 'Collegato' : 'Da configurare';
+    pill.className = 'pill' + (ui.configured ? ' on' : '');
+    document.getElementById('docName').textContent = ui.hasDesign ? (ui.docName || 'Senza nome') : 'Nessun modello aperto';
+    document.getElementById('lastSent').textContent = ui.lastSent
+      ? formatDate(ui.lastSent) + (ui.lastName ? ' · ' + ui.lastName : '') + (ui.lastSize ? ' · ' + Math.max(1, Math.round(ui.lastSize / 1024)) + ' KB' : '')
+      : '—';
+    document.getElementById('sendButton').disabled = !ui.hasDesign || busy;
+    document.getElementById('passwordInput').placeholder = ui.configured ? 'Password salvata (lascia vuoto per tenerla)' : 'Password';
+    document.getElementById('authHint').textContent = ui.configured
+      ? 'Password salvata su questo PC. Per cambiarla scrivila e premi Salva password.'
+      : 'Inserisci la password una volta: resta salvata su questo PC.';
+    var log = document.getElementById('log');
+    var lines = ui.messages || [];
+    log.innerHTML = lines.length
+      ? lines.map(function (m) {
+          return '<div class="log-line' + (m.level === 'error' ? ' error' : '') + '"><span>' + esc(m.time) + '</span><span>' + esc(m.text) + '</span></div>';
+        }).join('')
+      : '<div class="log-line"><span>Nessun evento.</span></div>';
+  }
+
+  function applyState(state) {
+    ui = state || {};
+    setBusy(false);
+    render();
+    if (state && state.flash && state.flash.text) {
+      showFlash(state.flash.level === 'ok' ? 'ok' : 'error', state.flash.text);
+    }
+  }
+
+  window.fusionJavaScriptHandler = {
+    handle: function (action, data) {
+      try {
+        if (action === 'state') applyState(JSON.parse(data));
+      } catch (err) {
+        showFlash('error', 'Risposta non valida da Fusion: ' + err);
+      }
+      return 'OK';
+    }
+  };
+
+  document.getElementById('saveButton').addEventListener('click', function () {
+    var password = document.getElementById('passwordInput').value;
+    showFlash('', '');
+    setBusy(true);
+    send('savePassword', { password: password });
+    document.getElementById('passwordInput').value = '';
+  });
+
+  document.getElementById('sendButton').addEventListener('click', function () {
+    var password = document.getElementById('passwordInput').value;
+    var name = document.getElementById('nameInput').value;
+    showFlash('', '');
+    setBusy(true);
+    send('send', { name: name, password: password });
+    document.getElementById('passwordInput').value = '';
+  });
+
+  function waitForFusion() {
+    adskTimer = null;
+    if (!adskReady()) {
+      adskAttempts += 1;
+      if (adskAttempts >= 100) {
+        setBusy(false);
+        showFlash('error', 'Questa palette va aperta dentro Fusion 360 (Add-in > Baricentro STEP).');
+        return;
+      }
+      adskTimer = setTimeout(waitForFusion, 100);
+      return;
+    }
+    sendNow('ready', {});
+    while (pendingSend.length) {
+      var item = pendingSend.shift();
+      sendNow(item.action, item.payload);
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', function () { waitForFusion(); });
+})();
+</script>
+</body>
+</html>

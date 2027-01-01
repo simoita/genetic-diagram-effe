@@ -132,3 +132,16 @@ Impostazioni, cache e CSV sono in `C:\Users\<utente>\CascadeBridge`
   **Aggiorna** e riapplica.
 - **Errore su un parametro**: il nome potrebbe essere già usato da un altro parametro
   del modello. Controlla la colonna **In Fusion** e il messaggio nella palette.
+
+## Add-in Baricentro STEP
+
+Per inviare lo STEP direttamente a Baricentro (massa, peso, baricentro) c'è un
+add-in separato, **Baricentro STEP**. Non serve estrarre uno zip: scarica
+`installa_baricentro.bat` da
+https://simoita.github.io/genetic-diagram-effe/fusion360/installa_baricentro.bat
+e aprilo con doppio clic. Il `.bat` scarica i file dell'add-in e li copia in
+`%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\BaricentroStep`.
+
+I due add-in convivono: **Cascade Bridge** collega Fusion al diagramma (parametri,
+varianti, nomi); **Baricentro STEP** carica lo STEP in Baricentro e manda anche
+`partId` e `pageId` della parte del diagramma collegata al documento Fusion.
