@@ -7,9 +7,18 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <meta name="theme-color" content="#0f172a">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+  }
+}
+</script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20261231a">
+<script defer src="baricentro-cloud-config.js"></script>
+<link rel="stylesheet" href="styles.css?v=20270101a">
 </head>
 <body>
 <!-- ===== TOOLBAR ===== -->
@@ -232,6 +241,15 @@
 <div class="form-section hidden" id="spaceFusionSection">
   <div class="form-section-header">Fusion 360</div>
   <div id="spaceFusionInfo" class="fusion-part-info"></div>
+</div>
+<div class="form-section hidden" id="spaceBaricentroSection">
+  <div class="form-section-header">Baricentro</div>
+  <div id="spaceBaricentroInfo" class="fusion-part-info"></div>
+  <div id="spaceBaricentroActions" class="baricentro-actions hidden">
+    <button type="button" class="btn btn-secondary btn-sm" id="spaceBaricentroOpen" onclick="openBaricentroModel()">Apri modello 3D</button>
+    <a class="btn btn-secondary btn-sm" id="spaceBaricentroDownload" target="_blank" rel="noopener">Scarica GLB</a>
+  </div>
+  <div id="spaceBaricentroViewer" class="baricentro-viewer hidden"></div>
 </div>
 <div class="form-row">
 <div class="form-group"><label class="label" for="spaceStatus">Stato</label><select class="input" id="spaceStatus" onchange="toggleFailReasonField('spaceFailReasonGroup', this.value==='failed');toggleSpaceScoreField(this.value==='failed')"><option value="todo">Da fare</option><option value="in-progress">In corso</option><option value="done">Fatto</option><option value="failed">Fallito</option><option value="cancelled">Annullato</option></select></div>
@@ -643,6 +661,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20261231a"></script>
+<script defer src="app.js?v=20270101a"></script>
 </body>
 </html>

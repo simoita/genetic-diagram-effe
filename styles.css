@@ -5396,3 +5396,53 @@ body {
   .compare-table tbody td { min-width: 8.5rem; }
   .compare-table tbody th { min-width: 8rem; }
 }
+/* ===== Baricentro: sezione nel modale parte ===== */
+#spaceBaricentroSection .fusion-part-info { gap: .35rem; }
+.baricentro-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+.baricentro-actions .btn { text-decoration: none; }
+.baricentro-badge {
+  display: inline-block;
+  padding: .08rem .42rem;
+  border-radius: 999px;
+  font-size: .62rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+.baricentro-badge.good { color: #86efac; background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .4); }
+.baricentro-badge.warn { color: #fde68a; background: rgba(245, 158, 11, .14); border-color: rgba(245, 158, 11, .4); }
+.baricentro-badge.bad { color: #fca5a5; background: rgba(248, 113, 113, .14); border-color: rgba(248, 113, 113, .4); }
+.baricentro-badge.neutral { color: #bfdbfe; background: rgba(96, 165, 250, .14); border-color: rgba(96, 165, 250, .35); }
+.baricentro-warnings { margin-top: .35rem; padding-top: .35rem; border-top: 1px solid #26334d; }
+.baricentro-warnings ul { margin: .2rem 0 0; padding-left: 1rem; color: #fcd34d; font-size: .66rem; line-height: 1.45; }
+.baricentro-viewer {
+  position: relative;
+  width: 100%;
+  min-height: 320px;
+  height: 320px;
+  margin-top: .55rem;
+  border: 1px solid #26334d;
+  border-radius: .6rem;
+  background: #0b1220;
+  overflow: hidden;
+}
+.baricentro-viewer-canvas { display: block; width: 100%; height: 100%; }
+.baricentro-viewer-loading { margin: 0; padding: 1rem; font-size: .7rem; color: #8aa0c2; }
+.baricentro-viewer-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  height: 100%;
+  padding: 1rem;
+  text-align: center;
+  font-size: .72rem;
+  color: #fca5a5;
+}
+.baricentro-viewer-error p { margin: 0; }
+.baricentro-viewer-error a { color: #7dd3fc; text-decoration: underline; }
+
+@media (max-width: 640px) {
+  .baricentro-viewer { height: 260px; min-height: 260px; }
+  .baricentro-actions .btn { flex: 1 1 100%; justify-content: center; }
+}

@@ -5259,6 +5259,9 @@ function openSpaceModal(cid){
   document.getElementById('spaceModalSrc').textContent=findBoxTitle(c.srcBoxId);
   document.getElementById('spaceModalTarget').textContent=findBoxTitle(c.targetBoxId);
   renderSpaceFusionInfo(c);
+  closeBaricentroViewer();
+  renderSpaceBaricentroInfo(c);
+  baricentroSyncNow();
   // I nomi sono globali e possono essere aggiunti, rimossi o riordinati:
   // mostra sempre quelli correnti e conserva i valori per posizione.
   const globalNames=getGlobalNames();
@@ -5368,7 +5371,7 @@ function editPartScore(el,cid){
   input.focus();
   input.select();
 }
-function closeSpaceModal(){ const m=document.getElementById('spaceModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
+function closeSpaceModal(){ closeBaricentroViewer(); const m=document.getElementById('spaceModal'); m.classList.remove('open'); setTimeout(()=>{ m.classList.add('hidden'); }, 200); }
 function updateTableField(cid,i,field,val){
   const c=getCurrentPage().connections.find(x=>x.id===cid);
   if(!c||!c.tableValues[i]) return;
@@ -10161,6 +10164,7 @@ window.addEventListener('resize', handleWindowResize);
 document.addEventListener('DOMContentLoaded', ()=>{
   prefillSupabaseBar();
   initAppState();
+  initBaricentroSync();
   const currentUser = getCurrentAccessUser();
   if (currentUser) {
     updateCurrentUserStorage(currentUser);
@@ -10504,3 +10508,326 @@ document.addEventListener('change', e=>{
   const sel=e.target;
   if(sel && sel.classList && sel.classList.contains('status-select') && selectMenuActive===sel) closeSelectMenu();
 }, true);
+
+// ===== BARICENTRO =====
+// Legge in sola lettura le pubblicazioni Baricentro dalla tabella Appwrite
+// `published` (nessuna chiave API) e salva il payload sulla connessione della
+// parte (`baricentroData`). Il modello GLB resta pubblico in Appwrite: nel
+// diagramma si salva solo il suo URL dentro il payload.
+const BARICENTRO_POLL_MS = 15000;
+const BARICENTRO_ROW_LIMIT = 100;
+let baricentroFetchInFlight = false;
+let baricentroPollTimer = null;
+let baricentroViewerOpen = false;
+let baricentroViewerConnId = '';
+let baricentroViewerModule = null;
+
+function getBaricentroConfig(){
+  const raw = (typeof window !== 'undefined') ? window.BARICENTRO_CLOUD : null;
+  if(!raw || typeof raw !== 'object') return null;
+  const endpoint = String(raw.endpoint || '').trim().replace(/\/+$/, '');
+  const projectId = String(raw.projectId || '').trim();
+  const databaseId = String(raw.databaseId || '').trim();
+  const publishedTable = String(raw.publishedTable || '').trim();
+  const bucketId = String(raw.bucketId || '').trim();
+  if(!endpoint || !projectId || !databaseId || !publishedTable || !bucketId) return null;
+  return { endpoint, projectId, databaseId, publishedTable, bucketId };
+}
+
+// Deve restare identica a normalizePartName di Baricentro (src/core/publish.js).
+function normalizeBaricentroName(value){
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.(step|stp)$/i, '')
+    .replace(/\s+/g, ' ');
+}
+
+function baricentroPartKeys(conn){
+  if(!conn) return [];
+  const list = [];
+  if(conn.file) list.push(conn.file);
+  if(conn.fileManual === true && conn.manualFile) list.push(conn.manualFile);
+  if(conn.fileLocked === true && conn.lockedFile) list.push(conn.lockedFile);
+  if(conn.fusionName) list.push(conn.fusionName);
+  return list.map(normalizeBaricentroName).filter(Boolean);
+}
+
+function baricentroRowMatchesPart(row, conn, pageId){
+  if(!row || !conn) return false;
+  const rowPart = String(row.partId || '').trim();
+  if(rowPart && rowPart === String(conn.id || '').trim()){
+    const rowPage = String(row.pageId || '').trim();
+    const page = String(pageId || '').trim();
+    return !rowPage || !page || rowPage === page;
+  }
+  const names = new Set(baricentroPartKeys(conn));
+  if(!names.size) return false;
+  const rowFile = normalizeBaricentroName(row.fileLower || row.file || row.name || '');
+  return Boolean(rowFile && names.has(rowFile));
+}
+
+function parseBaricentroPayload(raw){
+  if(!raw) return null;
+  if(typeof raw === 'object') return raw;
+  try{
+    const d = JSON.parse(String(raw));
+    return d && typeof d === 'object' ? d : null;
+  }catch(e){ return null; }
+}
+
+async function fetchBaricentroPublished(){
+  const cfg = getBaricentroConfig();
+  if(!cfg) return null;
+  const qs = new URLSearchParams();
+  qs.append('queries[]', JSON.stringify({ method: 'limit', values: [BARICENTRO_ROW_LIMIT] }));
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 10000);
+  try{
+    const res = await fetch(`${cfg.endpoint}/tablesdb/${cfg.databaseId}/tables/${cfg.publishedTable}/rows?${qs.toString()}`, {
+      headers: { 'X-Appwrite-Project': cfg.projectId },
+      signal: controller.signal
+    });
+    if(!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data && data.rows) ? data.rows : [];
+  }catch(e){
+    return null;
+  }finally{
+    clearTimeout(timer);
+  }
+}
+
+function parseBaricentroData(c){
+  const raw = c && c.baricentroData;
+  if(!raw) return null;
+  if(typeof raw === 'object') return raw;
+  try{
+    const d = JSON.parse(String(raw));
+    return d && typeof d === 'object' ? d : null;
+  }catch(e){ return null; }
+}
+
+function applyBaricentroUpdates(rows){
+  if(!Array.isArray(rows) || !rows.length) return false;
+  if(typeof appState === 'undefined' || !appState || !Array.isArray(appState.pages)) return false;
+  let changed = false;
+  const updatedIds = new Set();
+  appState.pages.forEach(pg=>{
+    if(!pg || !Array.isArray(pg.connections)) return;
+    pg.connections.forEach(c=>{
+      if(!c) return;
+      let best = null;
+      rows.forEach(row=>{
+        if(!baricentroRowMatchesPart(row, c, pg.id)) return;
+        if(!best || String(row.updatedAt || '').trim() > String(best.updatedAt || '').trim()) best = row;
+      });
+      if(!best) return;
+      const payload = parseBaricentroPayload(best.payload);
+      if(!payload) return;
+      const nextUpdated = String(best.updatedAt || payload.updatedAt || '');
+      const nextData = JSON.stringify(payload);
+      const prevUpdated = String(c.baricentroUpdatedAt || '');
+      const prevRowId = String(c.baricentroRowId || '');
+      const prevData = typeof c.baricentroData === 'string'
+        ? c.baricentroData
+        : (c.baricentroData ? JSON.stringify(c.baricentroData) : '');
+      if(prevUpdated === nextUpdated && prevRowId === String(best.$id || '') && prevData === nextData) return;
+      c.baricentroData = nextData;
+      c.baricentroUpdatedAt = nextUpdated;
+      c.baricentroRowId = best.$id || '';
+      changed = true;
+      updatedIds.add(c.id);
+    });
+  });
+  if(changed){
+    try{ saveAppState({ skipPrepare: true }); }catch(e){ console.warn('Salvataggio dati Baricentro non riuscito:', e); }
+    try{ renderDiagram(); }catch(e){}
+    const modal = document.getElementById('spaceModal');
+    if(modal && !modal.classList.contains('hidden')){
+      const cid = (document.getElementById('spaceConnId') || {}).value;
+      if(cid && updatedIds.has(cid)){
+        const pg = getCurrentPage();
+        const c = pg && (pg.connections || []).find(x=>x.id === cid);
+        if(c) renderSpaceBaricentroInfo(c);
+      }
+    }
+  }
+  return changed;
+}
+
+async function baricentroSyncNow(){
+  if(baricentroFetchInFlight) return;
+  if(!getBaricentroConfig()) return;
+  if(typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  baricentroFetchInFlight = true;
+  try{
+    const rows = await fetchBaricentroPublished();
+    if(rows) applyBaricentroUpdates(rows);
+  }catch(e){
+    /* errore di rete: l'app continua a funzionare, si riprova al prossimo giro */
+  }finally{
+    baricentroFetchInFlight = false;
+  }
+}
+
+function initBaricentroSync(){
+  if(!getBaricentroConfig()) return;
+  baricentroSyncNow();
+  if(baricentroPollTimer) clearInterval(baricentroPollTimer);
+  baricentroPollTimer = setInterval(baricentroSyncNow, BARICENTRO_POLL_MS);
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState === 'visible') baricentroSyncNow();
+  });
+}
+
+function formatBaricentroNumber(value, digits, suffix){
+  if(value === null || value === undefined || value === '') return '';
+  const n = Number(value);
+  if(!Number.isFinite(n)) return '';
+  const text = n.toLocaleString('it-IT', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return suffix ? `${text} ${suffix}` : text;
+}
+
+function formatBaricentroDate(iso){
+  if(!iso) return '';
+  const d = new Date(iso);
+  if(Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function renderSpaceBaricentroInfo(c){
+  const section = document.getElementById('spaceBaricentroSection');
+  const box = document.getElementById('spaceBaricentroInfo');
+  const actions = document.getElementById('spaceBaricentroActions');
+  const download = document.getElementById('spaceBaricentroDownload');
+  if(!section || !box) return;
+  const payload = parseBaricentroData(c);
+  if(!payload){
+    section.classList.add('hidden');
+    box.innerHTML = '';
+    if(actions) actions.classList.add('hidden');
+    if(download) download.removeAttribute('href');
+    return;
+  }
+  section.classList.remove('hidden');
+  const rows = [];
+  const modelText = payload.name || payload.file || '—';
+  rows.push(`<div class="fusion-part-row"><span>Modello</span><b>${escapeHtml(modelText)}</b></div>`);
+  const updated = c.baricentroUpdatedAt || payload.updatedAt || '';
+  if(updated) rows.push(`<div class="fusion-part-row"><span>Ultimo aggiornamento</span><b>${escapeHtml(formatBaricentroDate(updated))}</b></div>`);
+
+  const massBits = [];
+  const mass = formatBaricentroNumber(payload.massG, 2, 'g');
+  const weight = formatBaricentroNumber(payload.weightN, 3, 'N');
+  if(mass) massBits.push(mass);
+  if(weight) massBits.push(weight);
+  rows.push(`<div class="fusion-part-row"><span>Massa</span><b>${escapeHtml(massBits.length ? massBits.join(' · ') : '—')}</b></div>`);
+
+  const volume = formatBaricentroNumber(payload.volumeCm3, 2, 'cm³');
+  rows.push(`<div class="fusion-part-row"><span>Volume</span><b>${escapeHtml(volume || '—')}</b></div>`);
+
+  if(Array.isArray(payload.coM) && payload.coM.length === 3 && payload.coM.every(v=>v !== null && v !== undefined && Number.isFinite(Number(v)))){
+    const com = payload.coM.map(v=>formatBaricentroNumber(v, 2)).join(' · ');
+    rows.push(`<div class="fusion-part-row"><span>Baricentro (CoM)</span><b>${escapeHtml(com)} mm</b></div>`);
+  }
+
+  const bodies = [];
+  if(payload.bodyCount !== null && payload.bodyCount !== undefined) bodies.push(String(payload.bodyCount));
+  if(payload.activeBodyCount !== null && payload.activeBodyCount !== undefined && String(payload.activeBodyCount) !== String(payload.bodyCount)){
+    bodies.push(`${payload.activeBodyCount} attivi`);
+  }
+  if(bodies.length) rows.push(`<div class="fusion-part-row"><span>Corpi</span><b>${escapeHtml(bodies.join(' · '))}</b></div>`);
+
+  const stem = payload.stem && typeof payload.stem === 'object' ? payload.stem : null;
+  if(stem && stem.enabled){
+    const verdict = stem.verdict && typeof stem.verdict === 'object' ? stem.verdict : null;
+    if(verdict){
+      const tone = ['good', 'warn', 'bad'].includes(String(verdict.tone || '')) ? String(verdict.tone) : 'neutral';
+      const label = escapeHtml(verdict.label || verdict.key || '—');
+      const phrase = verdict.phrase ? ` · ${escapeHtml(verdict.phrase)}` : '';
+      rows.push(`<div class="fusion-part-row"><span>STEM</span><b><span class="baricentro-badge ${tone}">${label}</span>${phrase}</b></div>`);
+    }
+    const calc = formatBaricentroNumber(stem.calcFromNoseMm, 2, 'mm');
+    if(calc) rows.push(`<div class="fusion-part-row"><span>CoM dal muso</span><b>${escapeHtml(calc)}</b></div>`);
+    const ideal = formatBaricentroNumber(stem.idealFromNoseMm, 2, 'mm');
+    if(ideal) rows.push(`<div class="fusion-part-row"><span>Ideale dal muso</span><b>${escapeHtml(ideal)}</b></div>`);
+    const delta = formatBaricentroNumber(stem.deltaSignedMm, 2, 'mm');
+    if(delta) rows.push(`<div class="fusion-part-row"><span>Scostamento</span><b>${escapeHtml(delta)}</b></div>`);
+    const target = formatBaricentroNumber(stem.targetPercent, 1, '%');
+    if(target) rows.push(`<div class="fusion-part-row"><span>Obiettivo</span><b>${escapeHtml(target)}</b></div>`);
+  }
+
+  const hasModel = !!(payload.model && payload.model.url);
+  if(!hasModel){
+    rows.push('<div class="fusion-part-row"><span>Modello 3D</span><b>Non disponibile per questa pubblicazione</b></div>');
+  }
+
+  let warningsHtml = '';
+  if(Array.isArray(payload.warnings) && payload.warnings.length){
+    warningsHtml = '<div class="baricentro-warnings"><div class="fusion-part-sub">Avvisi</div><ul>' +
+      payload.warnings.map(w=>`<li>${escapeHtml(String(w))}</li>`).join('') + '</ul></div>';
+  }
+  box.innerHTML = rows.join('') + warningsHtml;
+
+  if(actions) actions.classList.toggle('hidden', !hasModel);
+  if(download){
+    if(hasModel) download.setAttribute('href', payload.model.url);
+    else download.removeAttribute('href');
+  }
+  const openBtn = document.getElementById('spaceBaricentroOpen');
+  if(openBtn) openBtn.textContent = baricentroViewerOpen && baricentroViewerConnId === (c && c.id) ? 'Chiudi modello 3D' : 'Apri modello 3D';
+}
+
+function closeBaricentroViewer(){
+  if(baricentroViewerModule && typeof baricentroViewerModule.disposeBaricentroViewer === 'function'){
+    try{ baricentroViewerModule.disposeBaricentroViewer(); }catch(e){}
+  }
+  baricentroViewerOpen = false;
+  baricentroViewerConnId = '';
+  const container = document.getElementById('spaceBaricentroViewer');
+  if(container){
+    container.classList.add('hidden');
+    container.innerHTML = '';
+  }
+  const btn = document.getElementById('spaceBaricentroOpen');
+  if(btn) btn.textContent = 'Apri modello 3D';
+}
+
+async function openBaricentroModel(){
+  const cid = (document.getElementById('spaceConnId') || {}).value;
+  const pg = getCurrentPage();
+  const c = pg && (pg.connections || []).find(x=>x.id === cid);
+  if(!c) return;
+  const payload = parseBaricentroData(c);
+  const url = payload && payload.model && payload.model.url;
+  const container = document.getElementById('spaceBaricentroViewer');
+  if(!url || !container){
+    showToast('Modello 3D non disponibile per questa pubblicazione', 'info');
+    return;
+  }
+  if(baricentroViewerOpen && baricentroViewerConnId === cid){
+    closeBaricentroViewer();
+    return;
+  }
+  closeBaricentroViewer();
+  baricentroViewerOpen = true;
+  baricentroViewerConnId = cid;
+  container.classList.remove('hidden');
+  container.innerHTML = '<p class="baricentro-viewer-loading">Caricamento modello 3D…</p>';
+  const btn = document.getElementById('spaceBaricentroOpen');
+  if(btn) btn.textContent = 'Chiudi modello 3D';
+  try{
+    if(!baricentroViewerModule) baricentroViewerModule = await import('./baricentro-viewer.js');
+    if(!baricentroViewerOpen || baricentroViewerConnId !== cid) return;
+    baricentroViewerModule.showBaricentroGLB(container, url, payload.name || payload.file || '');
+  }catch(e){
+    console.warn('Visualizzatore 3D non disponibile:', e);
+    if(baricentroViewerOpen && baricentroViewerConnId === cid){
+      container.innerHTML = '<div class="baricentro-viewer-error"><p>Modello 3D non caricato.</p><a href="' +
+        escapeHtml(url) + '" target="_blank" rel="noopener">Apri il file GLB</a></div>';
+    }
+  }
+}
