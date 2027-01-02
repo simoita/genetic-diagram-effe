@@ -974,7 +974,7 @@
         (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
         '<div class="actions"><button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
         '<p class="hint">' + (ready
-          ? 'Al primo invio il file Fusion si collega alla parte del diagramma e a Baricentro. A ogni salvataggio successivo lo STEP aggiorna la stessa macchina in Baricentro, mantenendo materiali, note e impostazioni; funziona anche per i file non collegati al diagramma.'
+          ? 'Lo STEP si carica in Baricentro solo quando premi “Invia STEP a Baricentro”: al primo invio il file Fusion si collega alla parte del diagramma e a Baricentro. Gli invii successivi aggiornano la stessa macchina, mantenendo materiali, note e impostazioni; funziona anche per i file non collegati al diagramma.'
           : 'Per inviare lo STEP collega prima Baricentro con la password qui sotto.') + '</p>' +
         (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per inviare lo STEP.</p>') +
       '</div>' +

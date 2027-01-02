@@ -3,11 +3,11 @@
   "type": "addin",
   "author": "Diagramma Cascata",
   "description": {
-    "": "Ponte tra Diagramma Cascata, Fusion 360 e Baricentro: parametri globali, valori delle varianti, rinomina con aggiornamento delle espressioni, file, invio automatico dello STEP a Baricentro a ogni salvataggio."
+    "": "Ponte tra Diagramma Cascata, Fusion 360 e Baricentro: parametri globali, valori delle varianti, rinomina con aggiornamento delle espressioni, file, invio dello STEP a Baricentro solo su richiesta dalla scheda Baricentro."
   },
   "supportedOS": "windows|mac",
   "editEnabled": true,
-  "version": "1.4.1",
+  "version": "1.4.2",
   "runOnStartup": true,
   "id": "CascadeBridgeAddIn"
 }

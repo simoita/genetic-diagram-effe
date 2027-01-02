@@ -8958,8 +8958,8 @@ function renderDiagram(){
   pg.connections.forEach(c=>{ if(c.disconnected || hiddenParts.has(c.id)) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
-  // Copie di passaggio delle zone a modifica singola: l'etichetta Fusion e
-  // quella Baricentro vanno sulla parte attuale (la copia), non sulla sorgente.
+  // Copie di passaggio delle zone a modifica singola: l'etichetta Fusion va
+  // su entrambe le parti omonime; quella Baricentro solo sulla copia attuale.
   const passThroughSourceMap=baricentroPassThroughSourceMap(pg);
   const passThroughChildren=new Map();
   passThroughSourceMap.forEach((srcId,ptId)=>{
@@ -8967,15 +8967,6 @@ function renderDiagram(){
     passThroughChildren.get(srcId).push(ptId);
   });
   const connById=new Map(pg.connections.map(c=>[c.id,c]));
-  const fusionOwner=c=>{
-    if(!isPartFusionLinked(c)) return false;
-    const kids=passThroughChildren.get(c.id)||[];
-    for(const kid of kids){
-      const pt=connById.get(kid);
-      if(pt && isPartFusionLinked(pt) && sameFusionLink(c,pt)) return false;
-    }
-    return true;
-  };
   const baryOwner=c=>{
     if(!isBaricentroDataValid(c)) return false;
     const kids=passThroughChildren.get(c.id)||[];
@@ -9100,7 +9091,7 @@ function renderDiagram(){
               const kScore=normalizePartScore(cn.score);
               const kTitle=kCancel?'Parte annullata: la strada prosegue a valle':(kFail?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(kVal)?'Priorità calcolata: '+kVal+' · punteggio '+kScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo'));
               const kTv=cn.tableValues&&cn.tableValues.length?cn.tableValues.map(t=>t.name+'\u001d'+t.value).join('\u001e'):'';
-              pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,fusionOwner(cn)?1:0,cn.fusionName||'',cn.fusionUpdatedAt||'',baryOwner(cn)?1:0,cn.baricentroRowId||'',cn.baricentroUpdatedAt||'',String(cn.baricentroPartId||''),cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
+              pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,isPartFusionLinked(cn)?1:0,cn.fusionName||'',cn.fusionUpdatedAt||'',baryOwner(cn)?1:0,cn.baricentroRowId||'',cn.baricentroUpdatedAt||'',String(cn.baricentroPartId||''),cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
             }
           });
           partsKey=pkeys.join('\u001e');
@@ -9146,7 +9137,7 @@ function renderDiagram(){
             const pbc=(failedPart||cancelledPart)?(cancelledPart?'#991b1b':'#ef4444'):(ghostPart?'#64748b':priorityBandColor(partBand));
             const partFade=failedPart?.58:(cancelledPart?1:(ghostPart?.35:priorityAttenuation(partBand||1)));
             const partScore=normalizePartScore(cn.score);
-            const fusionLinked=fusionOwner(cn);
+            const fusionLinked=isPartFusionLinked(cn);
             const baryLinked=baryOwner(cn);
             const fusionTip=fusionLinked?('Collegata a Fusion 360'+(cn.fusionName?': '+cn.fusionName:'')+(cn.fusionUpdatedAt?' · aggiornata '+String(cn.fusionUpdatedAt).replace('T',' ').replace('Z','').slice(0,16):'')):'';
             const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(cancelledPart?'Parte annullata: la strada prosegue a valle':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo')));
@@ -10183,9 +10174,10 @@ viewportEl.addEventListener('touchmove', onMobileTouchMove, {passive:false});
 viewportEl.addEventListener('touchend', onMobileTouchEnd, {passive:true});
 viewportEl.addEventListener('touchcancel', onMobileTouchCancel, {passive:true});
 // Selezione parte: un clic con il tasto sinistro seleziona la parte e
-// accende il percorso; due clic veloci sulla stessa parte aprono le info.
+// accende il percorso; un secondo clic la deseleziona. Due clic veloci sulla
+// stessa parte non cambiano la selezione e aprono solo i dettagli.
 // Il passaggio del mouse non seleziona piu' nulla.
-let lastPartClick={ id: '', time: 0 };
+let lastPartClick={ id: '', time: 0, prevPath: null };
 const PART_CARD_INTERACTIVE='button, a, input, select, textarea, label, .prio-btn-small, .space-score-edit, .space-file-manual';
 const diagramContEl=document.getElementById('diagramContainer');
 if(diagramContEl){
@@ -10195,7 +10187,7 @@ if(diagramContEl){
     if(target && target.closest && target.closest(PART_CARD_INTERACTIVE)) return;
     const card=target && target.closest ? target.closest('.space-card[data-conn-id]') : null;
     if(!card){
-      lastPartClick={ id: '', time: 0 };
+      lastPartClick={ id: '', time: 0, prevPath: null };
       if(activeHoverPath.length) leaveConn();
       return;
     }
@@ -10204,17 +10196,24 @@ if(diagramContEl){
     const now=Date.now();
     const isDouble=lastPartClick.id===cid && (now-lastPartClick.time)<=450;
     if(isDouble){
-      lastPartClick={ id: '', time: 0 };
+      const prevPath=Array.isArray(lastPartClick.prevPath) ? lastPartClick.prevPath : null;
+      lastPartClick={ id: '', time: 0, prevPath: null };
+      // La selezione torna com'era prima del primo clic del doppio clic.
+      if(prevPath){
+        activeHoverPath=prevPath.slice();
+        scheduleHoverHighlight();
+      }
       openSpaceModal(cid);
       return;
     }
+    const prevPath=activeHoverPath.slice();
     // Un secondo clic sulla parte già selezionata la deseleziona, senza dover cliccare fuori.
     if(activeHoverPath.length && activeHoverPath[0]===cid){
-      lastPartClick={ id: '', time: 0 };
+      lastPartClick={ id: cid, time: now, prevPath };
       leaveConn();
       return;
     }
-    lastPartClick={ id: cid, time: now };
+    lastPartClick={ id: cid, time: now, prevPath };
     hoverConn(cid);
   });
   diagramContEl.addEventListener('dblclick', e=>{
@@ -10737,11 +10736,33 @@ function applyBaricentroUpdates(rows){
     if(!pg || !Array.isArray(pg.connections)) return;
     const rowsById = new Map();
     rows.forEach(row=>{ if(row && row.$id) rowsById.set(String(row.$id), row); });
+    // Copie di passaggio (zona a modifica singola): copia -> id sorgente.
+    let ptMap = null;
+    try{ ptMap = baricentroPassThroughSourceMap(pg); }catch(e){ ptMap = null; }
+    const ptSources = new Set(ptMap ? ptMap.values() : []);
+    const pageKey = String(pg.id || '').trim();
+    // Tra due parti omonime il collegamento Baricentro vale per la copia di
+    // passaggio: una riga pubblicata sulla sorgente si porta sulla copia.
+    const rowMatchesConn = (row, c) => {
+      if(!row || !c) return false;
+      const cid = String(c.id || '').trim();
+      const rowPart = String(row.partId || '').trim();
+      if(rowPart){
+        const rowPage = String(row.pageId || '').trim();
+        if(rowPage && pageKey && rowPage !== pageKey) return false;
+        if(rowPart === cid) return !ptSources.has(cid);
+        return Boolean(ptMap && ptMap.get(cid) === rowPart);
+      }
+      // Pubblicazioni vecchie senza partId: si abbina per nome; se c'è una
+      // copia di passaggio omonima, vince la copia e non la sorgente.
+      if(ptSources.has(cid)) return false;
+      return baricentroRowMatchesPart(row, c, pg.id);
+    };
     pg.connections.forEach(c=>{
       if(!c) return;
       let best = null;
       rows.forEach(row=>{
-        if(!baricentroRowMatchesPart(row, c, pg.id)) return;
+        if(!rowMatchesConn(row, c)) return;
         if(!best || String(row.updatedAt || '').trim() > String(best.updatedAt || '').trim()) best = row;
       });
       if(best){
@@ -10781,8 +10802,6 @@ function applyBaricentroUpdates(rows){
     });
     // Nelle zone a modifica singola la copia di passaggio è la parte attuale:
     // il dato resta sulla copia e non sulla sorgente con lo stesso nome.
-    let ptMap = null;
-    try{ ptMap = baricentroPassThroughSourceMap(pg); }catch(e){ ptMap = null; }
     if(ptMap && ptMap.size){
       pg.connections.forEach(pt=>{
         if(!pt || !ptMap.has(pt.id)) return;

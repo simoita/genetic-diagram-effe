@@ -356,6 +356,87 @@ def _fetch_diagram_state(timeout=10):
     return state if isinstance(state, dict) else None
 
 
+def _pt_context(page):
+    """Indice di zone e parti di una pagina per riconoscere le copie di passaggio."""
+    index = {}
+    parts_by_box = {}
+    if not isinstance(page, dict):
+        return index, parts_by_box
+    for phase in page.get('phases') or []:
+        if not isinstance(phase, dict):
+            continue
+        for level in phase.get('levels') or []:
+            if not isinstance(level, dict):
+                continue
+            for box in level.get('boxes') or []:
+                if isinstance(box, dict) and box.get('id'):
+                    index[box.get('id')] = {'phase': phase, 'level': level, 'box': box}
+    for conn in page.get('connections') or []:
+        if not isinstance(conn, dict) or conn.get('disconnected'):
+            continue
+        bid = conn.get('targetBoxId')
+        if bid:
+            parts_by_box.setdefault(bid, []).append(conn)
+    for arr in parts_by_box.values():
+        arr.sort(key=lambda item: item.get('_multiIndex') or 0)
+    return index, parts_by_box
+
+
+def _pt_source_from_parts(parts_by_box, box_index, conn, depth=0):
+    if not isinstance(conn, dict) or depth > 20:
+        return None
+    parts = parts_by_box.get(conn.get('srcBoxId')) or []
+    if not parts:
+        return None
+    try:
+        pos = int(conn.get('srcSpaceIndex') or 0) % len(parts)
+    except Exception:
+        pos = 0
+    src = parts[pos]
+    info = box_index.get(conn.get('srcBoxId'))
+    if info and info.get('box', {}).get('obligation') is True:
+        return _pt_source_from_parts(parts_by_box, box_index, src, depth + 1)
+    return src
+
+
+def _pt_source(page, conn, box_index, parts_by_box):
+    """Sorgente di una copia di passaggio (prima modifica di una zona singola)."""
+    info = box_index.get(conn.get('targetBoxId'))
+    if not info:
+        return None
+    level = info.get('level')
+    box = info.get('box') or {}
+    if not isinstance(level, dict) or level.get('singleModification') is not True:
+        return None
+    first = None
+    for candidate in level.get('boxes') or []:
+        if not isinstance(candidate, dict):
+            continue
+        if str(candidate.get('status') or 'todo').strip().lower() == 'failed':
+            continue
+        first = candidate
+        break
+    if not first or first.get('id') != box.get('id'):
+        return None
+    return _pt_source_from_parts(parts_by_box, box_index, conn)
+
+
+def _owner_conn(page, conn):
+    """Tra due parti omonime di una modifica singola vale la copia di passaggio."""
+    if not isinstance(page, dict) or not isinstance(conn, dict):
+        return conn
+    box_index, parts_by_box = _pt_context(page)
+    for other in page.get('connections') or []:
+        if not isinstance(other, dict) or other.get('disconnected'):
+            continue
+        if other.get('id') == conn.get('id'):
+            continue
+        src = _pt_source(page, other, box_index, parts_by_box)
+        if src is not None and src.get('id') == conn.get('id'):
+            return other
+    return conn
+
+
 def _diagram_link(doc_id, doc_name):
     """Cerca nel Diagramma Cascata la parte collegata a questo documento Fusion."""
     link = {'partId': '', 'pageId': '', 'diagramPart': '', 'fusionName': ''}
@@ -369,19 +450,24 @@ def _diagram_link(doc_id, doc_name):
         return link
     doc_id = str(doc_id or '').strip()
     wanted = _norm_part(doc_name)
-    by_id = None
+    by_id = []
     by_name = []
+    seen_id = set()
+    seen_name = set()
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
             continue
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
-            entry = {'page': page, 'conn': conn}
             cid = str(conn.get('fusionDocId') or '').strip()
+            page_key = str(page.get('id') or '')
             if doc_id and cid and cid == doc_id:
-                by_id = entry
-                break
+                owner = _owner_conn(page, conn)
+                key = page_key + '|' + str(owner.get('id') or '')
+                if key not in seen_id:
+                    seen_id.add(key)
+                    by_id.append({'page': page, 'conn': owner})
             names = set()
             for raw in (
                 conn.get('file'),
@@ -393,10 +479,14 @@ def _diagram_link(doc_id, doc_name):
                 if normalized:
                     names.add(normalized)
             if wanted and wanted in names:
-                by_name.append(entry)
-        if by_id:
+                owner = _owner_conn(page, conn)
+                key = page_key + '|' + str(owner.get('id') or '')
+                if key not in seen_name:
+                    seen_name.add(key)
+                    by_name.append({'page': page, 'conn': owner})
+        if doc_id and by_id:
             break
-    entry = by_id or (by_name[0] if len(by_name) == 1 else None)
+    entry = by_id[0] if by_id else (by_name[0] if len(by_name) == 1 else None)
     if not entry:
         return link
     conn = entry['conn']

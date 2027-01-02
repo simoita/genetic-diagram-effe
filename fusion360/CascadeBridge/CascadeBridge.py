@@ -3218,7 +3218,7 @@ def _handle_action(action, payload):
             _baricentro_test()
         except Exception as exc:
             return _flash('error', 'Password salvata, ma il collegamento non risponde: {}'.format(exc))
-        return _flash('success', 'Baricentro collegato: password verificata. Da ora lo STEP si invia da solo a ogni salvataggio in Fusion.')
+        return _flash('success', 'Baricentro collegato: password verificata. Premi “Invia STEP a Baricentro” per caricare lo STEP.')
 
     if action == 'testBaricentro':
         _baricentro_test()
@@ -3691,14 +3691,9 @@ def run(context):
         _ui = _app.userInterface
         _load_settings()
 
-        # Invio automatico dello STEP a ogni salvataggio del documento in Fusion.
-        try:
-            _saved_handler = _DocumentSavedHandler()
-            _app.documentSaved.add(_saved_handler)
-            _handlers.append(_saved_handler)
-        except Exception:
-            _saved_handler = None
-            _log('Evento salvataggio documento non disponibile: {}'.format(traceback.format_exc()), 'warn')
+        # Lo STEP va in Baricentro solo quando l'utente lo invia dalla scheda
+        # Baricentro (nessun invio automatico al salvataggio del documento).
+        _saved_handler = None
 
         # Quando cambia il file attivo la palette aggiorna subito il collegamento al diagramma.
         try:
