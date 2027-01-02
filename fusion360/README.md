@@ -10,7 +10,7 @@ Add-in Fusion 360 che collega direttamente il diagramma condiviso all'app web.
 - collega i **file delle varianti** e li inserisce nel modello (STEP, IGES, SAT, SMT, F3D, DXF);
 - collega il **modello Fusion attivo** alla parte del diagramma: nomi sincronizzati e dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) salvati sulla parte;
 - esporta un CSV con tutte le varianti e i loro 5 parametri, e un CSV con i dati Fusion;
-- **invia il modello Fusion attivo in STEP al cloud di Baricentro** (scheda **Baricentro**), collegato alla parte del diagramma selezionata.
+- **invia il modello Fusion attivo in STEP al cloud di Baricentro** (scheda **Baricentro**) a ogni salvataggio in Fusion, anche per i file non collegati al diagramma (se la parte è collegata, lo STEP va sulla parte giusta).
 
 ## File sul sito
 
@@ -70,7 +70,7 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
   (**Collega modello Fusion attivo**): il nome del documento Fusion e il nome della
   parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
   il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
-  Quando una parte è collegata, nel diagramma compare l'etichetta arancione **Fusion** sulla scheda della parte; la palette mostra lo stato del collegamento nella scheda **Parametri**, nella scheda **File**, nell'elenco del **Diagramma** e nella barra in basso. Il pulsante Cascade Bridge usa l'icona del diagramma (cartella `resources`). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
+  Quando una parte è collegata, nel diagramma compare l'etichetta arancione **Fusion** sulla scheda della parte. La palette mostra sempre in alto (barra del file attivo) se il file aperto in Fusion è collegato al diagramma e a quale parte; lo stato si aggiorna da solo quando cambi file in Fusion. Aprendo la scheda **File**, e un secondo dopo l'apertura della palette, l'add-in ricontrolla il file attivo in Fusion. Il pulsante **Cascade Bridge** compare con la sua icona nella scheda **Utilità** di Fusion (pannello Add-Ins). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
   Lo stesso file Fusion può restare collegato a più parti: se colleghi il file aperto a una parte diversa, il collegamento con la parte vecchia non si cancella e il nome del file non cambia.
   Il collegamento è legato allo specifico file Fusion: se fai **Salva con nome**, il
   nuovo file non resta collegato alla parte. Il collegamento resta salvato sul cloud
@@ -100,11 +100,11 @@ nella colonna **In Fusion**.
 
 ## Baricentro: invio STEP da Fusion
 
-La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano. L'invio si ripete da solo a ogni salvataggio del file in Fusion.
+La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano. A ogni salvataggio normale del file in Fusion lo STEP viene inviato in automatico a Baricentro, anche se il file non è collegato al diagramma.
 
 1. Nella palette Cascade Bridge apri **Baricentro**, scrivi la **password** di Baricentro e premi **Salva password e verifica**. Se hai già installato l'add-in Baricentro STEP, Cascade Bridge usa la stessa password senza chiedertela. Il collegamento al progetto Appwrite è già impostato: non serve nessuna chiave API.
 2. In Fusion apri il modello, seleziona nel diagramma la parte da collegare e premi **Collega il file Fusion aperto** nella scheda **File** (oppure **Sincronizza con Fusion**). Il simbolo Fusion compare subito sulla parte nel diagramma.
-3. Premi **Invia STEP a Baricentro** la prima volta. Da quel momento, quando salvi il file in Fusion, lo STEP si aggiorna subito in Baricentro.
+3. Da quel momento, ogni volta che salvi il file in Fusion (Ctrl+S o Salva), lo STEP parte da solo verso Baricentro. Il pulsante **Invia STEP a Baricentro** resta per un invio immediato a mano.
 
 L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` (stato `inbox`) con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro controlla il cloud ogni 2 secondi: la macchina compare con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
 

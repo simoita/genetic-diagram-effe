@@ -18,14 +18,214 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
 <script defer src="baricentro-cloud-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20270102c">
+<link rel="stylesheet" href="styles.css?v=20270102d">
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+<defs>
+<linearGradient id="dmTile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#182c54"/><stop offset="1" stop-color="#081326"/></linearGradient>
+<radialGradient id="dmGlow" cx=".7" cy=".2" r=".9"><stop offset="0" stop-color="#38bdf8" stop-opacity=".28"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></radialGradient>
+<linearGradient id="dmFlow" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4b5fd"/><stop offset=".45" stop-color="#38bdf8"/><stop offset="1" stop-color="#34d399"/></linearGradient>
+<linearGradient id="dmViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ddd6fe"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
+<linearGradient id="dmGreen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#86efac"/><stop offset="1" stop-color="#059669"/></linearGradient>
+<linearGradient id="dmSky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bae6fd"/><stop offset="1" stop-color="#0284c7"/></linearGradient>
+</defs>
+<symbol id="i-brand" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="15" fill="url(#dmTile)"/>
+  <rect width="64" height="64" rx="15" fill="url(#dmGlow)"/>
+  <rect x="1.25" y="1.25" width="61.5" height="61.5" rx="14" fill="none" stroke="#ffffff" stroke-opacity=".16" stroke-width="1.5"/>
+  <g stroke="#93c5fd" stroke-opacity=".12" stroke-width="1"><path d="M8 22h48M8 42h48M22 8v48M42 8v48"/></g>
+  <path d="M44 21c-7 1-9 7-14.5 10.5S20 35 18 42" fill="none" stroke="url(#dmFlow)" stroke-width="3.2" stroke-linecap="round" opacity=".9"/>
+  <path d="M44 21c-4 6-2 13-7 19" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" opacity=".35"/>
+  <rect x="36" y="10" width="20" height="13" rx="6.5" fill="url(#dmViolet)"/>
+  <rect x="36.6" y="10.6" width="18.8" height="11.8" rx="5.9" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.2"/>
+  <circle cx="41.5" cy="16.5" r="2" fill="#ffffff" fill-opacity=".85"/>
+  <rect x="22" y="25.5" width="21" height="13.5" rx="6.75" fill="#0b1a33" stroke="url(#dmSky)" stroke-width="2.4"/>
+  <circle cx="32.5" cy="32.2" r="5" fill="#fbbf24" fill-opacity=".18"/>
+  <circle cx="32.5" cy="32.2" r="2.6" fill="#fbbf24"/>
+  <rect x="8" y="41" width="20" height="13" rx="6.5" fill="url(#dmGreen)"/>
+  <circle cx="14" cy="47.5" r="2" fill="#04170c" fill-opacity=".5"/>
+  <path d="M52 29l1.2 2.8L56 33l-2.8 1.2L52 37l-1.2-2.8L48 33l2.8-1.2z" fill="#fbbf24"/>
+</symbol>
+<symbol id="i-search" viewBox="0 0 24 24">
+  <circle cx="10.5" cy="10.5" r="6.3" fill="currentColor" fill-opacity=".1"/>
+  <circle cx="10.5" cy="10.5" r="6.3"/>
+  <path d="M15.2 15.2L20.5 20.5"/>
+  <path d="M8.2 9.4a2.6 2.6 0 011.8-1.8" stroke-opacity=".6" stroke-width="1.4"/>
+</symbol>
+<symbol id="i-menu" viewBox="0 0 24 24">
+  <path d="M4 7h9M4 12h16M4 17h12"/>
+  <circle cx="18" cy="7" r="1.6" fill="currentColor" stroke="none" fill-opacity=".65"/>
+  <circle cx="19" cy="17" r="1.6" fill="currentColor" stroke="none" fill-opacity=".65"/>
+</symbol>
+<symbol id="i-roadmap" viewBox="0 0 24 24">
+  <rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor" fill-opacity=".08" stroke="none"/>
+  <path d="M7 8.2l1.6 1.6L11.4 6.7"/>
+  <path d="M14 8.4h3.2M7 12.6l1.6 1.6 2.8-3.1"/>
+  <path d="M14 12.8h3.2M7 17l1.6 1.6 2.8-3.1"/>
+  <path d="M14 17.2h3.2"/>
+</symbol>
+<symbol id="i-history" viewBox="0 0 24 24">
+  <circle cx="12" cy="12.2" r="8.2" fill="currentColor" fill-opacity=".08"/>
+  <path d="M3.6 12a8.4 8.4 0 102.6-6.1L3.2 8.6"/>
+  <path d="M3.2 4.2v4.4h4.4"/>
+  <path d="M12 7.4v4.9l3.2 1.9"/>
+  <circle cx="12" cy="12.2" r="1" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-plus" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <path d="M12 7.5v9M7.5 12h9" stroke-width="2"/>
+</symbol>
+<symbol id="i-save" viewBox="0 0 24 24">
+  <path d="M4 15.5v2.7A1.8 1.8 0 005.8 20h12.4a1.8 1.8 0 001.8-1.8v-2.7" fill="currentColor" fill-opacity=".08"/>
+  <path d="M4 15.5v2.7A1.8 1.8 0 005.8 20h12.4a1.8 1.8 0 001.8-1.8v-2.7"/>
+  <path d="M12 3.5V14"/>
+  <path d="M8.2 10.2L12 14l3.8-3.8"/>
+  <path d="M8 16.8h8" stroke-opacity=".45" stroke-width="1.4"/>
+</symbol>
+<symbol id="i-load" viewBox="0 0 24 24">
+  <path d="M4 15.5v2.7A1.8 1.8 0 005.8 20h12.4a1.8 1.8 0 001.8-1.8v-2.7" fill="currentColor" fill-opacity=".08"/>
+  <path d="M4 15.5v2.7A1.8 1.8 0 005.8 20h12.4a1.8 1.8 0 001.8-1.8v-2.7"/>
+  <path d="M12 14V3.5"/>
+  <path d="M8.2 7.3L12 3.5l3.8 3.8"/>
+  <path d="M8 16.8h8" stroke-opacity=".45" stroke-width="1.4"/>
+</symbol>
+<symbol id="i-settings" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="7.4" fill="currentColor" fill-opacity=".08"/>
+  <circle cx="12" cy="12" r="3.1"/>
+  <path d="M12 4.2v1.6M12 18.2v1.6M4.2 12h1.6M18.2 12h1.6M6.5 6.5l1.1 1.1M16.4 16.4l1.1 1.1M17.5 6.5l-1.1 1.1M7.6 16.4l-1.1 1.1"/>
+  <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-versions" viewBox="0 0 24 24">
+  <path d="M12 3.2l8.2 4.3-8.2 4.3-8.2-4.3z" fill="currentColor" fill-opacity=".14"/>
+  <path d="M12 3.2l8.2 4.3-8.2 4.3-8.2-4.3z"/>
+  <path d="M4.2 11.8L12 16l7.8-4.2"/>
+  <path d="M4.2 16L12 20.2l7.8-4.2" stroke-opacity=".55"/>
+</symbol>
+<symbol id="i-fusion" viewBox="0 0 24 24">
+  <path d="M12 2.9l8 4.5v9.2L12 21.1l-8-4.5V7.4z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M12 2.9l8 4.5v9.2L12 21.1l-8-4.5V7.4z"/>
+  <path d="M4 7.4l8 4.6 8-4.6M12 12v9.1"/>
+  <circle cx="16.9" cy="8.1" r="2.5" fill="#fb923c" stroke="none"/>
+  <circle cx="16.9" cy="8.1" r=".9" fill="#7c2d12" stroke="none"/>
+</symbol>
+<symbol id="i-trash" viewBox="0 0 24 24">
+  <path d="M5.2 7.5h13.6l-.8 11.3a1.7 1.7 0 01-1.7 1.6H7.7A1.7 1.7 0 016 18.8z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M4 6.8h16M9 6.8V5a1.4 1.4 0 011.4-1.4h3.2A1.4 1.4 0 0115 5v1.8"/>
+  <path d="M9.8 10.6v6M14.2 10.6v6"/>
+</symbol>
+<symbol id="i-edit" viewBox="0 0 24 24">
+  <path d="M4 20l1-4.2L16.6 4.2a1.9 1.9 0 012.7 0l.5.5a1.9 1.9 0 010 2.7L8.2 19z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M14.6 6.2l3.2 3.2"/>
+  <path d="M4 20l1-4.2L16.6 4.2a1.9 1.9 0 012.7 0l.5.5a1.9 1.9 0 010 2.7L8.2 19z"/>
+  <path d="M13 20h7" stroke-opacity=".55" stroke-width="1.4"/>
+</symbol>
+<symbol id="i-shield" viewBox="0 0 24 24">
+  <path d="M12 3l7 2.6v5.6c0 4.3-2.9 7.9-7 9.8-4.1-1.9-7-5.5-7-9.8V5.6z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M12 3l7 2.6v5.6c0 4.3-2.9 7.9-7 9.8-4.1-1.9-7-5.5-7-9.8V5.6z"/>
+  <path d="M8.7 11.9l2.2 2.2 4.4-4.6"/>
+</symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24">
+  <path d="M7.2 18.5h10.2a3.8 3.8 0 00.7-7.5A5.4 5.4 0 007.8 9.4a4.6 4.6 0 00-.6 9.1z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M7.2 18.5h10.2a3.8 3.8 0 00.7-7.5A5.4 5.4 0 007.8 9.4a4.6 4.6 0 00-.6 9.1z"/>
+  <path d="M9.4 13.3h5.2M12.6 11.3l2 2-2 2"/>
+</symbol>
+<symbol id="i-part" viewBox="0 0 24 24">
+  <path d="M12 2.9l7.4 4.1v8.2L12 19.3l-7.4-4.1V7z" fill="currentColor" fill-opacity=".1"/>
+  <path d="M12 2.9l7.4 4.1v8.2L12 19.3l-7.4-4.1V7z"/>
+  <path d="M4.6 7l7.4 4.2L19.4 7M12 11.2v8.1"/>
+</symbol>
+<symbol id="i-box" viewBox="0 0 24 24">
+  <rect x="3.5" y="3.5" width="7.4" height="8" rx="2" fill="currentColor" fill-opacity=".16" stroke="none"/>
+  <rect x="13.1" y="3.5" width="7.4" height="5" rx="2"/>
+  <rect x="13.1" y="10.8" width="7.4" height="9.7" rx="2" fill="currentColor" fill-opacity=".1" stroke="none"/>
+  <rect x="3.5" y="13.8" width="7.4" height="6.7" rx="2"/>
+  <rect x="3.5" y="3.5" width="7.4" height="8" rx="2"/>
+  <rect x="13.1" y="10.8" width="7.4" height="9.7" rx="2"/>
+</symbol>
+<symbol id="i-zone" viewBox="0 0 24 24">
+  <rect x="3.5" y="4" width="17" height="16" rx="3.2" fill="currentColor" fill-opacity=".08" stroke="none"/>
+  <path d="M3.5 9.5h17M3.5 14.5h17"/>
+  <path d="M7 6.8h4M7 12h7M7 17h5" stroke-opacity=".6" stroke-width="1.5"/>
+  <rect x="3.5" y="4" width="17" height="16" rx="3.2"/>
+</symbol>
+<symbol id="i-obligation" viewBox="0 0 24 24">
+  <path d="M12 3.2l2.7 5.5 6 .9-4.4 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.4-4.2 6-.9z" fill="currentColor" fill-opacity=".16" stroke="none"/>
+  <path d="M12 3.2l2.7 5.5 6 .9-4.4 4.2 1 6-5.3-2.8-5.3 2.8 1-6-4.4-4.2 6-.9z"/>
+  <circle cx="12" cy="11.5" r="1.4" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-link" viewBox="0 0 24 24">
+  <path d="M8.1 7c4.4 0 4.1 4.8 7.3 4.8M8.1 17c4.4 0 4.1-4.8 7.3-4.8"/>
+  <circle cx="6" cy="6" r="2.3" fill="currentColor" fill-opacity=".16" stroke="none"/>
+  <circle cx="6" cy="18" r="2.3" fill="currentColor" fill-opacity=".16" stroke="none"/>
+  <circle cx="18" cy="12" r="2.7" fill="currentColor" fill-opacity=".2" stroke="none"/>
+  <circle cx="6" cy="6" r="2.3"/><circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="12" r="2.7"/>
+</symbol>
+<symbol id="i-global" viewBox="0 0 24 24">
+  <rect x="3" y="3" width="18" height="18" rx="5" fill="currentColor" fill-opacity=".08" stroke="none"/>
+  <path d="M5.5 8.2h13M5.5 12h13M5.5 15.8h13"/>
+  <circle cx="9.2" cy="8.2" r="2.2" fill="currentColor" stroke="none"/>
+  <circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+  <circle cx="10.5" cy="15.8" r="2.2" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-user" viewBox="0 0 24 24">
+  <circle cx="12" cy="8.2" r="3.6" fill="currentColor" fill-opacity=".14"/>
+  <circle cx="12" cy="8.2" r="3.6"/>
+  <path d="M4.8 20.2c.7-3.6 3.5-5.7 7.2-5.7s6.5 2.1 7.2 5.7" fill="currentColor" fill-opacity=".1" stroke="none"/>
+  <path d="M4.8 20.2c.7-3.6 3.5-5.7 7.2-5.7s6.5 2.1 7.2 5.7"/>
+</symbol>
+<symbol id="i-warning" viewBox="0 0 24 24">
+  <path d="M12 3.6l9.2 15.8a1.4 1.4 0 01-1.2 2.1H4a1.4 1.4 0 01-1.2-2.1z" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <path d="M12 3.6l9.2 15.8a1.4 1.4 0 01-1.2 2.1H4a1.4 1.4 0 01-1.2-2.1z"/>
+  <path d="M12 9.4v4.8"/><circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-fail" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="8.8" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <circle cx="12" cy="12" r="8.8"/>
+  <path d="M12 7.6v5.2"/><circle cx="12" cy="16.3" r="1.1" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-focus" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="7.2" fill="currentColor" fill-opacity=".08" stroke="none"/>
+  <circle cx="12" cy="12" r="7.2"/>
+  <circle cx="12" cy="12" r="2.2"/>
+  <path d="M12 2.4v2.6M12 19v2.6M2.4 12H5M19 12h2.6"/>
+  <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="i-rows" viewBox="0 0 24 24">
+  <rect x="4" y="4.5" width="16" height="4" rx="1.6" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <rect x="4" y="10" width="16" height="4" rx="1.6"/>
+  <rect x="4" y="15.5" width="16" height="4" rx="1.6" fill="currentColor" fill-opacity=".08" stroke="none"/>
+  <rect x="4" y="4.5" width="16" height="4" rx="1.6"/>
+  <rect x="4" y="15.5" width="16" height="4" rx="1.6"/>
+  <path d="M8 6.5h8M8 12h8M8 17.5h8" stroke-opacity=".45" stroke-width="1.3"/>
+</symbol>
+<symbol id="i-lock" viewBox="0 0 24 24">
+  <rect x="5" y="10.5" width="14" height="10.2" rx="2.6" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <rect x="5" y="10.5" width="14" height="10.2" rx="2.6"/>
+  <path d="M8.2 10.5V8a3.8 3.8 0 017.6 0v2.5"/>
+  <circle cx="12" cy="15" r="1.4" fill="currentColor" stroke="none"/>
+  <path d="M12 15.8v2.2"/>
+</symbol>
+<symbol id="i-page" viewBox="0 0 24 24">
+  <path d="M6.2 3h7.4l4.6 4.6V19a2 2 0 01-2 2H6.2a2 2 0 01-2-2V5a2 2 0 012-2z" fill="currentColor" fill-opacity=".1" stroke="none"/>
+  <path d="M6.2 3h7.4l4.6 4.6V19a2 2 0 01-2 2H6.2a2 2 0 01-2-2V5a2 2 0 012-2z"/>
+  <path d="M13.6 3v4.6H18.2M8 12h8M8 15.6h5.5"/>
+</symbol>
+<symbol id="i-check" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity=".14" stroke="none"/>
+  <path d="M7.4 12.4l3.2 3.2 6-6.4" stroke-width="2.2"/>
+</symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24">
+  <path d="M4 12h15.5" stroke-width="1.9"/>
+  <path d="M14 6.5l5.5 5.5-5.5 5.5" stroke-width="1.9"/>
+  <circle cx="5.5" cy="12" r="1.6" fill="currentColor" stroke="none" fill-opacity=".55"/>
+</symbol>
+</svg>
 <!-- ===== TOOLBAR ===== -->
 <header class="toolbar">
 <div class="toolbar-left">
 <div class="app-icon">
-<svg class="app-icon-svg" fill="none" stroke="#0f172a" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+<svg class="app-icon-svg" viewBox="0 0 64 64" aria-hidden="true"><use href="#i-brand"></use></svg>
 </div>
 <div class="toolbar-copy">
 <h1 class="toolbar-title">Diagramma Cascata Genetico</h1>
@@ -35,7 +235,7 @@
 
 <div class="toolbar-center">
 <div class="search-wrap-modern">
-<svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+<svg class="ic search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-search"></use></svg>
 <input type="text" class="search-input" id="searchInput" placeholder="Cerca modifiche, zone, file…" oninput="handleSearch(this.value)" onkeydown="searchKeydown(event)" title="Invio: risultato successivo • Esc: pulisci">
 <span class="search-count" id="searchCount" aria-live="polite"></span>
 <button class="search-clear" id="searchClear" onclick="clearSearch()" title="Pulisci">✕</button>
@@ -43,7 +243,7 @@
 </div>
 
 <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" onclick="toggleMobileMenu()" aria-controls="mobileMenuLayer" aria-expanded="false" aria-label="Apri il menu principale">
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+<svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-menu"></use></svg>
 <span id="mobileSyncDot" class="mobile-sync-dot local" aria-hidden="true"></span>
 </button>
 
@@ -61,33 +261,33 @@
 </div>
 <span class="toolbar-sep" aria-hidden="true"></span>
 <button type="button" class="btn btn-secondary roadmap-open-btn" id="roadmapBtn" onclick="toggleRoadmap()" aria-controls="roadmapPanel" aria-expanded="false" aria-label="Tabella di marcia" title="Tabella di marcia: modifica attuale, parti e prossime modifiche">
-<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3 6l1.5 1.5L7 5"/><path d="M3 12l1.5 1.5L7 11"/><path d="M3 18l1.5 1.5L7 17"/></svg>
+<svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-roadmap"></use></svg>
 <span class="roadmap-btn-label">Percorso</span>
 </button>
-<button type="button" class="btn btn-secondary" onclick="openHistoryModal()" title="Cronologia modifiche (Ctrl+Z indietro, Ctrl+Y avanti)" aria-label="Cronologia modifiche"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg> <span class="toolbar-btn-label">Cronologia</span></button>
-<button class="btn btn-primary" onclick="addNewPage()" title="Nuova pagina" aria-label="Nuova pagina"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg> <span class="toolbar-btn-label">Nuova pagina</span></button>
-<button class="btn btn-secondary" onclick="saveFile()" title="Salva" aria-label="Salva"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span class="toolbar-btn-label">Salva</span></button>
+<button type="button" class="btn btn-secondary" onclick="openHistoryModal()" title="Cronologia modifiche (Ctrl+Z indietro, Ctrl+Y avanti)" aria-label="Cronologia modifiche"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-history"></use></svg> <span class="toolbar-btn-label">Cronologia</span></button>
+<button class="btn btn-primary" onclick="addNewPage()" title="Nuova pagina" aria-label="Nuova pagina"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-plus"></use></svg> <span class="toolbar-btn-label">Nuova pagina</span></button>
+<button class="btn btn-secondary" onclick="saveFile()" title="Salva" aria-label="Salva"><svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg> <span class="toolbar-btn-label">Salva</span></button>
 <label class="btn btn-secondary cursor-pointer" title="Carica" aria-label="Carica">
-<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 18a5 5 0 00-10 0"/></svg> <span class="toolbar-btn-label">Carica</span>
+<svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-load"></use></svg> <span class="toolbar-btn-label">Carica</span>
 <input type="file" id="importFile" accept=".json" class="hidden" onchange="loadFile(event)">
 </label>
 <details class="toolbar-menu" id="toolbarMore">
 <summary class="btn btn-secondary toolbar-more-btn" title="Altre azioni" aria-label="Altre azioni">⋯</summary>
 <div class="toolbar-menu-panel" role="menu">
 <button type="button" role="menuitem" onclick="closeToolbarMenu();openSettingsModal()">
-<svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+<svg class="ic toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg>
 <span class="toolbar-menu-copy"><b>Impostazioni</b><small>Parametri globali</small></span>
 </button>
 <button type="button" role="menuitem" id="versionHistoryMenuBtn" class="hidden" onclick="closeToolbarMenu();openVersionHistoryModal()">
-<svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+<svg class="ic toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-versions"></use></svg>
 <span class="toolbar-menu-copy"><b>Cronologia versioni</b><small>Versioni salvate nel Cloud</small></span>
 </button>
 <button type="button" role="menuitem" onclick="closeToolbarMenu();openFusionModal()">
-<svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg>
+<svg class="ic toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-fusion"></use></svg>
 <span class="toolbar-menu-copy"><b>Fusion 360</b><small>Collegamento CAD</small></span>
 </button>
 <button type="button" role="menuitem" class="danger" onclick="closeToolbarMenu();clearAll()">
-<svg class="toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
+<svg class="ic toolbar-menu-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg>
 <span class="toolbar-menu-copy"><b>Reset diagramma</b><small>Azzera il documento</small></span>
 </button>
 </div>
@@ -101,7 +301,7 @@
 <aside class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Menu principale">
 <div class="mobile-menu-head">
 <div class="mobile-menu-brand">
-<div class="app-icon mobile-menu-logo" aria-hidden="true"><svg class="app-icon-svg" fill="none" stroke="#0f172a" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg></div>
+<div class="app-icon mobile-menu-logo" aria-hidden="true"><svg class="app-icon-svg" viewBox="0 0 64 64" aria-hidden="true"><use href="#i-brand"></use></svg></div>
 <div class="mobile-menu-brand-copy"><strong>Diagramma Cascata</strong><span id="mobileMenuPageName">Pagina</span></div>
 </div>
 <button type="button" class="mobile-menu-close" onclick="closeMobileMenu()" aria-label="Chiudi il menu">✕</button>
@@ -110,15 +310,15 @@
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">Pagina</div>
 <div class="mobile-menu-primary-grid">
-<button type="button" class="mobile-menu-action primary" onclick="closeMobileMenu();addNewPage()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nuova</span></button>
-<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();saveFile()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span>Salva</span></button>
-<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();openImportFile()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 18a5 5 0 00-10 0"/></svg><span>Carica</span></button>
-<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();toggleRoadmap()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3 6l1.5 1.5L7 5"/><path d="M3 12l1.5 1.5L7 11"/><path d="M3 18l1.5 1.5L7 17"/></svg><span>Percorso</span></button>
+<button type="button" class="mobile-menu-action primary" onclick="closeMobileMenu();addNewPage()"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-plus"></use></svg><span>Nuova</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();saveFile()"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg><span>Salva</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();openImportFile()"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-load"></use></svg><span>Carica</span></button>
+<button type="button" class="mobile-menu-action" onclick="closeMobileMenu();toggleRoadmap()"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-roadmap"></use></svg><span>Percorso</span></button>
 </div>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();renameCurrentPage()"><span>Rinomina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>
-<button type="button" id="mobileDeletePageBtn" class="mobile-menu-row danger" onclick="closeMobileMenu();deleteCurrentPage()"><span>Elimina pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
-<button type="button" id="mobileTrashBtn" class="mobile-menu-row" onclick="closeMobileMenu();openTrashModal()"><span>Cestino pagine<em id="mobileTrashCount"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg></button>
-<button type="button" id="mobileProtectPageBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();togglePageProtection()"><span id="mobileProtectLabel">Proteggi pagina</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();renameCurrentPage()"><span>Rinomina pagina</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-edit"></use></svg></button>
+<button type="button" id="mobileDeletePageBtn" class="mobile-menu-row danger" onclick="closeMobileMenu();deleteCurrentPage()"><span>Elimina pagina</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+<button type="button" id="mobileTrashBtn" class="mobile-menu-row" onclick="closeMobileMenu();openTrashModal()"><span>Cestino pagine<em id="mobileTrashCount"></em></span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg></button>
+<button type="button" id="mobileProtectPageBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();togglePageProtection()"><span id="mobileProtectLabel">Proteggi pagina</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg></button>
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">Contesto</div>
@@ -147,12 +347,12 @@
 </section>
 <section class="mobile-menu-section">
 <div class="mobile-menu-label">App</div>
-<button type="button" id="mobileVersionHistoryBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();openVersionHistoryModal()"><span>Cronologia versioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openHistoryModal()"><span>Cronologia modifiche</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg></button>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobileSaveNotice"></em><em id="mobilePresenceText"></em></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg></button>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openSettingsModal()"><span>Impostazioni</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
-<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openFusionModal()"><span>Fusion 360</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg></button>
-<button type="button" class="mobile-menu-row danger" onclick="closeMobileMenu();clearAll()"><span>Reset diagramma</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6"/></svg></button>
+<button type="button" id="mobileVersionHistoryBtn" class="mobile-menu-row hidden" onclick="closeMobileMenu();openVersionHistoryModal()"><span>Cronologia versioni</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-versions"></use></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openHistoryModal()"><span>Cronologia modifiche</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-history"></use></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openCollaborationModal()"><span>Sincronizzazione <em id="mobileSyncText">Locale</em><em id="mobileSaveNotice"></em><em id="mobilePresenceText"></em></span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-cloud"></use></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openSettingsModal()"><span>Impostazioni</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-settings"></use></svg></button>
+<button type="button" class="mobile-menu-row" onclick="closeMobileMenu();openFusionModal()"><span>Fusion 360</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-fusion"></use></svg></button>
+<button type="button" class="mobile-menu-row danger" onclick="closeMobileMenu();clearAll()"><span>Reset diagramma</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg></button>
 </section>
 <div class="mobile-menu-footer">Diagramma Cascata Genetico</div>
 </div>
@@ -200,10 +400,10 @@
 <div class="tab-bar">
 <div class="tabs" id="tabsBar"></div>
 <div class="tab-actions">
-<button class="btn btn-ghost btn-sm" id="trashBtn" onclick="openTrashModal()" title="Cestino pagine" aria-label="Cestino pagine"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> <span class="tab-action-label">Cestino<span id="trashCount"></span></span></button>
-<button class="btn btn-ghost btn-sm hidden" id="toggleProtectPageBtn" onclick="togglePageProtection()" title="Proteggi pagina" aria-label="Proteggi pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg> <span class="tab-action-label" id="toggleProtectLabel">Proteggi</span></button>
-<button class="btn btn-ghost btn-sm" onclick="renameCurrentPage()" title="Rinomina pagina" aria-label="Rinomina pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg> <span class="tab-action-label">Rinomina</span></button>
-<button class="btn btn-ghost btn-sm" id="deletePageBtn" onclick="deleteCurrentPage()" title="Elimina pagina" aria-label="Elimina pagina"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> <span class="tab-action-label">Elimina</span></button>
+<button class="btn btn-ghost btn-sm" id="trashBtn" onclick="openTrashModal()" title="Cestino pagine" aria-label="Cestino pagine"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg> <span class="tab-action-label">Cestino<span id="trashCount"></span></span></button>
+<button class="btn btn-ghost btn-sm hidden" id="toggleProtectPageBtn" onclick="togglePageProtection()" title="Proteggi pagina" aria-label="Proteggi pagina"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-shield"></use></svg> <span class="tab-action-label" id="toggleProtectLabel">Proteggi</span></button>
+<button class="btn btn-ghost btn-sm" onclick="renameCurrentPage()" title="Rinomina pagina" aria-label="Rinomina pagina"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-edit"></use></svg> <span class="tab-action-label">Rinomina</span></button>
+<button class="btn btn-ghost btn-sm" id="deletePageBtn" onclick="deleteCurrentPage()" title="Elimina pagina" aria-label="Elimina pagina"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg> <span class="tab-action-label">Elimina</span></button>
 </div>
 </div>
 
@@ -217,7 +417,7 @@
 <div class="modal-overlay hidden" id="spaceModal">
 <div class="modal modal-lg">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg> Dettaglio Parte</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-part"></use></svg> Dettaglio Parte</h3>
 <button class="modal-close" onclick="closeSpaceModal()">✕</button>
 </div>
 <form id="spaceForm" onsubmit="saveSpaceForm(event)">
@@ -235,7 +435,7 @@
       <span>Da</span>
       <b class="source-badge" id="spaceModalSrc"></b>
     </div>
-    <svg class="part-flow-arrow" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    <svg class="ic part-flow-arrow" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
     <div class="part-flow-node part-flow-target">
       <span>A</span>
       <b class="target-badge" id="spaceModalTarget"></b>
@@ -252,7 +452,7 @@
 <div class="form-group"><label class="label">Note Specifiche</label><textarea class="input" id="spaceNotes" rows="2" placeholder="Inserisci note sulla strada..." style="resize:none"></textarea></div>
 <div class="form-section">
   <div class="form-section-header">Tabella Dati Personalizzati</div>
-  <div class="form-group"><label class="label"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" style="vertical-align:middle;margin-right:.3rem"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>5 valori personalizzati</label>
+  <div class="form-group"><label class="label"><svg class="ic ic-violet" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-part"></use></svg>5 valori personalizzati</label>
   <div class="table-input-head" aria-hidden="true"><span></span><span>Parametro</span><span>Valore</span></div>
   <div class="table-inputs" id="tableInputs"></div></div>
 </div>
@@ -284,7 +484,7 @@
 <div class="modal-overlay hidden" id="boxModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg> Dettaglio Modifica</h3>
+<h3 class="modal-title"><svg class="ic ic-green" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-box"></use></svg> Dettaglio Modifica</h3>
 <button class="modal-close" onclick="closeBoxModal()">✕</button>
 </div>
 <form id="boxForm" onsubmit="saveBoxTitle(event)">
@@ -305,7 +505,7 @@
 <div class="modal-overlay hidden" id="zoneModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg> Dettaglio Zona</h3>
+<h3 class="modal-title"><svg class="ic ic-green" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-zone"></use></svg> Dettaglio Zona</h3>
 <button class="modal-close" onclick="closeLevelModal()">✕</button>
 </div>
 <form id="zoneForm" onsubmit="saveLevelDetails(event)">
@@ -341,7 +541,7 @@
 <div class="modal-overlay hidden" id="obligationModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg> Dettaglio Obbligazione</h3>
+<h3 class="modal-title"><svg class="ic ic-amber" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-obligation"></use></svg> Dettaglio Obbligazione</h3>
 <button class="modal-close" onclick="closeObligationModal()">✕</button>
 </div>
 <form id="obligationForm" onsubmit="saveObligation(event)">
@@ -360,7 +560,7 @@
 <div class="modal-overlay hidden" id="manageConnModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M9 17H7a5 5 0 010-10h2"/><path d="M15 7h2a5 5 0 010 10h-2"/><line x1="8" y1="12" x2="16" y2="12"/></svg> Gestisci Collegamenti Entrata</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-link"></use></svg> Gestisci Collegamenti Entrata</h3>
 <button class="modal-close" onclick="closeManageConnModal()">✕</button>
 </div>
 <div class="modal-content">
@@ -375,7 +575,7 @@
 <div class="modal-overlay hidden" id="settingsModal">
 <div class="modal modal-settings">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z"/></svg> Impostazioni Globali</h3>
+<h3 class="modal-title"><svg class="ic ic-violet" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-global"></use></svg> Impostazioni Globali</h3>
 <button class="modal-close" onclick="closeSettingsModal()">✕</button>
 </div>
 <form id="settingsForm" onsubmit="saveSettings(event)">
@@ -412,13 +612,13 @@
   <div class="fusion-settings-actions">
     <a class="btn btn-primary btn-sm" href="fusion360/installa_addin.bat" download>Scarica installazione (Windows)</a>
     <a class="btn btn-secondary btn-sm" href="fusion360/CascadeBridge.zip" download>Scarica add-in (.zip)</a>
-    <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Ponte JSON (opzionale)</button>
+    <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg> Ponte JSON (opzionale)</button>
     <button type="button" class="btn btn-secondary btn-sm" onclick="exportFusionDataCsv()" title="Esporta un CSV con i dati letti dai file Fusion collegati alle parti">Esporta dati Fusion</button>
     <button type="button" class="btn btn-ghost btn-sm" onclick="closeSettingsModal();openFusionModal();">Istruzioni</button>
   </div>
 </div>
 </div>
-<div class="modal-actions modal-actions-spread"><button type="button" class="btn btn-secondary" onclick="resetSettingsToDefault()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M21 12v5a2 2 0 01-2 2h-5"/></svg> Ripristina Default</button><button type="submit" class="btn btn-primary">Salva Impostazioni</button></div>
+<div class="modal-actions modal-actions-spread"><button type="button" class="btn btn-secondary" onclick="resetSettingsToDefault()"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-history"></use></svg> Ripristina Default</button><button type="submit" class="btn btn-primary">Salva Impostazioni</button></div>
 </form>
 </div>
 </div>
@@ -427,7 +627,7 @@
 <div class="modal-overlay hidden" id="reorderModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round"><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="18" x2="16" y2="18"/></svg> Riordina modifiche</h3>
+<h3 class="modal-title"><svg class="ic ic-green" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-rows"></use></svg> Riordina modifiche</h3>
 <button class="modal-close" onclick="closeReorderModal()">✕</button>
 </div>
 <div class="modal-content">
@@ -443,7 +643,7 @@
 <div class="modal-overlay hidden" id="collaborationModal">
 <div class="modal collaboration-modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/></svg> Collaborazione</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-cloud"></use></svg> Collaborazione</h3>
 <button type="button" class="modal-close" onclick="closeCollaborationModal()" aria-label="Chiudi">✕</button>
 </div>
 <div class="modal-content collab-content">
@@ -468,7 +668,7 @@
 <div class="modal-overlay hidden" id="nameModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Seleziona l'utente</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-user"></use></svg> Seleziona l'utente</h3>
 </div>
 <form id="nameForm" onsubmit="submitStartName(event)">
 <div class="modal-form-body">
@@ -489,7 +689,7 @@
 <div class="modal-overlay hidden" id="fusionModal">
 <div class="modal fusion-modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 7v6M9 10h6"/></svg> Ponte Fusion 360</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-fusion"></use></svg> Ponte Fusion 360</h3>
 <button class="modal-close" onclick="closeFusionModal()">✕</button>
 </div>
 <div class="modal-content fusion-content">
@@ -506,8 +706,8 @@
     <div class="fusion-step"><span class="fusion-step-num">3</span><div><b>Collega il file Fusion alla parte</b><p>Nella palette apri <b>File</b>, seleziona la parte e premi <b>Collega modello Fusion attivo</b>: nome del file Fusion e nome della parte restano sincronizzati e i dati del modello vengono salvati sulla parte. In <b>Parametri</b>, <b>Salva e applica a Fusion</b> aggiorna i parametri del modello.</p></div></div>
   </div>
   <div class="fusion-actions">
-    <button class="btn btn-secondary" onclick="exportFusionDataCsv()"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Esporta dati Fusion (.csv)</button>
-    <button class="btn btn-ghost" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Scarica ponte JSON (opzionale)</button>
+    <button class="btn btn-secondary" onclick="exportFusionDataCsv()"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg> Esporta dati Fusion (.csv)</button>
+    <button class="btn btn-ghost" onclick="exportFusionBridge()" title="File ponte facoltativo: di solito non serve"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-save"></use></svg> Scarica ponte JSON (opzionale)</button>
   </div>
   <p class="fusion-info" id="fusionBridgeInfo"></p>
   <p class="form-section-text fusion-note"><b>Rinomina globale:</b> cambiando il nome di un parametro nelle impostazioni o nel dettaglio di una parte, il nuovo nome viene applicato subito a tutte le parti del diagramma, comprese quelle create prima. L'add-in riporta la rinomina in Fusion, dove il parametro mantiene il valore e tutte le espressioni collegate continuano a funzionare.</p>
@@ -521,7 +721,7 @@
 <div class="modal-overlay hidden" id="failReasonModal" role="dialog" aria-modal="true" aria-labelledby="failReasonTitle">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title" id="failReasonTitle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> Motivo del fallimento</h3>
+<h3 class="modal-title" id="failReasonTitle"><svg class="ic ic-red" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-fail"></use></svg> Motivo del fallimento</h3>
 <button type="button" class="modal-close" onclick="cancelFailReason()" aria-label="Chiudi">✕</button>
 </div>
 <form id="failReasonForm" onsubmit="saveFailReason(event)">
@@ -602,7 +802,7 @@
 <div class="modal-overlay hidden" id="historyModal" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
 <div class="modal history-modal">
 <div class="modal-header">
-<h3 class="modal-title" id="historyModalTitle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg> Cronologia modifiche</h3>
+<h3 class="modal-title" id="historyModalTitle"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-history"></use></svg> Cronologia modifiche</h3>
 <button type="button" class="modal-close" onclick="closeHistoryModal()" aria-label="Chiudi">✕</button>
 </div>
 <div class="modal-form-body">
@@ -640,7 +840,7 @@
 <div class="modal-overlay hidden" id="trashModal">
 <div class="modal">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg> Cestino pagine</h3>
+<h3 class="modal-title"><svg class="ic ic-red" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-trash"></use></svg> Cestino pagine</h3>
 <button class="modal-close" onclick="closeTrashModal()" aria-label="Chiudi">✕</button>
 </div>
 <div class="modal-content" id="trashBody"></div>
@@ -652,7 +852,7 @@
 <div class="modal-overlay hidden" id="versionHistoryModal">
 <div class="modal modal-lg">
 <div class="modal-header">
-<h3 class="modal-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg> Cronologia versioni</h3>
+<h3 class="modal-title"><svg class="ic ic-blue" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-versions"></use></svg> Cronologia versioni</h3>
 <button class="modal-close" onclick="closeVersionHistoryModal()" aria-label="Chiudi">✕</button>
 </div>
 <div class="modal-content" id="versionHistoryBody"></div>
@@ -666,6 +866,6 @@
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20270102c"></script>
+<script defer src="app.js?v=20270102d"></script>
 </body>
 </html>

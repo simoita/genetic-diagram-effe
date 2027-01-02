@@ -46,11 +46,31 @@
   }
   .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
   .logo {
-    width: 28px; height: 28px; border-radius: 8px;
-    background: linear-gradient(135deg, var(--green), #0ea5e9);
-    display: grid; place-items: center; color: #04170c; font-weight: 900; font-size: 14px;
-    flex-shrink: 0;
+    width: 34px; height: 34px; border-radius: 10px;
+    display: grid; place-items: center;
+    flex-shrink: 0; overflow: hidden;
+    box-shadow: 0 6px 14px -6px rgba(0,0,0,.75);
   }
+  .logo svg { width: 100%; height: 100%; display: block; }
+  .active-doc {
+    display: flex; align-items: center; gap: 9px; padding: 8px 14px;
+    background: #0c1524; border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+  }
+  .active-doc:hover { background: #101b2e; }
+  .doc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .doc-dot.on { background: var(--green); box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
+  .active-doc-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+  .active-doc-copy b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .active-doc-copy span { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .badge.off { background: rgba(131,150,181,.14); color: var(--dim); }
+  .hint.checking { display: flex; align-items: center; gap: 6px; color: var(--blue); }
+  .mini-spin {
+    width: 11px; height: 11px; border-radius: 50%;
+    border: 2px solid rgba(96,165,250,.3); border-top-color: var(--blue);
+    display: inline-block; animation: cbSpin .8s linear infinite;
+  }
+  @keyframes cbSpin { to { transform: rotate(360deg); } }
   .brand h1 { font-size: 14px; margin: 0; letter-spacing: .2px; }
   .brand .sub { display: block; color: var(--muted); font-size: 10px; line-height: 1.2; }
   .top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
@@ -114,6 +134,7 @@
   }
   .tab:hover { color: var(--dim); background: transparent; }
   .tab.active { color: var(--text); border-bottom-color: var(--green); }
+  .tab-ic { width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px; }
   main { flex: 1; overflow: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
   section.tab-panel { display: none; flex-direction: column; gap: 10px; }
   section.tab-panel.active { display: flex; }
@@ -255,7 +276,25 @@
 <body>
 <header class="top">
   <div class="brand">
-    <div class="logo">C</div>
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="cbTile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16294f"/><stop offset="1" stop-color="#0a1630"/></linearGradient>
+          <linearGradient id="cbFlow" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset=".5" stop-color="#38bdf8"/><stop offset="1" stop-color="#34d399"/></linearGradient>
+          <linearGradient id="cbGreen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6ee7b7"/><stop offset="1" stop-color="#10b981"/></linearGradient>
+          <linearGradient id="cbViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c4b5fd"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
+        </defs>
+        <rect width="64" height="64" rx="14" fill="url(#cbTile)"/>
+        <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#ffffff" stroke-opacity=".14"/>
+        <path d="M46 20c-9 3-10 10-16 12.5S19 37 16 43" fill="none" stroke="url(#cbFlow)" stroke-width="3.4" stroke-linecap="round" stroke-opacity=".55"/>
+        <rect x="38" y="11" width="17" height="12" rx="5.5" fill="url(#cbViolet)"/>
+        <rect x="12" y="40" width="17" height="12" rx="5.5" fill="url(#cbGreen)"/>
+        <rect x="24" y="25.5" width="16" height="12.5" rx="5.5" fill="#0b1a33" stroke="#38bdf8" stroke-width="2.2"/>
+        <circle cx="32" cy="31.8" r="2.4" fill="#fbbf24"/>
+        <circle cx="46.5" cy="17" r="1.7" fill="#fff" fill-opacity=".8"/>
+        <circle cx="20.5" cy="46" r="1.7" fill="#04170c" fill-opacity=".45"/>
+      </svg>
+    </div>
     <div>
       <h1>Cascade Bridge</h1>
       <span class="sub">Fusion ↔ Diagramma ↔ Baricentro</span>
@@ -263,10 +302,19 @@
   </div>
   <div class="top-actions">
     <span id="sourcePill" class="pill">—</span>
-    <button type="button" class="btn-sm" data-action="refreshCloud" title="Rileggi il diagramma dal cloud">Aggiorna</button>
-    <button type="button" class="btn-sm" data-action="pickBridgeFile" title="Carica un file ponte JSON (alternativa al cloud)">JSON</button>
+    <button type="button" class="btn-sm" data-action="refreshCloud" title="Rileggi il diagramma dal cloud"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 10-2.3 6"/><path d="M20 4v7h-7"/></svg>Aggiorna</button>
+    <button type="button" class="btn-sm" data-action="pickBridgeFile" title="Carica un file ponte JSON (alternativa al cloud)"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 7l4-4 4 4"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg>JSON</button>
   </div>
 </header>
+
+<div class="active-doc" id="activeDocBar" title="Apri la scheda File e ricontrolla il file attivo in Fusion">
+  <span class="doc-dot" id="activeDocDot"></span>
+  <div class="active-doc-copy">
+    <b id="activeDocName">Controllo il file attivo in Fusion…</b>
+    <span id="activeDocLink">—</span>
+  </div>
+  <span class="badge off" id="activeDocBadge">—</span>
+</div>
 
 <div class="context">
   <label class="field"><span>Pagina</span><select id="pageSelect"></select></label>
@@ -274,11 +322,11 @@
 </div>
 
 <nav class="tabs">
-  <button type="button" class="tab active" data-tab="params">Lavoro</button>
-  <button type="button" class="tab" data-tab="diagram">Diagramma</button>
-  <button type="button" class="tab" data-tab="files">File</button>
-  <button type="button" class="tab" data-tab="baricentro">Baricentro</button>
-  <button type="button" class="tab" data-tab="settings">Impostazioni</button>
+  <button type="button" class="tab active" data-tab="params"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Lavoro</button>
+  <button type="button" class="tab" data-tab="diagram"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="6" height="5" rx="1.5"/><rect x="15" y="4" width="6" height="5" rx="1.5"/><rect x="9" y="15" width="6" height="5" rx="1.5"/><path d="M9 6.5h6M6 9v2.5h12V9M12 11.5V15"/></svg>Diagramma</button>
+  <button type="button" class="tab" data-tab="files"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/></svg>File</button>
+  <button type="button" class="tab" data-tab="baricentro"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Baricentro</button>
+  <button type="button" class="tab" data-tab="settings"><svg class="tab-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 01-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 01-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 01-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 010-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 012.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 014 0v.1a1.7 1.7 0 001 1.6 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 012.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 010 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Impostazioni</button>
 </nav>
 
 <main id="main">
@@ -317,6 +365,9 @@
   var adskAttempts = 0;
   var pickerOpen = false;
   var pickerQuery = '';
+  var filesTimer = null;
+  var filesChecking = false;
+  var bootRefreshDone = false;
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -465,6 +516,13 @@
         send('refreshCloud', { silent: true });
       }
     }
+    if (!bootRefreshDone) {
+      bootRefreshDone = true;
+      // Un secondo dopo l'apertura rilegge il file attivo in Fusion.
+      setTimeout(function () {
+        if (adskReady() && ui) send('refreshActive', {});
+      }, 1000);
+    }
   }
 
   window.fusionJavaScriptHandler = {
@@ -509,6 +567,7 @@
       !!ui.hasBridge
     );
 
+    renderActiveDoc();
     renderSelectors();
     renderHero();
     renderParams();
@@ -516,6 +575,41 @@
     renderFiles();
     renderBaricentro();
     renderSettings();
+  }
+
+  function renderActiveDoc() {
+    var bar = document.getElementById('activeDocBar');
+    if (!bar || !ui) return;
+    var doc = ui.activeDocument || {};
+    var hasDoc = !!(doc.name || ui.hasDesign);
+    var dot = document.getElementById('activeDocDot');
+    var nameEl = document.getElementById('activeDocName');
+    var linkEl = document.getElementById('activeDocLink');
+    var badge = document.getElementById('activeDocBadge');
+    if (nameEl) nameEl.textContent = hasDoc ? (doc.name || ui.designName || 'Modello attivo') : 'Nessun file Fusion attivo';
+    if (doc.linked) {
+      if (linkEl) linkEl.textContent = 'Collegato a «' + (doc.partName || doc.partId || 'parte') + '»' +
+        (doc.pageName ? ' · ' + doc.pageName : '') +
+        (doc.linkCount > 1 ? ' · ' + doc.linkCount + ' parti' : '');
+      if (badge) { badge.textContent = 'Collegato al diagramma'; badge.className = 'badge ok'; }
+      if (dot) dot.className = 'doc-dot on';
+    } else {
+      if (linkEl) linkEl.textContent = hasDoc ? 'Non collegato al diagramma' : 'Apri un file in Fusion';
+      if (badge) { badge.textContent = 'Non collegato'; badge.className = 'badge off'; }
+      if (dot) dot.className = 'doc-dot';
+    }
+  }
+
+  function scheduleFilesRefresh() {
+    filesChecking = true;
+    renderFiles();
+    if (filesTimer) clearTimeout(filesTimer);
+    filesTimer = setTimeout(function () {
+      filesTimer = null;
+      filesChecking = false;
+      if (adskReady()) send('refreshActive', {});
+      else renderFiles();
+    }, 1000);
   }
 
   function renderSelectors() {
@@ -757,13 +851,34 @@
 
   function renderFiles() {
     var host = document.getElementById('tab-files');
-    if (!host) return;
+    if (!host || !ui) return;
+    var doc = ui.activeDocument || {};
+    var hasDoc = !!(doc.name || ui.hasDesign);
+    var checking = filesChecking
+      ? '<p class="hint checking"><span class="mini-spin"></span>Controllo il file attivo in Fusion… (1 secondo)</p>'
+      : '';
+    var docCard =
+      '<div class="card">' +
+        '<div class="card-head"><h2>File attivo in Fusion</h2><span class="badge ' + (doc.linked ? 'ok' : 'off') + '">' +
+          (doc.linked ? 'Collegato al diagramma' : 'Non collegato') + '</span></div>' +
+        checking +
+        (hasDoc
+          ? '<div class="kv"><span>Documento</span><b>' + esc(doc.name || ui.designName || '—') + '</b></div>' +
+            (doc.linked
+              ? '<div class="kv"><span>Parte del diagramma</span><b>' + esc(doc.partName || '—') + '</b></div>' +
+                (doc.pageName ? '<div class="kv"><span>Pagina</span><b>' + esc(doc.pageName) + '</b></div>' : '') +
+                (doc.linkCount > 1 ? '<p class="hint">Lo stesso file è collegato a ' + doc.linkCount + ' parti del diagramma.</p>' : '')
+              : '<p class="hint">Questo file non è collegato a nessuna parte del diagramma. Per collegarlo apri la scheda Diagramma, scegli la parte e premi “Collega il file Fusion aperto”.</p>')
+          : '<p class="hint">Nessun modello Fusion aperto.</p>') +
+        '<p class="hint">La verifica del file attivo parte 1 secondo dopo l\'apertura della scheda File.</p>' +
+      '</div>';
     if (!ui.hasBridge || !ui.selectedPart) {
-      host.innerHTML = '<div class="card empty"><h2>Nessuna parte selezionata</h2><p>Scegli una parte nella scheda Diagramma o nell\'elenco in alto.</p></div>';
+      host.innerHTML = docCard +
+        '<div class="card empty"><h2>Nessuna parte selezionata</h2><p>Scegli una parte nella scheda Diagramma o nell\'elenco in alto per vedere il file della variante.</p></div>';
       return;
     }
     var part = ui.selectedPart;
-    host.innerHTML =
+    host.innerHTML = docCard +
       '<div class="card">' +
         '<div class="card-head"><h2>File della variante</h2></div>' +
         '<div class="kv"><span>Parte</span><b>' + esc(part.file || '—') + '</b></div>' +
@@ -806,7 +921,7 @@
         (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
         '<div class="actions"><button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
         '<p class="hint">' + (ready
-          ? 'Fatto: a ogni salvataggio del file in Fusion lo STEP si aggiorna da solo in Baricentro. Se la macchina esiste già, Baricentro aggiorna quella senza crearne una copia.'
+          ? 'A ogni salvataggio del file in Fusion lo STEP viene inviato in automatico a Baricentro, anche per i file non collegati al diagramma. Se la macchina esiste già, Baricentro la aggiorna senza crearne una copia.'
           : 'Per inviare lo STEP collega prima Baricentro con la password qui sotto.') + '</p>' +
         (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per inviare lo STEP.</p>') +
       '</div>' +
@@ -873,9 +988,17 @@
   }
 
   document.addEventListener('click', function (event) {
+    if (event.target.closest('#activeDocBar')) {
+      setActiveTab('files');
+      scheduleFilesRefresh();
+      return;
+    }
+
     var tabButton = event.target.closest('[data-tab]');
     if (tabButton) {
-      setActiveTab(tabButton.getAttribute('data-tab'));
+      var tabName = tabButton.getAttribute('data-tab');
+      setActiveTab(tabName);
+      if (tabName === 'files') scheduleFilesRefresh();
       return;
     }
 

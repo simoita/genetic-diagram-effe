@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import unicodedata
@@ -54,7 +55,7 @@ CMD_ID = 'CascadeBridgeShow'
 CMD_NAME = 'Cascade Bridge'
 PANEL_ID = 'SolidScriptsAddinsPanel'
 # Icona del diagramma per il pulsante dell'add-in (cartella con 16x16, 32x32, 64x64).
-ICON_FOLDER = './resources'
+ICON_FOLDER = os.path.join(ADDIN_DIR, 'resources')
 
 DEFAULT_DIAGRAM_ID = '00000000-0000-0000-0000-000000000000'
 # Configurazione pubblica del diagramma condiviso: gli stessi valori publici
@@ -84,7 +85,6 @@ DEFAULT_SETTINGS = {
     'last_part_id': '',
     'baricentro_endpoint': DEFAULT_BARICENTRO_ENDPOINT,
     'baricentro_project': DEFAULT_BARICENTRO_PROJECT,
-    'baricentro_key': '',
     'baricentro_password': '',
     'baricentro_db': 'baricentro',
     'baricentro_bucket': 'baricentro-files',
@@ -198,17 +198,20 @@ def _load_settings():
         data['supabase_key'] = DEFAULT_SUPABASE_KEY
     if not isinstance(data.get('diagram_id'), str) or not data.get('diagram_id'):
         data['diagram_id'] = DEFAULT_DIAGRAM_ID
+    # Endpoint e Project ID sono pubblici e fissi: non servono chiavi API.
+    data['baricentro_endpoint'] = DEFAULT_BARICENTRO_ENDPOINT
+    data['baricentro_project'] = DEFAULT_BARICENTRO_PROJECT
+    data.pop('baricentro_key', None)
     for key, fallback in (
-        ('baricentro_endpoint', DEFAULT_BARICENTRO_ENDPOINT),
-        ('baricentro_project', DEFAULT_BARICENTRO_PROJECT),
-        ('baricentro_key', ''),
         ('baricentro_password', ''),
         ('baricentro_db', 'baricentro'),
         ('baricentro_bucket', 'baricentro-files'),
         ('baricentro_last_sent', ''),
         ('baricentro_last_name', ''),
     ):
-        if not str(data.get(key) or '').strip():
+        if key not in data or data.get(key) is None:
+            data[key] = fallback
+        elif key != 'baricentro_password' and not str(data.get(key) or '').strip():
             data[key] = fallback
     _settings = data
 
@@ -344,7 +347,6 @@ def _baricentro_settings():
     return {
         'endpoint': str(_settings.get('baricentro_endpoint') or DEFAULT_BARICENTRO_ENDPOINT).strip().rstrip('/'),
         'project': str(_settings.get('baricentro_project') or DEFAULT_BARICENTRO_PROJECT).strip(),
-        'key': str(_settings.get('baricentro_key') or '').strip(),
         'db': str(_settings.get('baricentro_db') or 'baricentro').strip() or 'baricentro',
         'bucket': str(_settings.get('baricentro_bucket') or 'baricentro-files').strip() or 'baricentro-files',
     }
@@ -367,7 +369,7 @@ def _baricentro_password():
 
 def _baricentro_ready():
     cfg = _baricentro_settings()
-    return bool(cfg['endpoint'] and cfg['project'] and (cfg['key'] or _baricentro_password()))
+    return bool(cfg['endpoint'] and cfg['project'] and _baricentro_password())
 
 
 def _baricentro_login(force=False):
@@ -406,7 +408,7 @@ def _baricentro_request(method, path, body=None, timeout=60):
     cfg = _baricentro_settings()
     if not (cfg['endpoint'] and cfg['project']):
         raise RuntimeError('Baricentro non configurato.')
-    if not (cfg['key'] or _baricentro_password()):
+    if not _baricentro_password():
         raise RuntimeError('Password Baricentro mancante: inseriscila nella scheda Baricentro.')
     data = None
     if body is not None:
@@ -417,10 +419,7 @@ def _baricentro_request(method, path, body=None, timeout=60):
             'X-Appwrite-Project': cfg['project'],
             'Accept': 'application/json',
         }
-        if cfg['key']:
-            headers['X-Appwrite-Key'] = cfg['key']
-        else:
-            headers['Cookie'] = _baricentro_login(force=(attempt > 0))
+        headers['Cookie'] = _baricentro_login(force=(attempt > 0))
         if data is not None:
             headers['Content-Type'] = 'application/json'
         request = urllib.request.Request(cfg['endpoint'] + path, data=data, method=method)
@@ -431,7 +430,7 @@ def _baricentro_request(method, path, body=None, timeout=60):
                 raw = response.read().decode('utf-8')
             break
         except urllib.error.HTTPError as exc:
-            if exc.code == 401 and not cfg['key'] and attempt == 0:
+            if exc.code == 401 and attempt == 0:
                 continue
             detail = ''
             try:
@@ -491,8 +490,6 @@ def _baricentro_upload_step(file_path, file_id, file_name):
     parts.append(('--' + boundary + '--\r\n').encode('utf-8'))
     body = b''.join(parts)
     url = cfg['endpoint'] + '/storage/buckets/{}/files'.format(urllib.parse.quote(cfg['bucket'], safe=''))
-    if not (cfg['key'] or _baricentro_password()):
-        raise RuntimeError('Password Baricentro mancante: inseriscila nella scheda Baricentro.')
     raw = ''
     for attempt in range(2):
         headers = {
@@ -500,10 +497,7 @@ def _baricentro_upload_step(file_path, file_id, file_name):
             'Content-Type': 'multipart/form-data; boundary=' + boundary,
             'Accept': 'application/json',
         }
-        if cfg['key']:
-            headers['X-Appwrite-Key'] = cfg['key']
-        else:
-            headers['Cookie'] = _baricentro_login(force=(attempt > 0))
+        headers['Cookie'] = _baricentro_login(force=(attempt > 0))
         request = urllib.request.Request(url, data=body, method='POST')
         for name, value in headers.items():
             request.add_header(name, value)
@@ -512,7 +506,7 @@ def _baricentro_upload_step(file_path, file_id, file_name):
                 raw = response.read().decode('utf-8')
             break
         except urllib.error.HTTPError as exc:
-            if exc.code == 401 and not cfg['key'] and attempt == 0:
+            if exc.code == 401 and attempt == 0:
                 continue
             detail = ''
             try:
@@ -664,152 +658,172 @@ def _baricentro_find_machine(doc_id, part_id=''):
     return None
 
 
-def _baricentro_send_step():
-    """Esporta il modello attivo e lo invia a Baricentro.
-
-    Se la macchina esiste già (stesso documento Fusion o stessa parte), aggiorna
-    quella riga con il nuovo STEP: Baricentro la aggiorna senza crearne una copia.
-    """
-    if not _baricentro_ready():
-        raise RuntimeError('Password Baricentro mancante: inseriscila nella scheda Baricentro.')
+def _baricentro_export_active():
+    """Esporta il modello attivo in STEP e prepara i dati per l'invio."""
     design = _get_design()
     doc = _active_document()
     info = _document_info(doc)
     doc_name = info.get('name') or _design_name(design) or 'Parte'
-    link = _baricentro_diagram_link(
-        info.get('id') or '', doc_name,
-        str(_selected_part or ''), str(_selected_page or ''))
+    _ensure_dirs()
+    export_path = os.path.join(EXPORT_DIR, 'baricentro_{}.step'.format(time.strftime('%Y%m%d_%H%M%S')))
+    _log('Esporto STEP per Baricentro: {}'.format(doc_name))
+    _export_active_design_step(export_path)
+    return {
+        'path': export_path,
+        'docId': info.get('id') or '',
+        'docName': doc_name,
+        'pageId': str(_selected_page or ''),
+        'partId': str(_selected_part or ''),
+    }
+
+
+def _baricentro_upload_and_record(job):
+    """Carica lo STEP su Appwrite e aggiorna o crea la riga in Baricentro.
+
+    Usa solo rete e file: si può chiamare anche da un thread secondario.
+    """
+    export_path = job.get('path') or ''
+    doc_id = str(job.get('docId') or '')
+    doc_name = str(job.get('docName') or '') or 'Parte'
+    try:
+        size = os.path.getsize(export_path)
+    except Exception:
+        raise RuntimeError('File STEP esportato non trovato.')
+    if size > 50000000:
+        raise RuntimeError('Lo STEP supera 50 MB (limite Appwrite Free): {:.1f} MB.'.format(size / 1000000.0))
+    with io.open(export_path, 'rb') as handle:
+        raw = handle.read()
+    step_sha = hashlib.sha256(raw).hexdigest()
+    cfg = _baricentro_settings()
+    link = _baricentro_diagram_link(doc_id, doc_name, str(job.get('partId') or ''), str(job.get('pageId') or ''))
     part_name = link.get('partName') or doc_name
     part_id = link.get('partId') or ''
     page_id = link.get('pageId') or ''
     if not part_id and _bridge and _valid_state(_bridge.get('state')):
-        page = _find_page(_bridge.get('state'), _selected_page)
-        conn = _find_conn(page, _selected_part)
+        page = _find_page(_bridge.get('state'), job.get('pageId') or _selected_page)
+        conn = _find_conn(page, job.get('partId') or _selected_part)
         if conn is not None:
             part_name = _part_name(conn) or part_name
             part_id = str(conn.get('id') or '')
             page_id = str(page.get('id') or '') if page else ''
-    _ensure_dirs()
-    export_path = os.path.join(EXPORT_DIR, 'baricentro_{}.step'.format(time.strftime('%Y%m%d_%H%M%S')))
-    _log('Esporto STEP per Baricentro: {}'.format(part_name))
-    _export_active_design_step(export_path)
-    try:
-        size = os.path.getsize(export_path)
-        if size > 50000000:
-            raise RuntimeError('Lo STEP supera 50 MB (limite Appwrite Free): {:.1f} MB.'.format(size / 1000000.0))
-        with io.open(export_path, 'rb') as handle:
-            raw = handle.read()
-        step_sha = hashlib.sha256(raw).hexdigest()
-        cfg = _baricentro_settings()
-        existing = _baricentro_find_machine(info.get('id') or '', part_id)
-        stamp_id = uuid.uuid4().hex[:24]
-        step_file_id = 'step-' + stamp_id
-        step_name = part_name if re.search(r'\.(step|stp)$', part_name, re.I) else (part_name + '.step')
-        now = _now_iso()
-        if existing:
-            row_id = str(existing.get('$id') or '')
-            if not row_id:
-                raise RuntimeError('Riga Baricentro non valida.')
-            _baricentro_upload_step(export_path, step_file_id, step_name)
-            meta = _parse_json_object(existing.get('meta'))
-            meta.update({
-                'id': row_id,
-                'fileName': step_name,
-                'fileSize': size,
-                'source': 'fusion',
-                'fusionDocId': info.get('id') or meta.get('fusionDocId') or '',
-                'fusionName': doc_name,
-            })
-            if part_id:
-                meta['partId'] = part_id
-            if page_id:
-                meta['pageId'] = page_id
-            if part_name and not meta.get('diagramPart'):
-                meta['diagramPart'] = part_name
-            data = {
-                'stepFileId': step_file_id,
-                'stepName': step_name,
-                'stepSha': step_sha,
-                'status': 'update',
-                'partId': part_id or existing.get('partId') or '',
-                'pageId': page_id or existing.get('pageId') or '',
-                'fusionDocId': info.get('id') or existing.get('fusionDocId') or '',
-                'fusionName': doc_name,
-                'meta': _json_safe_dumps(meta),
-                'updatedAt': now,
-            }
-            path = '/tablesdb/{}/tables/machines/rows/{}'.format(
-                urllib.parse.quote(cfg['db'], safe=''),
-                urllib.parse.quote(row_id, safe=''),
-            )
-            try:
-                _baricentro_request('PATCH', path, {'data': data})
-            except Exception:
-                _baricentro_delete_file(step_file_id)
-                raise
-            old_step = str(existing.get('stepFileId') or '')
-            if old_step and old_step != step_file_id:
-                _baricentro_delete_file(old_step)
-            final_name = str(existing.get('name') or part_name)
-            _settings['baricentro_last_sent'] = now
-            _settings['baricentro_last_name'] = final_name
-            _save_settings()
-            _log('STEP aggiornato in Baricentro: {} ({} KB)'.format(final_name, max(1, int(round(size / 1024.0)))))
-            return {'name': final_name, 'size': size, 'rowId': row_id, 'updated': True}
-        row_id = 'fusion-' + stamp_id
+    existing = _baricentro_find_machine(doc_id, part_id)
+    stamp_id = uuid.uuid4().hex[:24]
+    step_file_id = 'step-' + stamp_id
+    step_name = part_name if re.search(r'\.(step|stp)$', part_name, re.I) else (part_name + '.step')
+    now = _now_iso()
+    if existing:
+        row_id = str(existing.get('$id') or '')
+        if not row_id:
+            raise RuntimeError('Riga Baricentro non valida.')
         _baricentro_upload_step(export_path, step_file_id, step_name)
-        notes = 'Importata da Fusion 360'
-        if doc_name and doc_name != part_name:
-            notes += ' · ' + doc_name
-        meta = {
+        meta = _parse_json_object(existing.get('meta'))
+        meta.update({
             'id': row_id,
-            'name': part_name,
             'fileName': step_name,
             'fileSize': size,
             'source': 'fusion',
-            'category': 'stem',
-            'hidden': False,
-            'notes': notes,
-            'partId': part_id,
-            'pageId': page_id,
-            'diagramPart': part_name,
-            'fusionDocId': info.get('id') or '',
+            'fusionDocId': doc_id or meta.get('fusionDocId') or '',
             'fusionName': doc_name,
-            'stem': {},
-            'aero': None,
-            'assignments': {}
-        }
+        })
+        if part_id:
+            meta['partId'] = part_id
+        if page_id:
+            meta['pageId'] = page_id
+        if part_name and not meta.get('diagramPart'):
+            meta['diagramPart'] = part_name
         data = {
-            'key': row_id,
-            'name': part_name,
-            'source': 'fusion',
-            'status': 'inbox',
-            'partId': part_id,
-            'pageId': page_id,
             'stepFileId': step_file_id,
             'stepName': step_name,
             'stepSha': step_sha,
-            'fusionDocId': info.get('id') or '',
+            'status': 'update',
+            'partId': part_id or existing.get('partId') or '',
+            'pageId': page_id or existing.get('pageId') or '',
+            'fusionDocId': doc_id or existing.get('fusionDocId') or '',
             'fusionName': doc_name,
             'meta': _json_safe_dumps(meta),
-            'createdAt': now,
             'updatedAt': now,
         }
-        path = '/tablesdb/{}/tables/machines/rows'.format(urllib.parse.quote(cfg['db'], safe=''))
+        path = '/tablesdb/{}/tables/machines/rows/{}'.format(
+            urllib.parse.quote(cfg['db'], safe=''),
+            urllib.parse.quote(row_id, safe=''),
+        )
         try:
-            _baricentro_request('POST', path, {'rowId': row_id, 'data': data})
+            _baricentro_request('PATCH', path, {'data': data})
         except Exception:
             _baricentro_delete_file(step_file_id)
             raise
+        old_step = str(existing.get('stepFileId') or '')
+        if old_step and old_step != step_file_id:
+            _baricentro_delete_file(old_step)
+        final_name = str(existing.get('name') or part_name)
         _settings['baricentro_last_sent'] = now
-        _settings['baricentro_last_name'] = part_name
+        _settings['baricentro_last_name'] = final_name
         _save_settings()
-        _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
-        return {'name': part_name, 'size': size, 'rowId': row_id, 'updated': False}
+        _log('STEP aggiornato in Baricentro: {} ({} KB)'.format(final_name, max(1, int(round(size / 1024.0)))))
+        return {'name': final_name, 'size': size, 'rowId': row_id, 'updated': True}
+    row_id = 'fusion-' + stamp_id
+    _baricentro_upload_step(export_path, step_file_id, step_name)
+    notes = 'Importata da Fusion 360'
+    if doc_name and doc_name != part_name:
+        notes += ' · ' + doc_name
+    meta = {
+        'id': row_id,
+        'name': part_name,
+        'fileName': step_name,
+        'fileSize': size,
+        'source': 'fusion',
+        'category': 'stem',
+        'hidden': False,
+        'notes': notes,
+        'partId': part_id,
+        'pageId': page_id,
+        'diagramPart': part_name,
+        'fusionDocId': doc_id,
+        'fusionName': doc_name,
+        'stem': {},
+        'aero': None,
+        'assignments': {}
+    }
+    data = {
+        'key': row_id,
+        'name': part_name,
+        'source': 'fusion',
+        'status': 'inbox',
+        'partId': part_id,
+        'pageId': page_id,
+        'stepFileId': step_file_id,
+        'stepName': step_name,
+        'stepSha': step_sha,
+        'fusionDocId': doc_id,
+        'fusionName': doc_name,
+        'meta': _json_safe_dumps(meta),
+        'createdAt': now,
+        'updatedAt': now,
+    }
+    path = '/tablesdb/{}/tables/machines/rows'.format(urllib.parse.quote(cfg['db'], safe=''))
+    try:
+        _baricentro_request('POST', path, {'rowId': row_id, 'data': data})
+    except Exception:
+        _baricentro_delete_file(step_file_id)
+        raise
+    _settings['baricentro_last_sent'] = now
+    _settings['baricentro_last_name'] = part_name
+    _save_settings()
+    _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
+    return {'name': part_name, 'size': size, 'rowId': row_id, 'updated': False}
+
+
+def _baricentro_send_step():
+    """Esporta il modello attivo e lo invia subito a Baricentro."""
+    if not _baricentro_ready():
+        raise RuntimeError('Password Baricentro mancante: inseriscila nella scheda Baricentro.')
+    job = _baricentro_export_active()
+    try:
+        return _baricentro_upload_and_record(job)
     finally:
         try:
-            if os.path.isfile(export_path):
-                os.remove(export_path)
+            if os.path.isfile(job.get('path') or ''):
+                os.remove(job['path'])
         except Exception:
             pass
 
@@ -2329,6 +2343,78 @@ def _export_fusion_csv():
     return path
 
 
+
+def _links_for_document(state, doc_id, doc_name):
+    """Parti del diagramma collegate a un documento Fusion (per ID o per nome)."""
+    links = []
+    if not _valid_state(state):
+        return links
+    doc_id = str(doc_id or '').strip()
+    wanted = _norm_part_name(doc_name)
+    for page in state.get('pages') or []:
+        if not isinstance(page, dict):
+            continue
+        for conn in page.get('connections') or []:
+            if not isinstance(conn, dict) or conn.get('disconnected'):
+                continue
+            matched = bool(doc_id) and str(conn.get('fusionDocId') or '').strip() == doc_id
+            if not matched and wanted:
+                names = set()
+                for raw in (
+                    conn.get('file'),
+                    conn.get('manualFile') if conn.get('fileManual') is True else '',
+                    conn.get('lockedFile') if conn.get('fileLocked') is True else '',
+                    conn.get('fusionName'),
+                ):
+                    normalized = _norm_part_name(raw)
+                    if normalized:
+                        names.add(normalized)
+                matched = wanted in names
+            if matched:
+                links.append({
+                    'pageId': str(page.get('id') or ''),
+                    'pageName': str(page.get('name') or ''),
+                    'partId': str(conn.get('id') or ''),
+                    'partName': _part_name(conn) or str(conn.get('fusionName') or ''),
+                    'fusionName': str(conn.get('fusionName') or ''),
+                })
+    return links
+
+
+def _active_document_summary():
+    """File attivo in Fusion e stato del collegamento al diagramma."""
+    doc = _active_document()
+    info = _document_info(doc)
+    doc_name = info.get('name') or ''
+    doc_id = info.get('id') or ''
+    has_design = False
+    try:
+        has_design = bool(_get_design(required=False))
+    except Exception:
+        has_design = False
+    state = _bridge.get('state') if _bridge else None
+    links = _links_for_document(state, doc_id, doc_name)
+    primary = None
+    for item in links:
+        if item['partId'] == str(_selected_part or '') and item['pageId'] == str(_selected_page or ''):
+            primary = item
+            break
+    if primary is None and links:
+        primary = links[0]
+    return {
+        'name': doc_name,
+        'id': doc_id,
+        'hasDesign': has_design,
+        'linked': bool(links),
+        'linkCount': len(links),
+        'partId': primary['partId'] if primary else '',
+        'pageId': primary['pageId'] if primary else '',
+        'partName': primary['partName'] if primary else '',
+        'pageName': primary['pageName'] if primary else '',
+        'linkedParts': links,
+    }
+
+
 # --------------------------------------------------------------------------
 # UI state per la palette
 # --------------------------------------------------------------------------
@@ -2350,7 +2436,7 @@ def _ui_state():
         'dataFolder': DATA_DIR,
         'baricentro': {
             'configured': _baricentro_ready(),
-            'authMode': 'key' if bcfg['key'] else ('password' if _baricentro_password() else ''),
+            'authMode': 'password' if _baricentro_password() else '',
             'ownPassword': bool(str(_settings.get('baricentro_password') or '').strip()),
             'passwordFromStep': (not str(_settings.get('baricentro_password') or '').strip()) and bool(_baricentro_password()),
             'lastSent': _settings.get('baricentro_last_sent') or '',
@@ -2393,6 +2479,22 @@ def _ui_state():
             payload['mappingCount'] = len(mapping)
     except Exception:
         _log('Lettura design non riuscita: {}'.format(traceback.format_exc()), 'warn')
+
+    try:
+        payload['activeDocument'] = _active_document_summary()
+    except Exception:
+        payload['activeDocument'] = {
+            'name': payload.get('designName') or '',
+            'id': '',
+            'hasDesign': payload['hasDesign'],
+            'linked': False,
+            'linkCount': 0,
+            'partId': '',
+            'pageId': '',
+            'partName': '',
+            'pageName': '',
+            'linkedParts': [],
+        }
 
     if valid:
         pages = state.get('pages') or []
@@ -2590,6 +2692,10 @@ def _handle_action(action, payload):
             return {}
         return _flash('success', 'Diagramma aggiornato dal cloud.')
 
+    if action == 'refreshActive':
+        # Rilegge solo il file attivo in Fusion: lo stato aggiornato viene rimandato alla palette.
+        return {}
+
     if action == 'loadJson':
         path = _pick_file('Apri diagramma o ponte Fusion', 'JSON (*.json)')
         if not path:
@@ -2642,12 +2748,12 @@ def _handle_action(action, payload):
             _baricentro_session.update({'password': '', 'cookie': ''})
         _save_settings()
         if not _baricentro_ready():
-            return _flash('warn', 'Password Baricentro mancante: scrivila e premi Salva password.')
+            return _flash('warn', 'Inserisci la password di Baricentro e premi Salva password e verifica.')
         try:
             _baricentro_test()
         except Exception as exc:
             return _flash('error', 'Password salvata, ma il collegamento non risponde: {}'.format(exc))
-        return _flash('success', 'Baricentro collegato: password verificata. Da ora lo STEP si aggiorna da solo a ogni salvataggio in Fusion.')
+        return _flash('success', 'Baricentro collegato: password verificata. Da ora lo STEP si invia da solo a ogni salvataggio in Fusion.')
 
     if action == 'testBaricentro':
         _baricentro_test()
@@ -2890,42 +2996,59 @@ def _write_mapping_from_state():
 # Palette ed eventi
 # --------------------------------------------------------------------------
 
+_auto_send_busy = False
+
+
 def _auto_send_step(doc=None):
-    """Dopo il salvataggio in Fusion aggiorna subito lo STEP in Baricentro."""
+    """Dopo ogni salvataggio in Fusion esporta lo STEP e lo invia a Baricentro."""
+    global _auto_send_busy
     if _auto_save_busy or not _baricentro_ready():
         return
     try:
         doc = doc or _active_document()
         info = _document_info(doc)
+        if not _get_design(required=False):
+            return
     except Exception:
         return
-    doc_id = info.get('id') or ''
-    doc_name = info.get('name') or ''
-    if not doc_id and not doc_name:
+    key = info.get('id') or info.get('name') or ''
+    if not key:
         return
-    key = doc_id or doc_name
     now = time.time()
     if now - _auto_send_recent.get(key, 0) < 2.5:
         return
-    link = _baricentro_diagram_link(doc_id, doc_name)
-    existing = None
-    try:
-        existing = _baricentro_find_machine(doc_id, link.get('partId') or '')
-    except Exception:
-        existing = None
-    # Solo documenti collegati a una parte del diagramma o già presenti in Baricentro.
-    if not link.get('partId') and not existing:
+    if _auto_send_busy:
         return
     _auto_send_recent[key] = now
     try:
-        result = _baricentro_send_step()
-        kb = max(1, int(round(result['size'] / 1024.0)))
-        if result.get('updated'):
-            _log('STEP aggiornato in automatico dopo il salvataggio: {} ({} KB)'.format(result['name'], kb))
-        else:
-            _log('STEP inviato in automatico dopo il salvataggio: {} ({} KB)'.format(result['name'], kb))
+        job = _baricentro_export_active()
     except Exception as exc:
-        _log('Invio automatico STEP non riuscito: {}'.format(exc), 'error')
+        _log('Esportazione STEP automatica non riuscita: {}'.format(exc), 'error')
+        return
+    _auto_send_busy = True
+
+    def worker():
+        global _auto_send_busy
+        try:
+            result = _baricentro_upload_and_record(job)
+            kb = max(1, int(round(result['size'] / 1024.0)))
+            kind = 'aggiornato' if result.get('updated') else 'inviato'
+            _log('STEP {} in automatico dopo il salvataggio: {} ({} KB)'.format(kind, result['name'], kb))
+        except Exception as exc:
+            _log('Invio automatico STEP non riuscito: {}'.format(exc), 'error')
+        finally:
+            _auto_send_busy = False
+            try:
+                if os.path.isfile(job.get('path') or ''):
+                    os.remove(job['path'])
+            except Exception:
+                pass
+
+    try:
+        threading.Thread(target=worker, daemon=True).start()
+    except Exception as exc:
+        _auto_send_busy = False
+        _log('Invio automatico STEP non avviato: {}'.format(exc), 'error')
     try:
         _send_state()
     except Exception:
@@ -2946,6 +3069,17 @@ class _DocumentSavedHandler(adsk.core.DocumentEventHandler):
             _auto_send_step(doc)
         except Exception:
             _log('Evento salvataggio non gestito: {}'.format(traceback.format_exc()), 'warn')
+
+
+class _DocumentActivatedHandler(adsk.core.DocumentEventHandler):
+    def __init__(self):
+        super().__init__()
+
+    def notify(self, args):
+        try:
+            _send_state()
+        except Exception:
+            pass
 
 
 class _HtmlHandler(adsk.core.HTMLEventHandler):
@@ -3081,6 +3215,14 @@ def run(context):
             _saved_handler = None
             _log('Evento salvataggio documento non disponibile: {}'.format(traceback.format_exc()), 'warn')
 
+        # Quando cambia il file attivo la palette aggiorna subito il collegamento al diagramma.
+        try:
+            _activated_handler = _DocumentActivatedHandler()
+            _app.documentActivated.add(_activated_handler)
+            _handlers.append(_activated_handler)
+        except Exception:
+            _log('Evento cambio documento non disponibile: {}'.format(traceback.format_exc()), 'warn')
+
         command_definition = _ui.commandDefinitions.itemById(CMD_ID)
         if not command_definition:
             command_definition = _ui.commandDefinitions.addButtonDefinition(
@@ -3093,10 +3235,28 @@ def run(context):
             _handlers.append(on_created)
 
         panel = _ui.allToolbarPanels.itemById(PANEL_ID)
-        if panel and not panel.controls.itemById(CMD_ID):
-            panel.controls.addCommand(command_definition)
+        if panel is None:
+            workspace = _ui.workspaces.itemById('FusionSolidEnvironment')
+            if workspace:
+                for tab_id in ('UtilitiesTab', 'ToolsTab', 'SolidTab'):
+                    tab = workspace.toolbarTabs.itemById(tab_id)
+                    if tab:
+                        panel = tab.toolbarPanels.itemById(PANEL_ID)
+                        if panel:
+                            break
+        if panel:
+            control = panel.controls.itemById(CMD_ID)
+            if control is None:
+                control = panel.controls.addCommand(command_definition)
+            try:
+                control.isPromotedByDefault = True
+                control.isPromoted = True
+            except Exception:
+                pass
+        else:
+            _log('Pannello Add-Ins non trovato: il pulsante Cascade Bridge non è stato aggiunto alla barra.', 'warn')
 
-        _log('Cascade Bridge avviato. Clicca "Cascade Bridge" nel pannello Script e Add-in.')
+        _log('Cascade Bridge avviato. Clicca "Cascade Bridge" nella scheda Utilità.')
     except Exception:
         if _ui:
             _ui.messageBox('Cascade Bridge non avviato:\n{}'.format(traceback.format_exc()))
@@ -3115,8 +3275,16 @@ def stop(context):
             palette = _ui.palettes.itemById(PALETTE_ID)
             if palette:
                 palette.deleteMe()
-            panel = _ui.allToolbarPanels.itemById(PANEL_ID)
-            if panel:
+            panels = [_ui.allToolbarPanels.itemById(PANEL_ID)]
+            workspace = _ui.workspaces.itemById('FusionSolidEnvironment')
+            if workspace:
+                for tab_id in ('UtilitiesTab', 'ToolsTab', 'SolidTab'):
+                    tab = workspace.toolbarTabs.itemById(tab_id)
+                    if tab:
+                        panels.append(tab.toolbarPanels.itemById(PANEL_ID))
+            for panel in panels:
+                if not panel:
+                    continue
                 control = panel.controls.itemById(CMD_ID)
                 if control:
                     control.deleteMe()
