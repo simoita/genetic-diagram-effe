@@ -33,7 +33,7 @@ Tutti i file dell'add-in sono scaricabili dal sito dell'app
    `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\CascadeBridge`.
 3. Apri Fusion 360 → **Strumenti → Add-in → Script e Add-in** → scheda **Add-in**.
 4. Seleziona **CascadeBridge** e premi **Run**.
-5. Nella scheda **Strumenti**, pannello **Script e Add-in**, compare il comando **Cascade Bridge**.
+5. Nella scheda **Utilità**, pannello **Add-Ins**, compare il pulsante con icona **Cascade Bridge**.
 
 Installazione su macOS: scarica `CascadeBridge.zip`, estrai la cartella
 `CascadeBridge` e copiala in
@@ -57,7 +57,7 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
 
 ## Uso
 
-- **Pagina / Parte**: scegli la pagina e la variante da applicare al modello. Il selettore della parte mostra fase, zona e nome del file, con ricerca per nome, fase o zona; le parti senza nome non compaiono nell'elenco finché non ricevono un nome nel diagramma.
+- **Pagina / Parte**: scegli la pagina e la variante da applicare al modello. Il selettore della parte mostra fase, zona e nome del file, con ricerca per nome, fase o zona; le parti senza nome non compaiono nell'elenco finché non ricevono un nome nel diagramma. Accanto alla parte selezionata e in ogni voce dell'elenco compaiono le etichette **Collegato a Diagramma** e **Collegato a Baricentro**. (Fusion non permette agli add-in di aggiungere etichette nel pannello dati nativo: le etichette sono nella barra laterale di Cascade Bridge, in alto e nel selettore della parte.)
 - **Parametri**: i 5 nomi sono globali, i valori sono quelli della variante scelta.
   - **Salva e applica a Fusion**: salva nomi/valori nel diagramma e li applica al modello.
   - **Salva nel diagramma**: scrive solo nel cloud/file ponte.
@@ -70,8 +70,8 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
   (**Collega modello Fusion attivo**): il nome del documento Fusion e il nome della
   parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
   il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
-  Quando una parte è collegata, nel diagramma compare l'etichetta arancione **Fusion** sulla scheda della parte. La palette mostra sempre in alto (barra del file attivo) se il file aperto in Fusion è collegato al diagramma e a quale parte; lo stato si aggiorna da solo quando cambi file in Fusion. Aprendo la scheda **File**, e un secondo dopo l'apertura della palette, l'add-in ricontrolla il file attivo in Fusion. Il pulsante **Cascade Bridge** compare con la sua icona nella scheda **Utilità** di Fusion (pannello Add-Ins). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
-  Lo stesso file Fusion può restare collegato a più parti: se colleghi il file aperto a una parte diversa, il collegamento con la parte vecchia non si cancella e il nome del file non cambia.
+  Quando una parte è collegata, nel diagramma compare l'etichetta **Diagramma** sulla scheda della parte. La palette mostra sempre in alto (barra del file attivo) il file aperto in Fusion con due etichette: **Collegato a Diagramma** / **Non collegato a Diagramma** e **Collegato a Baricentro** / **Non collegato a Baricentro**. All'apertura della palette la parte selezionata segue sempre il file Fusion attivo: se il file è collegato mostra la sua parte, se non è collegato viene suggerita la parte del diagramma con lo stesso nome (e l'add-in non tiene più il collegamento del file precedente). Se scegli una parte con un nome diverso, Fusion chiede conferma e poi rinomina il file. Lo stato si aggiorna da solo quando cambi file in Fusion. Aprendo la scheda **File**, e un secondo dopo l'apertura della palette, l'add-in ricontrolla il file attivo in Fusion e l'elenco di Baricentro. Il pulsante **Cascade Bridge** compare con la sua icona nella scheda **Utilità** di Fusion (pannello Add-Ins). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
+  Lo stesso file Fusion può restare collegato a più parti: se colleghi un file già collegato a una parte diversa, il collegamento con la parte vecchia non si cancella e il nome del file non cambia.
   Il collegamento è legato allo specifico file Fusion: se fai **Salva con nome**, il
   nuovo file non resta collegato alla parte. Il collegamento resta salvato sul cloud
   anche quando Fusion o il diagramma sono chiusi: riaprendo lo stesso file Fusion la
@@ -103,12 +103,12 @@ nella colonna **In Fusion**.
 La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano. A ogni salvataggio normale del file in Fusion lo STEP viene inviato in automatico a Baricentro, anche se il file non è collegato al diagramma.
 
 1. Nella palette Cascade Bridge apri **Baricentro**, scrivi la **password** di Baricentro e premi **Salva password e verifica**. Se hai già installato l'add-in Baricentro STEP, Cascade Bridge usa la stessa password senza chiedertela. Il collegamento al progetto Appwrite è già impostato: non serve nessuna chiave API.
-2. In Fusion apri il modello, seleziona nel diagramma la parte da collegare e premi **Collega il file Fusion aperto** nella scheda **File** (oppure **Sincronizza con Fusion**). Il simbolo Fusion compare subito sulla parte nel diagramma.
-3. Da quel momento, ogni volta che salvi il file in Fusion (Ctrl+S o Salva), lo STEP parte da solo verso Baricentro. Il pulsante **Invia STEP a Baricentro** resta per un invio immediato a mano.
+2. In Fusion apri il modello: la palette seleziona da sola la parte collegata o, se il file non è ancora collegato, suggerisce la parte con lo stesso nome. Se il nome è diverso, scegli la parte dall'elenco e conferma la rinomina del file Fusion. Poi premi **Collega il file Fusion aperto** nella scheda **File** (oppure **Sincronizza con Fusion**).
+3. Al primo **Invia STEP a Baricentro** il file Fusion si collega alla parte del diagramma e alla macchina in Baricentro. Da quel momento, ogni volta che salvi il file in Fusion (Ctrl+S o Salva), lo STEP parte da solo verso Baricentro e aggiorna quella stessa macchina. Il pulsante **Invia STEP a Baricentro** resta per un invio immediato a mano.
 
 L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` (stato `inbox`) con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro controlla il cloud ogni 2 secondi: la macchina compare con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
 
-Se la macchina esiste già (stessa parte, oppure stesso documento Fusion non ancora legato ad altre parti), l'add-in carica il nuovo STEP e aggiorna la stessa riga (stato `update`): Baricentro sostituisce lo STEP di quella macchina e tiene i materiali già assegnati, senza creare una copia. Vale sia per l'invio automatico al salvataggio sia per il pulsante **Invia STEP a Baricentro**. Quando il file Fusion è collegato a più parti, ogni parte aggiorna la propria macchina senza cambiare il collegamento delle altre.
+Se la macchina esiste già (stessa parte, oppure stesso documento Fusion non ancora legato ad altre parti), l'add-in carica il nuovo STEP e aggiorna la stessa riga (stato `update`): Baricentro sostituisce lo STEP di quella macchina e tiene i materiali già assegnati, le note, la configurazione STEM, i dati aero e le pubblicazioni, senza creare una copia. Vale sia per l'invio automatico al salvataggio sia per il pulsante **Invia STEP a Baricentro**. Quando il file Fusion è collegato a più parti, ogni parte aggiorna la propria macchina senza cambiare il collegamento delle altre. In Fusion, accanto alla parte selezionata, l'etichetta **Collegato a Baricentro** conferma che lo STEP è presente in Baricentro.
 
 In Baricentro il pulsante **Controlla STEP** in alto controlla subito nuovi STEP e STEP aggiornati. Uno STEP aggiornato da Fusion mostra il segnale **Da ricaricare**: dopo aver controllato materiali e baricentro, premi **Ricarica sul diagramma**.
 

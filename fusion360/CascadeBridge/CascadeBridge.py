@@ -89,7 +89,8 @@ DEFAULT_SETTINGS = {
     'baricentro_db': 'baricentro',
     'baricentro_bucket': 'baricentro-files',
     'baricentro_last_sent': '',
-    'baricentro_last_name': ''
+    'baricentro_last_name': '',
+    'baricentro_parts': {}
 }
 
 _handlers = []
@@ -102,6 +103,10 @@ _selected_part = None
 _last_log = []
 _clock = {'wall': 0, 'counter': 0}
 _saved_handler = None
+_activated_handler = None
+_follow_doc_key = None
+_follow_empty_key = ''
+_baricentro_parts_cache = {'at': 0.0, 'map': {}}
 
 
 # --------------------------------------------------------------------------
@@ -213,6 +218,8 @@ def _load_settings():
             data[key] = fallback
         elif key != 'baricentro_password' and not str(data.get(key) or '').strip():
             data[key] = fallback
+    if not isinstance(data.get('baricentro_parts'), dict):
+        data['baricentro_parts'] = {}
     _settings = data
 
 
@@ -558,8 +565,9 @@ def _norm_part_name(value):
 def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id=''):
     """Trova la parte del Diagramma Cascata collegata al documento Fusion.
 
-    Se lo stesso file Fusion è collegato a più parti, usa la parte preferita
-    (quella selezionata nella palette) quando è tra queste.
+    Vale solo un collegamento Fusion vero: fusionDocId, oppure fusionName per
+    i collegamenti vecchi senza ID. Il solo nome del file della parte non
+    basta. Se lo stesso file è collegato a più parti, usa la parte preferita.
     """
     link = {'partId': '', 'pageId': '', 'partName': '', 'fusionName': ''}
     state = None
@@ -575,41 +583,34 @@ def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id
         return link
     doc_id = str(doc_id or '').strip()
     wanted = _norm_part_name(doc_name)
-    by_id = []
-    by_name = []
+    matches = []
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
             continue
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
-            entry = {'page': page, 'conn': conn}
-            if doc_id and str(conn.get('fusionDocId') or '').strip() == doc_id:
-                by_id.append(entry)
+            linked_id = str(conn.get('fusionDocId') or '').strip()
+            linked_name = _norm_part_name(conn.get('fusionName'))
+            if linked_id:
+                if not doc_id or linked_id != doc_id:
+                    continue
+            elif linked_name:
+                if not wanted or linked_name != wanted:
+                    continue
+            else:
                 continue
-            if wanted:
-                names = set()
-                for raw in (
-                    conn.get('file'),
-                    conn.get('manualFile') if conn.get('fileManual') is True else '',
-                    conn.get('lockedFile') if conn.get('fileLocked') is True else '',
-                    conn.get('fusionName'),
-                ):
-                    normalized = _norm_part_name(raw)
-                    if normalized:
-                        names.add(normalized)
-                if wanted in names:
-                    by_name.append(entry)
+            matches.append({'page': page, 'conn': conn})
     preferred = None
     if prefer_part_id:
-        for item in by_id:
+        for item in matches:
             if str(item['conn'].get('id') or '') != str(prefer_part_id):
                 continue
             if prefer_page_id and str(item['page'].get('id') or '') != str(prefer_page_id):
                 continue
             preferred = item
             break
-    entry = preferred or (by_id[0] if by_id else None) or (by_name[0] if len(by_name) == 1 else None)
+    entry = preferred or (matches[0] if matches else None)
     if not entry:
         return link
     conn = entry['conn']
@@ -699,7 +700,10 @@ def _baricentro_upload_and_record(job):
     part_name = link.get('partName') or doc_name
     part_id = link.get('partId') or ''
     page_id = link.get('pageId') or ''
-    if not part_id and _bridge and _valid_state(_bridge.get('state')):
+    if not part_id and not job.get('auto') and _bridge and _valid_state(_bridge.get('state')):
+        # Solo per l'invio esplicito: se non c'e' ancora un collegamento nel
+        # diagramma, usa la parte selezionata (suggerita o scelta). L'invio
+        # automatico al salvataggio non collega parti a caso.
         page = _find_page(_bridge.get('state'), job.get('pageId') or _selected_page)
         conn = _find_conn(page, job.get('partId') or _selected_part)
         if conn is not None:
@@ -758,6 +762,7 @@ def _baricentro_upload_and_record(job):
         final_name = str(existing.get('name') or part_name)
         _settings['baricentro_last_sent'] = now
         _settings['baricentro_last_name'] = final_name
+        _remember_baricentro_part(row_id, data.get('partId') or '', data.get('fusionDocId') or '', final_name)
         _save_settings()
         _log('STEP aggiornato in Baricentro: {} ({} KB)'.format(final_name, max(1, int(round(size / 1024.0)))))
         return {'name': final_name, 'size': size, 'rowId': row_id, 'updated': True}
@@ -808,6 +813,7 @@ def _baricentro_upload_and_record(job):
         raise
     _settings['baricentro_last_sent'] = now
     _settings['baricentro_last_name'] = part_name
+    _remember_baricentro_part(row_id, part_id, doc_id, part_name)
     _save_settings()
     _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
     return {'name': part_name, 'size': size, 'rowId': row_id, 'updated': False}
@@ -924,13 +930,20 @@ def _parse_json_object(value):
         return {}
 
 
-def _part_summary(page, conn, index):
+def _part_summary(page, conn, index, baricentro_map=None):
     target = index.get(conn.get('targetBoxId')) or {}
     source = index.get(conn.get('srcBoxId')) or {}
     target_box = target.get('box') or {}
     source_box = source.get('box') or {}
     target_phase = target.get('phase') or {}
     target_level = target.get('level') or {}
+    bary = {}
+    if isinstance(baricentro_map, dict):
+        bary = baricentro_map.get('p:' + str(conn.get('id') or '')) or {}
+        if not bary:
+            fid = str(conn.get('fusionDocId') or '').strip()
+            if fid:
+                bary = baricentro_map.get('d:' + fid) or {}
     return {
         'id': conn.get('id'),
         'file': _part_name(conn),
@@ -947,6 +960,8 @@ def _part_summary(page, conn, index):
         'fusionDocId': str(conn.get('fusionDocId') or ''),
         'fusionUpdatedAt': str(conn.get('fusionUpdatedAt') or ''),
         'fusionLinked': bool(conn.get('fusionDocId') or conn.get('fusionName') or conn.get('fusionData')),
+        'baricentroLinked': bool(bary),
+        'baricentroName': str((bary or {}).get('name') or ''),
         'fusionData': _parse_json_object(conn.get('fusionData'))
     }
 
@@ -970,7 +985,14 @@ def _ensure_selection():
     part_ids = [c.get('id') for c in named]
     if _selected_part not in part_ids:
         saved = _settings.get('last_part_id')
-        _selected_part = saved if saved in part_ids else (part_ids[0] if part_ids else None)
+        if saved in part_ids:
+            _selected_part = saved
+        elif _follow_empty_key:
+            # File Fusion attivo senza collegamento e senza parte con lo stesso nome:
+            # nessuna parte selezionata, cosi' non resta il file precedente.
+            _selected_part = None
+        else:
+            _selected_part = part_ids[0] if part_ids else None
     if _selected_page != _settings.get('last_page_id'):
         _settings['last_page_id'] = _selected_page or ''
         _save_settings()
@@ -1054,6 +1076,10 @@ def _load_payload(payload, source, path=''):
         _auto_sync_fusion()
     except Exception:
         _log('Sincronizzazione Fusion automatica non eseguita: {}'.format(traceback.format_exc()), 'warn')
+    try:
+        _follow_active_document(force=False)
+    except Exception:
+        _log('Selezione file attivo non eseguita: {}'.format(traceback.format_exc()), 'warn')
 
 
 def _page_name(state):
@@ -2344,8 +2370,75 @@ def _export_fusion_csv():
 
 
 
+def _remember_baricentro_part(row_id, part_id, doc_id, name):
+    """Ricorda in locale la parte/documento presente in Baricentro."""
+    parts = _settings.get('baricentro_parts')
+    if not isinstance(parts, dict):
+        parts = {}
+    info = {'name': str(name or '').strip(), 'rowId': str(row_id or '')}
+    if part_id:
+        parts['p:' + str(part_id)] = info
+    if doc_id:
+        parts['d:' + str(doc_id)] = info
+    _settings['baricentro_parts'] = parts
+    _baricentro_parts_cache.update({'at': 0.0, 'map': {}})
+
+
+def _baricentro_parts_map(force=False):
+    """Mappa 'p:<partId>' e 'd:<docId>' -> macchina presente in Baricentro.
+
+    Serve per le etichette «Collegato a Baricentro» accanto ai file.
+    """
+    now = time.time()
+    cached = _baricentro_parts_cache.get('map') or {}
+    if not force and cached and now - float(_baricentro_parts_cache.get('at') or 0) < 8:
+        return cached
+    local = {}
+    saved = _settings.get('baricentro_parts')
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            if isinstance(value, dict):
+                local[str(key)] = dict(value)
+    result = local
+    if _baricentro_ready():
+        try:
+            cfg = _baricentro_settings()
+            query = urllib.parse.quote(json.dumps({'method': 'limit', 'values': [200]}), safe='')
+            path = '/tablesdb/{}/tables/machines/rows?queries%5B%5D={}'.format(
+                urllib.parse.quote(cfg['db'], safe=''), query)
+            res = _baricentro_request('GET', path, timeout=6)
+            rows = res.get('rows') if isinstance(res, dict) else None
+            if isinstance(rows, list):
+                fetched = {}
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    meta = _parse_json_object(row.get('meta'))
+                    part_id = str(row.get('partId') or meta.get('partId') or '').strip()
+                    doc_id = str(row.get('fusionDocId') or meta.get('fusionDocId') or '').strip()
+                    info = {
+                        'name': str(row.get('name') or meta.get('name') or '').strip(),
+                        'rowId': str(row.get('$id') or ''),
+                    }
+                    if part_id:
+                        fetched['p:' + part_id] = info
+                    if doc_id:
+                        fetched['d:' + doc_id] = info
+                result = fetched
+        except Exception:
+            result = local
+    _baricentro_parts_cache.update({'at': now, 'map': result})
+    return result
+
+
 def _links_for_document(state, doc_id, doc_name):
-    """Parti del diagramma collegate a un documento Fusion (per ID o per nome)."""
+    """Parti del diagramma collegate a un documento Fusion.
+
+    Un collegamento vale solo se sulla parte c'è un riferimento Fusion
+    (fusionDocId, oppure fusionName per i collegamenti vecchi senza ID).
+    Il solo nome della parte non basta: un file nuovo con lo stesso nome va
+    suggerito, non considerato già collegato.
+    """
     links = []
     if not _valid_state(state):
         return links
@@ -2357,19 +2450,12 @@ def _links_for_document(state, doc_id, doc_name):
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
-            matched = bool(doc_id) and str(conn.get('fusionDocId') or '').strip() == doc_id
-            if not matched and wanted:
-                names = set()
-                for raw in (
-                    conn.get('file'),
-                    conn.get('manualFile') if conn.get('fileManual') is True else '',
-                    conn.get('lockedFile') if conn.get('fileLocked') is True else '',
-                    conn.get('fusionName'),
-                ):
-                    normalized = _norm_part_name(raw)
-                    if normalized:
-                        names.add(normalized)
-                matched = wanted in names
+            linked_id = str(conn.get('fusionDocId') or '').strip()
+            linked_name = _norm_part_name(conn.get('fusionName'))
+            if linked_id:
+                matched = bool(doc_id) and linked_id == doc_id
+            else:
+                matched = bool(linked_name and wanted and linked_name == wanted)
             if matched:
                 links.append({
                     'pageId': str(page.get('id') or ''),
@@ -2381,8 +2467,115 @@ def _links_for_document(state, doc_id, doc_name):
     return links
 
 
-def _active_document_summary():
-    """File attivo in Fusion e stato del collegamento al diagramma."""
+def _find_suggested_part(state, doc_id, doc_name):
+    """Parte del diagramma con lo stesso nome del file Fusion (file non collegato)."""
+    wanted = _norm_part_name(doc_name)
+    if not wanted or not _valid_state(state):
+        return None
+    candidates = []
+    for page in state.get('pages') or []:
+        if not isinstance(page, dict):
+            continue
+        for conn in page.get('connections') or []:
+            if not isinstance(conn, dict) or conn.get('disconnected'):
+                continue
+            part_name = _part_name(conn)
+            names = set()
+            for raw in (
+                part_name,
+                conn.get('file'),
+                conn.get('manualFile') if conn.get('fileManual') is True else '',
+                conn.get('lockedFile') if conn.get('fileLocked') is True else '',
+            ):
+                normalized = _norm_part_name(raw)
+                if normalized:
+                    names.add(normalized)
+            if wanted not in names:
+                continue
+            linked_id = str(conn.get('fusionDocId') or '').strip()
+            occupied = bool(linked_id and linked_id != str(doc_id or '').strip())
+            candidates.append({
+                'occupied': occupied,
+                'samePage': str(page.get('id') or '') == str(_selected_page or ''),
+                'pageId': str(page.get('id') or ''),
+                'pageName': str(page.get('name') or ''),
+                'partId': str(conn.get('id') or ''),
+                'partName': part_name or str(doc_name or ''),
+            })
+    if not candidates:
+        return None
+    candidates.sort(key=lambda c: (1 if c['occupied'] else 0, 0 if c['samePage'] else 1))
+    best = candidates[0]
+    return {
+        'pageId': best['pageId'],
+        'pageName': best['pageName'],
+        'partId': best['partId'],
+        'partName': best['partName'],
+    }
+
+
+def _follow_active_document(force=False):
+    """Seleziona nella palette la parte del file Fusion attivo.
+
+    File collegato -> sua parte. File non collegato -> parte con lo stesso
+    nome, se esiste. Nessuna corrispondenza -> nessuna parte selezionata,
+    cosi' non resta il collegamento del file precedente.
+    """
+    global _follow_doc_key, _follow_empty_key, _selected_page, _selected_part
+    state = _bridge.get('state') if _bridge else None
+    if not _valid_state(state) or not _app:
+        return
+    doc = _active_document()
+    info = _document_info(doc)
+    doc_id = info.get('id') or ''
+    doc_name = info.get('name') or ''
+    if not doc_name:
+        return
+    try:
+        if not _get_design(required=False):
+            return
+    except Exception:
+        return
+    key = doc_id or doc_name
+    if not force and _follow_doc_key == key:
+        return
+    _follow_doc_key = key
+    changed = False
+    links = _links_for_document(state, doc_id, doc_name)
+    target = None
+    if links:
+        for item in links:
+            if item['partId'] == str(_selected_part or '') and item['pageId'] == str(_selected_page or ''):
+                target = item
+                break
+        if target is None:
+            target = links[0]
+        _follow_empty_key = ''
+    else:
+        target = _find_suggested_part(state, doc_id, doc_name)
+        _follow_empty_key = '' if target else key
+    if target:
+        if _selected_page != target['pageId'] or _selected_part != target['partId']:
+            _selected_page = target['pageId']
+            _selected_part = target['partId']
+            changed = True
+    else:
+        if _selected_part is not None:
+            _selected_part = None
+            changed = True
+        pages = state.get('pages') or []
+        page_ids = [page.get('id') for page in pages]
+        if _selected_page not in page_ids:
+            _selected_page = page_ids[0] if page_ids else None
+            changed = True
+    if changed:
+        _settings['last_page_id'] = _selected_page or ''
+        _settings['last_part_id'] = _selected_part or ''
+        _save_settings()
+
+
+def _active_document_summary(baricentro_map=None):
+    """File attivo in Fusion e stato del collegamento a diagramma e Baricentro."""
     doc = _active_document()
     info = _document_info(doc)
     doc_name = info.get('name') or ''
@@ -2393,6 +2586,7 @@ def _active_document_summary():
     except Exception:
         has_design = False
     state = _bridge.get('state') if _bridge else None
+    bmap = baricentro_map if isinstance(baricentro_map, dict) else {}
     links = _links_for_document(state, doc_id, doc_name)
     primary = None
     for item in links:
@@ -2401,6 +2595,15 @@ def _active_document_summary():
             break
     if primary is None and links:
         primary = links[0]
+    suggested = None
+    if not links:
+        found = _find_suggested_part(state, doc_id, doc_name)
+        if found:
+            suggested = dict(found)
+            suggested['baricentroLinked'] = bool(bmap.get('p:' + found['partId']))
+    bary = bmap.get('d:' + doc_id) if doc_id else None
+    if not bary and primary:
+        bary = bmap.get('p:' + primary['partId'])
     return {
         'name': doc_name,
         'id': doc_id,
@@ -2412,6 +2615,9 @@ def _active_document_summary():
         'partName': primary['partName'] if primary else '',
         'pageName': primary['pageName'] if primary else '',
         'linkedParts': links,
+        'suggestedPart': suggested,
+        'baricentroLinked': bool(bary),
+        'baricentroName': str((bary or {}).get('name') or ''),
     }
 
 
@@ -2423,7 +2629,7 @@ def _ui_state():
     state = _bridge.get('state') if _bridge else None
     valid = _valid_state(state)
     url, key, diagram_id = _cloud_settings()
-    bcfg = _baricentro_settings()
+    bmap = _baricentro_parts_map()
     payload = {
         'ok': True,
         'hasBridge': valid,
@@ -2481,7 +2687,7 @@ def _ui_state():
         _log('Lettura design non riuscita: {}'.format(traceback.format_exc()), 'warn')
 
     try:
-        payload['activeDocument'] = _active_document_summary()
+        payload['activeDocument'] = _active_document_summary(bmap)
     except Exception:
         payload['activeDocument'] = {
             'name': payload.get('designName') or '',
@@ -2494,6 +2700,9 @@ def _ui_state():
             'partName': '',
             'pageName': '',
             'linkedParts': [],
+            'suggestedPart': None,
+            'baricentroLinked': False,
+            'baricentroName': '',
         }
 
     if valid:
@@ -2507,11 +2716,11 @@ def _ui_state():
             index = _box_index(page)
             names = _global_names(state)
             connections = [c for c in (page.get('connections') or []) if not c.get('disconnected')]
-            payload['parts'] = [_part_summary(page, conn, index) for conn in connections if _part_name(conn)]
+            payload['parts'] = [_part_summary(page, conn, index, bmap) for conn in connections if _part_name(conn)]
             payload['unnamedCount'] = len([c for c in connections if not _part_name(c)])
             conn = _find_conn(page, _selected_part)
             if conn is not None:
-                payload['selectedPart'] = _part_summary(page, conn, index)
+                payload['selectedPart'] = _part_summary(page, conn, index, bmap)
                 values = _conn_values(conn, names)
                 for slot in range(5):
                     param = None
@@ -2542,7 +2751,7 @@ def _ui_state():
                         box_parts = []
                         for conn in page.get('connections') or []:
                             if conn.get('targetBoxId') == box.get('id') and not conn.get('disconnected') and _part_name(conn):
-                                box_parts.append(_part_summary(page, conn, index))
+                                box_parts.append(_part_summary(page, conn, index, bmap))
                         boxes.append({
                             'id': box.get('id'),
                             'title': box.get('title') or '',
@@ -2580,7 +2789,7 @@ def _require_bridge():
 
 
 def _select_from_payload(payload):
-    global _selected_page, _selected_part
+    global _selected_page, _selected_part, _follow_empty_key
     page_id = payload.get('pageId')
     part_id = payload.get('partId')
     if page_id:
@@ -2588,12 +2797,14 @@ def _select_from_payload(payload):
         _selected_part = None
     if part_id:
         _selected_part = part_id
+        _follow_empty_key = ''
     _ensure_selection()
     _save_settings()
 
 
 def _link_active_fusion():
     """Collega il documento Fusion attivo alla parte selezionata nel diagramma."""
+    global _follow_doc_key, _follow_empty_key
     if not _selected_page or not _selected_part:
         raise RuntimeError('Seleziona prima una parte.')
     design = _get_design()
@@ -2650,6 +2861,8 @@ def _link_active_fusion():
         return _set_conn_fields(next_state, page_id, conn_id, fields), []
 
     _mutate_state(apply)
+    _follow_doc_key = info.get('id') or doc_name or ''
+    _follow_empty_key = ''
     text = 'Modello Fusion collegato: {}'.format(doc_name)
     if messages:
         text += ' · ' + ' · '.join(messages)
@@ -2667,8 +2880,11 @@ def _handle_action(action, payload):
                     _load_payload(cached, 'cache')
                 except Exception:
                     _log('Cache non caricata: {}'.format(traceback.format_exc()), 'warn')
+        _baricentro_parts_cache['at'] = 0.0
         if _bridge:
             _ensure_selection()
+            # All'apertura della palette segue il file attivo in Fusion.
+            _follow_active_document(force=True)
         return _flash('info', 'Ponte pronto.')
 
     if action == 'refreshCloud':
@@ -2688,12 +2904,16 @@ def _handle_action(action, payload):
             'name': row.get('name')
         }
         _load_payload(payload_state, 'cloud')
+        _follow_active_document(force=False)
         if payload.get('silent'):
             return {}
         return _flash('success', 'Diagramma aggiornato dal cloud.')
 
     if action == 'refreshActive':
-        # Rilegge solo il file attivo in Fusion: lo stato aggiornato viene rimandato alla palette.
+        # Rilegge il file attivo in Fusion e l'elenco parti di Baricentro:
+        # lo stato aggiornato viene rimandato alla palette.
+        _follow_active_document(force=False)
+        _baricentro_parts_cache['at'] = 0.0
         return {}
 
     if action == 'loadJson':
@@ -2712,6 +2932,9 @@ def _handle_action(action, payload):
 
     if action == 'selectPart':
         _select_from_payload(payload)
+        if payload.get('linkActive'):
+            _require_bridge()
+            return _flash('success', _link_active_fusion())
         return {}
 
     if action == 'saveSettings':
@@ -2760,11 +2983,26 @@ def _handle_action(action, payload):
         return _flash('success', 'Collegamento a Baricentro riuscito.')
 
     if action == 'sendToBaricentro':
+        linked_note = ''
+        try:
+            state = _bridge.get('state') if _bridge else None
+            doc = _active_document()
+            info = _document_info(doc)
+            if _valid_state(state) and info.get('name') and _selected_page and _selected_part:
+                links = _links_for_document(state, info.get('id') or '', info.get('name') or '')
+                if not links:
+                    # Primo invio: collega il file Fusion alla parte del diagramma.
+                    linked_note = _link_active_fusion() + ' · '
+        except Exception as exc:
+            _log('Collegamento Fusion prima dell\'invio non riuscito: {}'.format(exc), 'warn')
         result = _baricentro_send_step()
+        _baricentro_parts_cache['at'] = 0.0
         kb = max(1, int(round(result['size'] / 1024.0)))
         if result.get('updated'):
-            return _flash('success', 'STEP aggiornato in Baricentro: «{}» ({} KB). Baricentro lo applica subito.'.format(result['name'], kb))
-        return _flash('success', 'STEP inviato a Baricentro: «{}» ({} KB). Baricentro lo importa subito.'.format(result['name'], kb))
+            text = 'STEP aggiornato in Baricentro: «{}» ({} KB). Baricentro lo applica subito.'.format(result['name'], kb)
+        else:
+            text = 'STEP inviato a Baricentro: «{}» ({} KB). Baricentro lo importa subito.'.format(result['name'], kb)
+        return _flash('success', linked_note + text)
 
     if action == 'pickProjectFolder':
         folder = _pick_folder('Scegli la cartella del progetto Diagramma Cascata')
@@ -3022,6 +3260,7 @@ def _auto_send_step(doc=None):
     _auto_send_recent[key] = now
     try:
         job = _baricentro_export_active()
+        job['auto'] = True
     except Exception as exc:
         _log('Esportazione STEP automatica non riuscita: {}'.format(exc), 'error')
         return
@@ -3076,6 +3315,10 @@ class _DocumentActivatedHandler(adsk.core.DocumentEventHandler):
         super().__init__()
 
     def notify(self, args):
+        try:
+            _follow_active_document(force=True)
+        except Exception:
+            pass
         try:
             _send_state()
         except Exception:
@@ -3200,7 +3443,7 @@ def _show_palette():
 # --------------------------------------------------------------------------
 
 def run(context):
-    global _app, _ui, _saved_handler
+    global _app, _ui, _saved_handler, _activated_handler
     try:
         _app = adsk.core.Application.get()
         _ui = _app.userInterface
@@ -3263,13 +3506,19 @@ def run(context):
 
 
 def stop(context):
-    global _saved_handler
+    global _saved_handler, _activated_handler
     try:
         if _app is not None and _saved_handler is not None:
             _app.documentSaved.remove(_saved_handler)
     except Exception:
         pass
     _saved_handler = None
+    try:
+        if _app is not None and _activated_handler is not None:
+            _app.documentActivated.remove(_activated_handler)
+    except Exception:
+        pass
+    _activated_handler = None
     try:
         if _ui:
             palette = _ui.palettes.itemById(PALETTE_ID)

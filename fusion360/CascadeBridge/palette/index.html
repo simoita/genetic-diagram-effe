@@ -63,7 +63,18 @@
   .active-doc-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
   .active-doc-copy b { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .active-doc-copy span { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .doc-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .doc-badges .badge { font-size: 8.5px; padding: 2px 6px; }
   .badge.off { background: rgba(131,150,181,.14); color: var(--dim); }
+  .badge.diag { background: rgba(251,146,60,.16); color: #fdba74; }
+  .badge.bary { background: rgba(56,189,248,.16); color: #7dd3fc; }
+  .pk-labels { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+  .link-chip {
+    font-size: 8.5px; font-weight: 800; letter-spacing: .25px; padding: 1px 5px;
+    border-radius: 999px; white-space: nowrap; text-transform: uppercase;
+  }
+  .link-chip.diagram { color: #fdba74; border: 1px solid rgba(251,146,60,.55); background: rgba(251,146,60,.14); }
+  .link-chip.bary { color: #7dd3fc; border: 1px solid rgba(56,189,248,.5); background: rgba(56,189,248,.12); }
   .hint.checking { display: flex; align-items: center; gap: 6px; color: var(--blue); }
   .mini-spin {
     width: 11px; height: 11px; border-radius: 50%;
@@ -160,6 +171,7 @@
     border: 1px solid var(--line); color: var(--dim); background: rgba(255,255,255,.03);
   }
   .chip.fusion { color: #fdba74; border-color: rgba(251,146,60,.55); background: rgba(251,146,60,.14); }
+  .chip.bary { color: #7dd3fc; border-color: rgba(56,189,248,.5); background: rgba(56,189,248,.12); }
   .chip.ok { color: #86efac; border-color: #1f6b3a; background: rgba(52,211,153,.1); }
   .chip.off { color: var(--muted); }
   .chip.bad { color: #fca5a5; border-color: #7f1d1d; background: rgba(248,113,113,.12); }
@@ -312,8 +324,11 @@
   <div class="active-doc-copy">
     <b id="activeDocName">Controllo il file attivo in Fusion…</b>
     <span id="activeDocLink">—</span>
+    <div class="doc-badges">
+      <span class="badge off" id="activeDocDiagramBadge">Verifica Diagramma…</span>
+      <span class="badge off" id="activeDocBaryBadge">Verifica Baricentro…</span>
+    </div>
   </div>
-  <span class="badge off" id="activeDocBadge">—</span>
 </div>
 
 <div class="context">
@@ -585,19 +600,41 @@
     var dot = document.getElementById('activeDocDot');
     var nameEl = document.getElementById('activeDocName');
     var linkEl = document.getElementById('activeDocLink');
-    var badge = document.getElementById('activeDocBadge');
+    var diagramBadge = document.getElementById('activeDocDiagramBadge');
+    var baryBadge = document.getElementById('activeDocBaryBadge');
     if (nameEl) nameEl.textContent = hasDoc ? (doc.name || ui.designName || 'Modello attivo') : 'Nessun file Fusion attivo';
     if (doc.linked) {
-      if (linkEl) linkEl.textContent = 'Collegato a «' + (doc.partName || doc.partId || 'parte') + '»' +
+      if (linkEl) linkEl.textContent = 'Parte: «' + (doc.partName || doc.partId || 'parte') + '»' +
         (doc.pageName ? ' · ' + doc.pageName : '') +
         (doc.linkCount > 1 ? ' · ' + doc.linkCount + ' parti' : '');
-      if (badge) { badge.textContent = 'Collegato al diagramma'; badge.className = 'badge ok'; }
-      if (dot) dot.className = 'doc-dot on';
+    } else if (hasDoc && doc.suggestedPart) {
+      if (linkEl) linkEl.textContent = 'Parte suggerita (stesso nome): «' + (doc.suggestedPart.partName || doc.suggestedPart.partId || '') + '»' +
+        (doc.suggestedPart.pageName ? ' · ' + doc.suggestedPart.pageName : '');
+    } else if (hasDoc) {
+      if (linkEl) linkEl.textContent = 'Nessuna parte del diagramma con lo stesso nome';
     } else {
-      if (linkEl) linkEl.textContent = hasDoc ? 'Non collegato al diagramma' : 'Apri un file in Fusion';
-      if (badge) { badge.textContent = 'Non collegato'; badge.className = 'badge off'; }
-      if (dot) dot.className = 'doc-dot';
+      if (linkEl) linkEl.textContent = 'Apri un file in Fusion';
     }
+    if (diagramBadge) {
+      diagramBadge.textContent = hasDoc ? (doc.linked ? 'Collegato a Diagramma' : 'Non collegato a Diagramma') : 'Diagramma: —';
+      diagramBadge.className = 'badge ' + (doc.linked ? 'diag' : 'off');
+    }
+    if (baryBadge) {
+      baryBadge.textContent = hasDoc ? (doc.baricentroLinked ? 'Collegato a Baricentro' : 'Non collegato a Baricentro') : 'Baricentro: —';
+      baryBadge.className = 'badge ' + (doc.baricentroLinked ? 'bary' : 'off');
+    }
+    if (dot) dot.className = 'doc-dot' + (doc.linked || doc.baricentroLinked ? ' on' : '');
+  }
+
+  function partLabelsHtml(part) {
+    var html = '';
+    if (part && part.fusionLinked) {
+      html += '<span class="link-chip diagram" title="Collegato a una parte del Diagramma Cascata">Collegato a Diagramma</span>';
+    }
+    if (part && part.baricentroLinked) {
+      html += '<span class="link-chip bary" title="STEP presente in Baricentro' + (part.baricentroName ? ': ' + esc(part.baricentroName) : '') + '">Collegato a Baricentro</span>';
+    }
+    return html ? '<span class="pk-labels">' + html + '</span>' : '';
   }
 
   function scheduleFilesRefresh() {
@@ -656,9 +693,9 @@
         return '<div class="pk-zone">' + esc(zn) + '</div>' + grouped[ph].map[zn].map(function (p) {
           return '<button type="button" class="pk-item' + (p.id === ui.partId ? ' selected' : '') + '" data-action="pickPart" data-part-id="' + esc(p.id) + '">' +
             '<span class="pk-file">' + esc(p.file) +
-              (p.fusionLinked ? ' <span class="fusion-tag">Fusion</span>' : '') +
               (p.failed ? ' <span class="chip bad">Fallita</span>' : '') + '</span>' +
             '<span class="pk-meta">' + esc(partMeta(p)) + '</span>' +
+            partLabelsHtml(p) +
             '</button>';
         }).join('');
       }).join('');
@@ -679,6 +716,7 @@
       '<span class="pk-main">' +
         '<span class="pk-name">' + esc(current ? current.file : 'Scegli una parte…') + '</span>' +
         '<span class="pk-sub">' + esc(current ? partMeta(current) : (unnamed ? 'Le parti senza nome non sono elencate' : 'Nessuna parte con nome')) + '</span>' +
+        (current ? partLabelsHtml(current) : '') +
       '</span>' +
       '<span class="pk-caret">' + (pickerOpen ? '▲' : '▼') + '</span></button>';
     if (pickerOpen) {
@@ -708,14 +746,14 @@
     }
     var chips = '';
     if (part && part.fusionLinked) {
-      chips += '<span class="chip fusion">Fusion collegato' + (part.fusionName ? ' · ' + esc(part.fusionName) : '') + '</span>';
+      chips += '<span class="chip fusion">Collegato a Diagramma' + (part.fusionName ? ' · ' + esc(part.fusionName) : '') + '</span>';
     } else if (part) {
-      chips += '<span class="chip off">Fusion non collegato</span>';
+      chips += '<span class="chip off">Non collegato a Diagramma</span>';
     }
-    if (ui.baricentro && ui.baricentro.configured) {
-      chips += '<span class="chip ok">Baricentro pronto</span>';
-    } else {
-      chips += '<span class="chip off">Baricentro da collegare</span>';
+    if (part && part.baricentroLinked) {
+      chips += '<span class="chip bary">Collegato a Baricentro</span>';
+    } else if (part) {
+      chips += '<span class="chip off">Non collegato a Baricentro</span>';
     }
     if (part && part.failed) chips += '<span class="chip bad">Fallita</span>';
     el.innerHTML =
@@ -806,7 +844,8 @@
             var selected = part.id === ui.partId;
             return '<button type="button" class="part-btn' + (selected ? ' selected' : '') + '" data-action="selectPart" data-part-id="' + esc(part.id) + '">' +
               '<span class="file" title="' + esc(part.file) + '">' + esc(part.file) + '</span>' +
-              (part.fusionLinked ? '<span class="fusion-tag" title="Collegata a Fusion 360' + (part.fusionName ? ': ' + esc(part.fusionName) : '') + '">Fusion</span>' : '') +
+              (part.fusionLinked ? '<span class="fusion-tag" title="Collegato a Diagramma' + (part.fusionName ? ': ' + esc(part.fusionName) : '') + '">Diagramma</span>' : '') +
+              (part.baricentroLinked ? '<span class="link-chip bary" title="Collegato a Baricentro">Baricentro</span>' : '') +
               '<span class="prio">' + esc(part.priority) + '</span>' +
               '</button>';
           }).join('');
@@ -832,9 +871,14 @@
       if (part.fusionUpdatedAt) {
         rows += '<div class="kv"><span>Ultima sincronizzazione</span><b>' + esc(formatDate(part.fusionUpdatedAt)) + '</b></div>';
       }
+      if (part.baricentroLinked) {
+        rows += '<div class="kv"><span>Baricentro</span><b class="link-on">Collegato a Baricentro</b></div>';
+      } else {
+        rows += '<div class="kv"><span>Baricentro</span><b class="link-off">Non collegato a Baricentro</b></div>';
+      }
       rows += '<p class="hint">Peso, materiali e baricentro arrivano dal software Baricentro: qui basta il collegamento al file.</p>';
     } else {
-      rows = '<p class="hint">Apri il file in Fusion, seleziona questa parte e premi “Collega il file Fusion aperto”. Il simbolo Fusion compare subito anche nel diagramma.</p>';
+      rows = '<p class="hint">Apri il file in Fusion, seleziona questa parte e premi “Collega il file Fusion aperto”. Se il nome della parte è diverso da quello del file, Fusion chiede conferma e rinomina il file. Le etichette «Collegato a Diagramma» e «Collegato a Baricentro» compaiono subito accanto alla parte.</p>';
     }
     return '<div class="card">' +
       '<div class="card-head"><h2>Fusion 360</h2><span class="badge ' + (linked ? 'ok' : 'new') + '">' + (linked ? 'Collegata' : 'Non collegata') + '</span></div>' +
@@ -859,8 +903,12 @@
       : '';
     var docCard =
       '<div class="card">' +
-        '<div class="card-head"><h2>File attivo in Fusion</h2><span class="badge ' + (doc.linked ? 'ok' : 'off') + '">' +
-          (doc.linked ? 'Collegato al diagramma' : 'Non collegato') + '</span></div>' +
+        '<div class="card-head"><h2>File attivo in Fusion</h2>' +
+          '<div class="doc-badges">' +
+            '<span class="badge ' + (doc.linked ? 'diag' : 'off') + '">' + (doc.linked ? 'Collegato a Diagramma' : 'Non collegato a Diagramma') + '</span>' +
+            '<span class="badge ' + (doc.baricentroLinked ? 'bary' : 'off') + '">' + (doc.baricentroLinked ? 'Collegato a Baricentro' : 'Non collegato a Baricentro') + '</span>' +
+          '</div>' +
+        '</div>' +
         checking +
         (hasDoc
           ? '<div class="kv"><span>Documento</span><b>' + esc(doc.name || ui.designName || '—') + '</b></div>' +
@@ -868,7 +916,10 @@
               ? '<div class="kv"><span>Parte del diagramma</span><b>' + esc(doc.partName || '—') + '</b></div>' +
                 (doc.pageName ? '<div class="kv"><span>Pagina</span><b>' + esc(doc.pageName) + '</b></div>' : '') +
                 (doc.linkCount > 1 ? '<p class="hint">Lo stesso file è collegato a ' + doc.linkCount + ' parti del diagramma.</p>' : '')
-              : '<p class="hint">Questo file non è collegato a nessuna parte del diagramma. Per collegarlo apri la scheda Diagramma, scegli la parte e premi “Collega il file Fusion aperto”.</p>')
+              : (doc.suggestedPart
+                ? '<div class="kv"><span>Parte suggerita (stesso nome)</span><b>' + esc(doc.suggestedPart.partName || '—') + '</b></div>' +
+                  '<p class="hint">Questo file non è ancora collegato. Ho selezionato per te la parte del diagramma con lo stesso nome: premi “Collega il file Fusion aperto” per collegarla, oppure scegli un\'altra parte dall\'elenco in alto. Se il nome è diverso, Fusion rinomina il file dopo la conferma.</p>'
+                : '<p class="hint">Questo file non è ancora collegato e nel diagramma non c\'è una parte con lo stesso nome. Scegli una parte dall\'elenco in alto: se il nome è diverso, Fusion rinomina il file dopo la conferma.</p>'))
           : '<p class="hint">Nessun modello Fusion aperto.</p>') +
         '<p class="hint">La verifica del file attivo parte 1 secondo dopo l\'apertura della scheda File.</p>' +
       '</div>';
@@ -916,12 +967,14 @@
       '<div class="card">' +
         '<div class="card-head"><h2>Carica lo STEP in Baricentro</h2><span class="badge ' + (ready ? 'ok' : 'new') + '">' + (ready ? 'Collegato' : 'Da collegare') + '</span></div>' +
         '<div class="kv"><span>Modello Fusion attivo</span><b>' + (ui.hasDesign ? esc(ui.designName || 'Senza nome') : 'Nessun modello aperto') + '</b></div>' +
+        '<div class="kv"><span>Diagramma</span><b class="' + ((ui.activeDocument && ui.activeDocument.linked) ? 'link-on' : 'link-off') + '">' + ((ui.activeDocument && ui.activeDocument.linked) ? 'Collegato a Diagramma' : 'Non collegato a Diagramma') + '</b></div>' +
+        '<div class="kv"><span>Baricentro</span><b class="' + ((ui.activeDocument && ui.activeDocument.baricentroLinked) ? 'link-on' : 'link-off') + '">' + ((ui.activeDocument && ui.activeDocument.baricentroLinked) ? 'Collegato a Baricentro' : 'Non collegato a Baricentro') + '</b></div>' +
         '<div class="kv"><span>Parte del diagramma</span><b>' + esc(part ? (part.file || part.title) : '—') + '</b></div>' +
         (part && part.fusionName ? '<div class="kv"><span>File Fusion collegato</span><b>' + esc(part.fusionName) + '</b></div>' : '') +
         (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
         '<div class="actions"><button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
         '<p class="hint">' + (ready
-          ? 'A ogni salvataggio del file in Fusion lo STEP viene inviato in automatico a Baricentro, anche per i file non collegati al diagramma. Se la macchina esiste già, Baricentro la aggiorna senza crearne una copia.'
+          ? 'Al primo invio il file Fusion si collega alla parte del diagramma e a Baricentro. A ogni salvataggio successivo lo STEP aggiorna la stessa macchina in Baricentro, mantenendo materiali, note e impostazioni; funziona anche per i file non collegati al diagramma.'
           : 'Per inviare lo STEP collega prima Baricentro con la password qui sotto.') + '</p>' +
         (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per inviare lo STEP.</p>') +
       '</div>' +
@@ -987,6 +1040,49 @@
     return found;
   }
 
+  function normalizedName(value) {
+    return String(value || '')
+      .replace(/\.(step|stp|f3d)$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function findPart(partId) {
+    var parts = (ui && ui.parts) || [];
+    for (var i = 0; i < parts.length; i += 1) {
+      if (parts[i].id === partId) return parts[i];
+    }
+    return null;
+  }
+
+  function linkRenameWarning(doc, part) {
+    if (!doc || !doc.hasDesign || !doc.name || !part || doc.linked) return '';
+    var target = part.file || part.title || '';
+    if (!target) return '';
+    if (normalizedName(doc.name) === normalizedName(target)) return '';
+    return 'Il file Fusion «' + doc.name + '» verrà rinominato in «' + target + '» e collegato alla parte.\n\nContinuare?';
+  }
+
+  function choosePart(pageId, partId) {
+    if (!partId) return;
+    if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) return;
+    var part = findPart(partId);
+    var doc = (ui && ui.activeDocument) || {};
+    var payload = { pageId: pageId || ui.pageId, partId: partId };
+    if (doc.hasDesign && doc.name && !doc.linked && part) {
+      var warning = linkRenameWarning(doc, part);
+      if (warning && !confirm(warning)) return;
+      payload.linkActive = true;
+    }
+    dirty = false;
+    draft = null;
+    pickerOpen = false;
+    pickerQuery = '';
+    send('selectPart', payload);
+    setActiveTab('params');
+  }
+
   document.addEventListener('click', function (event) {
     if (event.target.closest('#activeDocBar')) {
       setActiveTab('files');
@@ -1026,25 +1122,32 @@
     }
 
     if (action === 'pickPart') {
-      var pickedId = actionButton.getAttribute('data-part-id');
-      if (!pickedId) return;
-      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) return;
-      dirty = false;
-      draft = null;
-      pickerOpen = false;
-      pickerQuery = '';
-      send('selectPart', { pageId: ui.pageId, partId: pickedId });
-      setActiveTab('params');
+      choosePart(ui.pageId, actionButton.getAttribute('data-part-id'));
       return;
     }
 
     if (action === 'selectPart') {
-      var partId = actionButton.getAttribute('data-part-id');
-      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) return;
-      dirty = false;
-      draft = null;
-      send('selectPart', { pageId: ui.pageId, partId: partId });
-      setActiveTab('params');
+      choosePart(ui.pageId, actionButton.getAttribute('data-part-id'));
+      return;
+    }
+
+    if (action === 'linkFusionActive') {
+      var docNow = (ui && ui.activeDocument) || {};
+      if (docNow.linkCount === 0) {
+        var linkWarning = linkRenameWarning(docNow, ui.selectedPart);
+        if (linkWarning && !confirm(linkWarning)) return;
+      }
+      send('linkFusionActive', {});
+      return;
+    }
+
+    if (action === 'sendToBaricentro') {
+      var docSend = (ui && ui.activeDocument) || {};
+      if (docSend.hasDesign && docSend.name && !docSend.linked && ui.selectedPart) {
+        var sendWarning = linkRenameWarning(docSend, ui.selectedPart);
+        if (sendWarning && !confirm(sendWarning)) return;
+      }
+      send('sendToBaricentro', {});
       return;
     }
 
