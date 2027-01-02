@@ -606,7 +606,8 @@
     if (doc.linked) {
       if (linkEl) linkEl.textContent = 'Parte: «' + (doc.partName || doc.partId || 'parte') + '»' +
         (doc.pageName ? ' · ' + doc.pageName : '') +
-        (doc.linkCount > 1 ? ' · ' + doc.linkCount + ' parti' : '');
+        (doc.linkCount > 1 ? ' · ' + doc.linkCount + ' parti' : '') +
+        (doc.nameMismatch ? ' · ⚠ nome da allineare: deve essere «' + (doc.nameTarget || doc.partName || '') + '»' : '');
     } else if (hasDoc && doc.suggestedPart) {
       if (linkEl) linkEl.textContent = 'Parte suggerita (stesso nome): «' + (doc.suggestedPart.partName || doc.suggestedPart.partId || '') + '»' +
         (doc.suggestedPart.pageName ? ' · ' + doc.suggestedPart.pageName : '');
@@ -747,6 +748,9 @@
     var chips = '';
     if (part && part.fusionLinked) {
       chips += '<span class="chip fusion">Collegato a Diagramma' + (part.fusionName ? ' · ' + esc(part.fusionName) : '') + '</span>';
+      if (part.fusionNameMismatch) {
+        chips += '<span class="chip bad" title="Il file Fusion deve avere lo stesso nome della parte del diagramma">Nome da allineare</span>';
+      }
     } else if (part) {
       chips += '<span class="chip off">Non collegato a Diagramma</span>';
     }
@@ -889,7 +893,7 @@
         '<button class="btn btn-danger" data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega da Diagramma</button>' +
       '</div>' +
       (ui.hasDesign ? '' : '<p class="hint warn">Nessun modello Fusion aperto in questo momento.</p>') +
-      '<p class="hint">Rinominando la parte cambia il file Fusion, e rinominando il file in Fusion cambia la parte. Un file Fusion può restare collegato a più parti: collegandolo a una parte diversa il collegamento con la parte vecchia non si cancella. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
+      '<p class="hint">Il nome importante è quello del diagramma: quando la parte cambia nome, Cascade Bridge rinomina il file Fusion per avere sempre lo stesso nome. Se Fusion non può essere rinominato, o il file è collegato a più parti con nomi diversi, compare il segnale «nome da allineare». Un file Fusion può restare collegato a più parti: collegandolo a una parte diversa il collegamento con la parte vecchia non si cancella. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
       '</div>';
   }
 
@@ -912,6 +916,9 @@
         checking +
         (hasDoc
           ? '<div class="kv"><span>Documento</span><b>' + esc(doc.name || ui.designName || '—') + '</b></div>' +
+            (doc.nameMismatch
+              ? '<p class="hint warn" role="status"><b>Nome da allineare.</b> Il file Fusion «' + esc(doc.name) + '» deve chiamarsi come la parte del diagramma «' + esc(doc.nameTarget || doc.partName || '') + '». Premi «Sincronizza con Fusion» per riprovare la rinomina automatica; se Fusion non può rinominare il file, rinominalo a mano con questo nome.</p>'
+              : '') +
             (doc.linked
               ? '<div class="kv"><span>Parte del diagramma</span><b>' + esc(doc.partName || '—') + '</b></div>' +
                 (doc.pageName ? '<div class="kv"><span>Pagina</span><b>' + esc(doc.pageName) + '</b></div>' : '') +

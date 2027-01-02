@@ -894,7 +894,9 @@ def _baricentro_upload_and_record(job):
     existing = _baricentro_find_machine(doc_id, part_id)
     stamp_id = uuid.uuid4().hex[:24]
     step_file_id = 'step-' + stamp_id
-    step_name = part_name if re.search(r'\.(step|stp)$', part_name, re.I) else (part_name + '.step')
+    # In Baricentro il nome della macchina dipende dal file Fusion.
+    machine_name = doc_name or part_name
+    step_name = machine_name if re.search(r'\.(step|stp)$', machine_name, re.I) else (machine_name + '.step')
     now = _now_iso()
     if existing:
         row_id = str(existing.get('$id') or '')
@@ -904,6 +906,7 @@ def _baricentro_upload_and_record(job):
         meta = _parse_json_object(existing.get('meta'))
         meta.update({
             'id': row_id,
+            'name': machine_name,
             'fileName': step_name,
             'fileSize': size,
             'source': 'fusion',
@@ -914,9 +917,10 @@ def _baricentro_upload_and_record(job):
             meta['partId'] = part_id
         if page_id:
             meta['pageId'] = page_id
-        if part_name and not meta.get('diagramPart'):
+        if part_name:
             meta['diagramPart'] = part_name
         data = {
+            'name': machine_name,
             'stepFileId': step_file_id,
             'stepName': step_name,
             'stepSha': step_sha,
@@ -940,7 +944,7 @@ def _baricentro_upload_and_record(job):
         old_step = str(existing.get('stepFileId') or '')
         if old_step and old_step != step_file_id:
             _baricentro_delete_file(old_step)
-        final_name = str(existing.get('name') or part_name)
+        final_name = machine_name or part_name
         _settings['baricentro_last_sent'] = now
         _settings['baricentro_last_name'] = final_name
         _remember_baricentro_part(row_id, data.get('partId') or '', data.get('fusionDocId') or '', final_name)
@@ -950,11 +954,11 @@ def _baricentro_upload_and_record(job):
     row_id = 'fusion-' + stamp_id
     _baricentro_upload_step(export_path, step_file_id, step_name)
     notes = 'Importata da Fusion 360'
-    if doc_name and doc_name != part_name:
-        notes += ' · ' + doc_name
+    if part_name and part_name != machine_name:
+        notes += ' · parte del diagramma: ' + part_name
     meta = {
         'id': row_id,
-        'name': part_name,
+        'name': machine_name,
         'fileName': step_name,
         'fileSize': size,
         'source': 'fusion',
@@ -972,7 +976,7 @@ def _baricentro_upload_and_record(job):
     }
     data = {
         'key': row_id,
-        'name': part_name,
+        'name': machine_name,
         'source': 'fusion',
         'status': 'inbox',
         'partId': part_id,
@@ -993,11 +997,11 @@ def _baricentro_upload_and_record(job):
         _baricentro_delete_file(step_file_id)
         raise
     _settings['baricentro_last_sent'] = now
-    _settings['baricentro_last_name'] = part_name
-    _remember_baricentro_part(row_id, part_id, doc_id, part_name)
+    _settings['baricentro_last_name'] = machine_name
+    _remember_baricentro_part(row_id, part_id, doc_id, machine_name)
     _save_settings()
-    _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
-    return {'name': part_name, 'size': size, 'rowId': row_id, 'updated': False}
+    _log('STEP inviato a Baricentro: {} ({} KB)'.format(machine_name, max(1, int(round(size / 1024.0)))))
+    return {'name': machine_name, 'size': size, 'rowId': row_id, 'updated': False}
 
 
 def _baricentro_send_step():
@@ -1132,6 +1136,7 @@ def _part_summary(page, conn, index, baricentro_map=None):
         'notes': conn.get('notes') or '',
         'disconnected': bool(conn.get('disconnected')),
         'fusionName': str(conn.get('fusionName') or ''),
+        'fusionNameMismatch': bool(str(conn.get('fusionName') or '').strip() and _part_name(conn) and _norm_part_name(_part_name(conn)) != _norm_part_name(conn.get('fusionName'))),
         'fusionDocId': str(conn.get('fusionDocId') or ''),
         'fusionUpdatedAt': str(conn.get('fusionUpdatedAt') or ''),
         'fusionLinked': bool(conn.get('fusionDocId') or conn.get('fusionName') or conn.get('fusionData')),
@@ -2336,17 +2341,22 @@ def _sync_open_documents():
         di = _document_info(d)
         if not di['name']:
             continue
-        # Se lo stesso file è collegato a più parti il nome non si tocca:
-        # rinominarlo cambierebbe il riferimento delle altre parti.
-        multi_linked = bool(di['id']) and len(_conns_for_doc(state, di['id'])) > 1
+        # Nomi diversi tra parti dello stesso file: non si rinomina a caso,
+        # il segnale resta visibile nella palette.
+        linked_names = set()
+        if di['id']:
+            for _pg, other in _conns_for_doc(state, di['id']):
+                other_name = _part_name(other)
+                if other_name:
+                    linked_names.add(other_name)
+        if len(linked_names) > 1:
+            continue
         for pg in state.get('pages') or []:
             for conn in pg.get('connections') or []:
                 if not _doc_matches_conn(di, conn):
                     continue
-                if multi_linked:
-                    continue
                 part_name = _part_name(conn)
-                if not part_name or part_name == di['name']:
+                if not part_name or _norm_part_name(part_name) == _norm_part_name(di['name']):
                     continue
                 if str(conn.get('fusionName') or '') != di['name']:
                     continue
@@ -2409,26 +2419,31 @@ def _sync_fusion_bridge():
     conn_id = conn.get('id')
     part_name = _part_name(conn)
     stored = str(conn.get('fusionName') or '')
-    rename_part_to = ''
     if not part_name:
         part_name = doc_name
-    # Se lo stesso file è collegato a più parti, i nomi restano quelli scelti
-    # dall'utente: rinominare il file o una parte romperebbe gli altri collegamenti.
-    multi_linked = bool(info.get('id')) and len(_conns_for_doc(state, info.get('id'))) > 1
-    if stored and stored != doc_name and stored == part_name and not multi_linked:
-        # Il documento è stato rinominato in Fusion: aggiorna il nome della parte.
-        rename_part_to = doc_name
-        messages.append('Nome parte aggiornato da Fusion: {} -> {}'.format(part_name, doc_name))
-    elif part_name != doc_name and not multi_linked:
-        # La parte è stata rinominata nel diagramma: rinomina il documento Fusion.
-        try:
-            previous = _rename_document(doc, part_name)
-            if previous:
-                messages.append('File Fusion rinominato: {} -> {}'.format(previous, part_name))
-            doc_name = _clean_doc_name(doc.name) or part_name
-        except Exception as exc:
-            messages.append('Rinomina Fusion non riuscita: {}'.format(exc))
-            doc_name = _clean_doc_name(doc.name) or doc_name
+    # Il nome importante è quello del diagramma: il file Fusion deve avere
+    # sempre lo stesso nome della parte. Se il file è collegato a più parti con
+    # nomi diversi non si rinomina: la palette mostra il segnale da allineare.
+    linked_names = set()
+    if info.get('id'):
+        for _pg, other in _conns_for_doc(state, info.get('id')):
+            other_name = _part_name(other)
+            if other_name:
+                linked_names.add(other_name)
+    if part_name:
+        linked_names.add(part_name)
+    if part_name and _norm_part_name(part_name) != _norm_part_name(doc_name):
+        if len(linked_names) > 1:
+            messages.append('Nome da allineare: il file Fusion «{}» è collegato a parti con nomi diversi ({})'.format(doc_name, ', '.join(sorted(linked_names))))
+        else:
+            try:
+                previous = _rename_document(doc, part_name)
+                if previous:
+                    messages.append('File Fusion rinominato: {} -> {}'.format(previous, part_name))
+                doc_name = _clean_doc_name(doc.name) or part_name
+            except Exception as exc:
+                messages.append('Rinomina Fusion non riuscita: {}'.format(exc))
+                doc_name = _clean_doc_name(doc.name) or doc_name
     data = _extract_fusion_data(design)
     data['document'] = doc_name
     stored_data = _parse_json_object(conn.get('fusionData'))
@@ -2438,14 +2453,8 @@ def _sync_fusion_bridge():
     new_cmp.pop('updatedAt', None)
     stored_id = str(conn.get('fusionDocId') or '')
     new_id = info.get('id') or stored_id
+    # Il nome della parte nel diagramma non si cambia da Fusion.
     name_fields = {}
-    if rename_part_to:
-        name_fields = {
-            'fileManual': True,
-            'manualFile': rename_part_to,
-            'file': rename_part_to,
-            'fileLocked': False
-        }
     # Salva nel cloud solo se il file Fusion ha cambiato davvero qualcosa:
     # così il diagramma non riceve aggiornamenti continui inutili.
     content_changed = (
@@ -2846,6 +2855,8 @@ def _active_document_summary(baricentro_map=None):
             suggested = dict(found)
             suggested['baricentroLinked'] = bool(_bary_for_part(bmap, found['partId'], doc_id))
     bary = _bary_for_part(bmap, primary['partId'] if primary else '', doc_id)
+    target_name = primary['partName'] if primary else ''
+    name_mismatch = bool(doc_name and target_name and _norm_part_name(doc_name) != _norm_part_name(target_name))
     return {
         'name': doc_name,
         'id': doc_id,
@@ -2856,6 +2867,8 @@ def _active_document_summary(baricentro_map=None):
         'pageId': primary['pageId'] if primary else '',
         'partName': primary['partName'] if primary else '',
         'pageName': primary['pageName'] if primary else '',
+        'nameMismatch': name_mismatch,
+        'nameTarget': target_name,
         'linkedParts': links,
         'suggestedPart': suggested,
         'baricentroLinked': bool(bary),
@@ -2941,6 +2954,8 @@ def _ui_state():
             'pageId': '',
             'partName': '',
             'pageName': '',
+            'nameMismatch': False,
+            'nameTarget': '',
             'linkedParts': [],
             'suggestedPart': None,
             'baricentroLinked': False,
@@ -3078,7 +3093,10 @@ def _link_active_fusion():
             other_names.append(other_name)
     if other_names:
         messages.append('File Fusion già collegato a «{}»: il collegamento resta, questo si aggiunge'.format(other_names[0]))
-    if part_name and part_name != doc_name and not other_names:
+    other_conflict = any(_norm_part_name(n) != _norm_part_name(part_name) for n in other_names)
+    if part_name and _norm_part_name(part_name) != _norm_part_name(doc_name) and other_conflict:
+        messages.append('Nome da allineare: il file Fusion è collegato a parti con nomi diversi')
+    elif part_name and _norm_part_name(part_name) != _norm_part_name(doc_name):
         try:
             previous = _rename_document(doc, part_name)
             if previous:
