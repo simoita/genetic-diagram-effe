@@ -5997,6 +5997,56 @@ function parsePartFusionData(c){
 function isPartFusionLinked(c){
   return !!(c && (c.fusionDocId || c.fusionName || c.fusionData));
 }
+// Due collegamenti puntano allo stesso file Fusion (per ID o, se vecchi, per nome).
+function sameFusionLink(a,b){
+  if(!a || !b) return false;
+  const ad=String(a.fusionDocId||'').trim();
+  const bd=String(b.fusionDocId||'').trim();
+  if(ad && bd) return ad===bd;
+  const an=String(a.fusionName||'').trim().toLowerCase();
+  const bn=String(b.fusionName||'').trim().toLowerCase();
+  return Boolean(an && bn && an===bn);
+}
+// Il dato Baricentro vale per questa parte solo se è stato pubblicato per lei.
+function isBaricentroDataValid(c){
+  const data=parseBaricentroData(c);
+  if(!data) return false;
+  const pid=String(c.baricentroPartId||'').trim();
+  return !pid || pid===String(c.id||'').trim();
+}
+// Mappa delle copie di passaggio (zona a modifica singola): connId -> id sorgente.
+function baricentroPassThroughSourceMap(pg){
+  const map=new Map();
+  if(!pg || !Array.isArray(pg.connections)) return map;
+  const ctx=buildPartNameContext(pg, buildConnectionLookup(pg));
+  pg.connections.forEach(c=>{
+    if(!c || c.disconnected) return;
+    if(!isPassThroughPart(pg,c,ctx)) return;
+    const src=sourcePartFromPartsByBox(ctx.sourceByBox,c,ctx.boxIndex);
+    if(src && src.id && src.id!==c.id) map.set(c.id,src.id);
+  });
+  return map;
+}
+function baricentroDataForConn(c, pg){
+  const data=parseBaricentroData(c);
+  if(!data) return null;
+  const pid=String(c.baricentroPartId||'').trim();
+  if(pid && pid!==String(c.id||'').trim()) return null;
+  if(pg && Array.isArray(pg.connections)){
+    let ptMap=null;
+    try{ ptMap=baricentroPassThroughSourceMap(pg); }catch(e){ ptMap=null; }
+    if(ptMap && ptMap.size){
+      for(const pt of pg.connections){
+        if(!pt || pt.id===c.id || ptMap.get(pt.id)!==c.id) continue;
+        if(!parseBaricentroData(pt)) continue;
+        const sameRow=pt.baricentroRowId && c.baricentroRowId && String(pt.baricentroRowId)===String(c.baricentroRowId);
+        const sameUpd=pt.baricentroUpdatedAt && c.baricentroUpdatedAt && String(pt.baricentroUpdatedAt)===String(c.baricentroUpdatedAt);
+        if(sameRow || sameUpd) return null;
+      }
+    }
+  }
+  return data;
+}
 function formatFusionMaybe(value,digits){
   const n=Number(value);
   if(!Number.isFinite(n)) return '';
@@ -8908,6 +8958,33 @@ function renderDiagram(){
   pg.connections.forEach(c=>{ if(c.disconnected || hiddenParts.has(c.id)) return; let arr=partsByBox.get(c.targetBoxId); if(!arr){ arr=[]; partsByBox.set(c.targetBoxId,arr); } arr.push(c); });
   partsByBox.forEach(arr=>arr.sort((a,b)=>(a._multiIndex||0)-(b._multiIndex||0)));
   const spacesOf=id=>partsByBox.get(id)||[];
+  // Copie di passaggio delle zone a modifica singola: l'etichetta Fusion e
+  // quella Baricentro vanno sulla parte attuale (la copia), non sulla sorgente.
+  const passThroughSourceMap=baricentroPassThroughSourceMap(pg);
+  const passThroughChildren=new Map();
+  passThroughSourceMap.forEach((srcId,ptId)=>{
+    if(!passThroughChildren.has(srcId)) passThroughChildren.set(srcId,[]);
+    passThroughChildren.get(srcId).push(ptId);
+  });
+  const connById=new Map(pg.connections.map(c=>[c.id,c]));
+  const fusionOwner=c=>{
+    if(!isPartFusionLinked(c)) return false;
+    const kids=passThroughChildren.get(c.id)||[];
+    for(const kid of kids){
+      const pt=connById.get(kid);
+      if(pt && isPartFusionLinked(pt) && sameFusionLink(c,pt)) return false;
+    }
+    return true;
+  };
+  const baryOwner=c=>{
+    if(!isBaricentroDataValid(c)) return false;
+    const kids=passThroughChildren.get(c.id)||[];
+    for(const kid of kids){
+      const pt=connById.get(kid);
+      if(pt && isBaricentroDataValid(pt)) return false;
+    }
+    return true;
+  };
   const inactiveParts=baseCache ? baseCache.inactiveIds : new Set([...ghostParts,...hiddenParts]);
   renderCache={pg, priorityData, ghostParts, hiddenParts, inactiveParts, focus, focusSet, svgPartsByBox:null, connById:null, hoverChildren:null, hoverPaths:new Map(), svgPathEls:null, topologyKey:layoutKey, phaseEls:fast?prevPhaseEls:new Map(), levelEls:fast?prevLevelEls:new Map(), boxEls:fast?prevBoxEls:new Map(), boxKeys:fast?prevBoxKeys:new Map(), boxFocusKeys:fast?prevBoxFocusKeys:new Map()};
   // Cambiare solo il focus non deve ricostruire le schede: si aggiornano
@@ -9023,7 +9100,7 @@ function renderDiagram(){
               const kScore=normalizePartScore(cn.score);
               const kTitle=kCancel?'Parte annullata: la strada prosegue a valle':(kFail?'Parte fallita: nessuna priorità né punteggio':(Number.isFinite(kVal)?'Priorità calcolata: '+kVal+' · punteggio '+kScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo'));
               const kTv=cn.tableValues&&cn.tableValues.length?cn.tableValues.map(t=>t.name+'\u001d'+t.value).join('\u001e'):'';
-              pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,isPartFusionLinked(cn)?1:0,cn.fusionName||'',cn.fusionUpdatedAt||'',cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
+              pkeys.push(['p',cn.id,si,kcst,kFail?1:0,kLocked?1:0,titleOf(cn.srcBoxId),cn.file||'',cn.fileManual?1:0,fusionOwner(cn)?1:0,cn.fusionName||'',cn.fusionUpdatedAt||'',baryOwner(cn)?1:0,cn.baricentroRowId||'',cn.baricentroUpdatedAt||'',String(cn.baricentroPartId||''),cn.notes||'',kFail?(cn.failReason||''):'',Number.isFinite(kVal)?kVal:'x',kPbc,kFade,kScore,kTitle,activeHoverPath.includes(cn.id)?1:0,compareSelection.includes(cn.id)?1:0,kTv].join('\u001f'));
             }
           });
           partsKey=pkeys.join('\u001e');
@@ -9069,7 +9146,8 @@ function renderDiagram(){
             const pbc=(failedPart||cancelledPart)?(cancelledPart?'#991b1b':'#ef4444'):(ghostPart?'#64748b':priorityBandColor(partBand));
             const partFade=failedPart?.58:(cancelledPart?1:(ghostPart?.35:priorityAttenuation(partBand||1)));
             const partScore=normalizePartScore(cn.score);
-            const fusionLinked=isPartFusionLinked(cn);
+            const fusionLinked=fusionOwner(cn);
+            const baryLinked=baryOwner(cn);
             const fusionTip=fusionLinked?('Collegata a Fusion 360'+(cn.fusionName?': '+cn.fusionName:'')+(cn.fusionUpdatedAt?' · aggiornata '+String(cn.fusionUpdatedAt).replace('T',' ').replace('Z','').slice(0,16):'')):'';
             const partPrioTitle=ghostPart?'Parte fantasma: nessuna priorità né punteggio finché la parte precedente resta Da fare':(failedPart?'Parte fallita: nessuna priorità né punteggio':(cancelledPart?'Parte annullata: la strada prosegue a valle':(Number.isFinite(partValue)?'Priorità calcolata: '+partValue+' · punteggio '+partScore+'/'+getPriorityScoreDivisor():'Priorità in calcolo')));
             if(failedPart) failedSpaces++;
@@ -9084,7 +9162,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" class="space-card ${pb} space-card-modern${failedPart?' failed-compact':''}${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${fusionLinked?`<span class="space-fusion-tag" title="${escapeHtml(fusionTip)}">Fusion</span>`:''}${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" class="space-card ${pb} space-card-modern${failedPart?' failed-compact':''}${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${fusionLinked?`<span class="space-fusion-tag" title="${escapeHtml(fusionTip)}">Fusion</span>`:''}${baryLinked?`<span class="space-bary-tag" title="STEP caricato in Baricentro">STEP caricato</span>`:''}${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
             spHTML+=cardHTML;
             partSigs.set(cn.id,cardHTML);
           });
@@ -10130,6 +10208,12 @@ if(diagramContEl){
       openSpaceModal(cid);
       return;
     }
+    // Un secondo clic sulla parte già selezionata la deseleziona, senza dover cliccare fuori.
+    if(activeHoverPath.length && activeHoverPath[0]===cid){
+      lastPartClick={ id: '', time: 0 };
+      leaveConn();
+      return;
+    }
     lastPartClick={ id: cid, time: now };
     hoverConn(cid);
   });
@@ -10589,7 +10673,10 @@ function baricentroPartKeys(conn){
 function baricentroRowMatchesPart(row, conn, pageId){
   if(!row || !conn) return false;
   const rowPart = String(row.partId || '').trim();
-  if(rowPart && rowPart === String(conn.id || '').trim()){
+  if(rowPart){
+    // Con partId si abbina solo quella parte: due parti con lo stesso nome
+    // (es. una modifica singola) non devono ricevere gli stessi dati.
+    if(rowPart !== String(conn.id || '').trim()) return false;
     const rowPage = String(row.pageId || '').trim();
     const page = String(pageId || '').trim();
     return !rowPage || !page || rowPage === page;
@@ -10648,6 +10735,8 @@ function applyBaricentroUpdates(rows){
   const updatedIds = new Set();
   appState.pages.forEach(pg=>{
     if(!pg || !Array.isArray(pg.connections)) return;
+    const rowsById = new Map();
+    rows.forEach(row=>{ if(row && row.$id) rowsById.set(String(row.$id), row); });
     pg.connections.forEach(c=>{
       if(!c) return;
       let best = null;
@@ -10655,23 +10744,63 @@ function applyBaricentroUpdates(rows){
         if(!baricentroRowMatchesPart(row, c, pg.id)) return;
         if(!best || String(row.updatedAt || '').trim() > String(best.updatedAt || '').trim()) best = row;
       });
-      if(!best) return;
-      const payload = parseBaricentroPayload(best.payload);
-      if(!payload) return;
-      const nextUpdated = String(best.updatedAt || payload.updatedAt || '');
-      const nextData = JSON.stringify(payload);
-      const prevUpdated = String(c.baricentroUpdatedAt || '');
-      const prevRowId = String(c.baricentroRowId || '');
-      const prevData = typeof c.baricentroData === 'string'
-        ? c.baricentroData
-        : (c.baricentroData ? JSON.stringify(c.baricentroData) : '');
-      if(prevUpdated === nextUpdated && prevRowId === String(best.$id || '') && prevData === nextData) return;
-      c.baricentroData = nextData;
-      c.baricentroUpdatedAt = nextUpdated;
-      c.baricentroRowId = best.$id || '';
-      changed = true;
-      updatedIds.add(c.id);
+      if(best){
+        const payload = parseBaricentroPayload(best.payload);
+        if(!payload) return;
+        const nextUpdated = String(best.updatedAt || payload.updatedAt || '');
+        const nextData = JSON.stringify(payload);
+        const nextPart = String(best.partId || '').trim();
+        const prevUpdated = String(c.baricentroUpdatedAt || '');
+        const prevRowId = String(c.baricentroRowId || '');
+        const prevPart = String(c.baricentroPartId || '');
+        const prevData = typeof c.baricentroData === 'string'
+          ? c.baricentroData
+          : (c.baricentroData ? JSON.stringify(c.baricentroData) : '');
+        if(prevUpdated === nextUpdated && prevRowId === String(best.$id || '') && prevPart === nextPart && prevData === nextData) return;
+        c.baricentroData = nextData;
+        c.baricentroUpdatedAt = nextUpdated;
+        c.baricentroRowId = best.$id || '';
+        c.baricentroPartId = nextPart;
+        changed = true;
+        updatedIds.add(c.id);
+        return;
+      }
+      // Dato vecchio copiato per nome su una parte diversa da quella pubblicata: si toglie.
+      if(c.baricentroRowId){
+        const oldRow = rowsById.get(String(c.baricentroRowId));
+        const oldPart = oldRow ? String(oldRow.partId || '').trim() : '';
+        if(oldPart && oldPart !== String(c.id || '').trim()){
+          delete c.baricentroData;
+          delete c.baricentroUpdatedAt;
+          delete c.baricentroRowId;
+          delete c.baricentroPartId;
+          changed = true;
+          updatedIds.add(c.id);
+        }
+      }
     });
+    // Nelle zone a modifica singola la copia di passaggio è la parte attuale:
+    // il dato resta sulla copia e non sulla sorgente con lo stesso nome.
+    let ptMap = null;
+    try{ ptMap = baricentroPassThroughSourceMap(pg); }catch(e){ ptMap = null; }
+    if(ptMap && ptMap.size){
+      pg.connections.forEach(pt=>{
+        if(!pt || !ptMap.has(pt.id)) return;
+        const src = pg.connections.find(x=>x && x.id===ptMap.get(pt.id));
+        if(!src || !parseBaricentroData(pt) || !parseBaricentroData(src)) return;
+        const sameRow = pt.baricentroRowId && src.baricentroRowId && String(pt.baricentroRowId)===String(src.baricentroRowId);
+        const sameUpd = pt.baricentroUpdatedAt && src.baricentroUpdatedAt && String(pt.baricentroUpdatedAt)===String(src.baricentroUpdatedAt);
+        const sameName = normalizeBaricentroName(src.file) && normalizeBaricentroName(src.file)===normalizeBaricentroName(pt.file);
+        if(sameRow || sameUpd || (sameName && !src.baricentroPartId)){
+          delete src.baricentroData;
+          delete src.baricentroUpdatedAt;
+          delete src.baricentroRowId;
+          delete src.baricentroPartId;
+          changed = true;
+          updatedIds.add(src.id);
+        }
+      });
+    }
   });
   if(changed){
     try{ saveAppState({ skipPrepare: true }); }catch(e){ console.warn('Salvataggio dati Baricentro non riuscito:', e); }
@@ -10737,7 +10866,7 @@ function renderSpaceBaricentroInfo(c){
   const download = document.getElementById('spaceBaricentroDownload');
   const badge = document.getElementById('spaceTabBaricentroBadge');
   if(!section || !box) return;
-  const payload = parseBaricentroData(c);
+  const payload = baricentroDataForConn(c, (typeof getCurrentPage==='function') ? getCurrentPage() : null);
   if(!payload){
     box.innerHTML = '';
     if(empty) empty.classList.remove('hidden');

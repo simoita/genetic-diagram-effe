@@ -562,12 +562,181 @@ def _norm_part_name(value):
     return re.sub(r'\s+', ' ', text)
 
 
+def _norm_status(value):
+    text = str(value or '').strip().lower()
+    return text if text in ('todo', 'in-progress', 'done', 'failed', 'cancelled') else 'todo'
+
+
+def _page_link_context(page):
+    """Indice di zone e parti di una pagina per riconoscere le copie di passaggio."""
+    index = {}
+    parts_by_box = {}
+    if not isinstance(page, dict):
+        return {'index': index, 'partsByBox': parts_by_box}
+    for phase in page.get('phases') or []:
+        if not isinstance(phase, dict):
+            continue
+        for level in phase.get('levels') or []:
+            if not isinstance(level, dict):
+                continue
+            for box in level.get('boxes') or []:
+                if isinstance(box, dict) and box.get('id'):
+                    index[box.get('id')] = {'phase': phase, 'level': level, 'box': box}
+    for conn in page.get('connections') or []:
+        if not isinstance(conn, dict) or conn.get('disconnected'):
+            continue
+        bid = conn.get('targetBoxId')
+        if bid:
+            parts_by_box.setdefault(bid, []).append(conn)
+    for arr in parts_by_box.values():
+        arr.sort(key=lambda item: item.get('_multiIndex') or 0)
+    return {'index': index, 'partsByBox': parts_by_box}
+
+
+def _single_zone_first_box(level):
+    if not isinstance(level, dict) or level.get('singleModification') is not True:
+        return None
+    active = [b for b in (level.get('boxes') or [])
+              if isinstance(b, dict) and _norm_status(b.get('status')) != 'failed']
+    return active[0] if active else None
+
+
+def _source_part_from_parts(parts_by_box, conn, box_index, depth=0):
+    if not isinstance(conn, dict):
+        return None
+    parts = parts_by_box.get(conn.get('srcBoxId')) or []
+    if not parts:
+        return None
+    try:
+        pos = int(conn.get('srcSpaceIndex') or 0) % len(parts)
+    except Exception:
+        pos = 0
+    src = parts[pos]
+    info = box_index.get(conn.get('srcBoxId'))
+    if info and info.get('box', {}).get('obligation') is True:
+        if depth >= 20:
+            return None
+        return _source_part_from_parts(parts_by_box, src, box_index, depth + 1)
+    return src
+
+
+def _pass_through_source(page, conn, ctx=None):
+    """Sorgente di una copia di passaggio (prima modifica di una zona singola)."""
+    if not isinstance(page, dict) or not isinstance(conn, dict):
+        return None
+    ctx = ctx or _page_link_context(page)
+    info = ctx['index'].get(conn.get('targetBoxId'))
+    if not info:
+        return None
+    first = _single_zone_first_box(info.get('level'))
+    if not first or first.get('id') != info.get('box', {}).get('id'):
+        return None
+    return _source_part_from_parts(ctx['partsByBox'], conn, ctx['index'])
+
+
+def _pass_through_child(page, conn, ctx=None):
+    """Copia di passaggio della stessa parte, se la sorgente e' in zona singola."""
+    if not isinstance(page, dict) or not isinstance(conn, dict):
+        return None
+    ctx = ctx or _page_link_context(page)
+    for other in page.get('connections') or []:
+        if not isinstance(other, dict) or other.get('disconnected'):
+            continue
+        if other.get('id') == conn.get('id'):
+            continue
+        src = _pass_through_source(page, other, ctx)
+        if src is not None and src.get('id') == conn.get('id'):
+            return other
+    return None
+
+
+def _owner_conn(page, conn, ctx=None):
+    """Parte attuale per l'add-in: tra due omonime vale la copia di passaggio."""
+    child = _pass_through_child(page, conn, ctx)
+    return child if child is not None else conn
+
+
+def _duplicate_conns(page, conn, ctx=None):
+    """Le altre parti omonime legate alla stessa copia di passaggio."""
+    if not isinstance(page, dict) or not isinstance(conn, dict):
+        return []
+    ctx = ctx or _page_link_context(page)
+    src = _pass_through_source(page, conn, ctx)
+    if src is not None and src.get('id') != conn.get('id'):
+        return [src]
+    kids = []
+    for other in page.get('connections') or []:
+        if not isinstance(other, dict) or other.get('disconnected'):
+            continue
+        if other.get('id') == conn.get('id'):
+            continue
+        s = _pass_through_source(page, other, ctx)
+        if s is not None and s.get('id') == conn.get('id'):
+            kids.append(other)
+    return kids
+
+
+def _collapsed_source_map(page):
+    """Sorgenti da nascondere nella palette: al loro posto c'è la copia di passaggio."""
+    hidden = {}
+    if not isinstance(page, dict):
+        return hidden
+    ctx = _page_link_context(page)
+    for conn in page.get('connections') or []:
+        if not isinstance(conn, dict) or conn.get('disconnected'):
+            continue
+        if not _part_name(conn):
+            continue
+        child = _pass_through_child(page, conn, ctx)
+        if child is not None and _part_name(child):
+            sid = str(conn.get('id') or '')
+            cid = str(child.get('id') or '')
+            if sid and cid and sid != cid:
+                hidden[sid] = cid
+    return hidden
+
+
+def _display_connections(page):
+    """Parti della pagina da mostrare nella palette: una sola per le omonime."""
+    if not isinstance(page, dict):
+        return []
+    hidden = _collapsed_source_map(page)
+    out = []
+    for conn in page.get('connections') or []:
+        if not isinstance(conn, dict) or conn.get('disconnected'):
+            continue
+        if str(conn.get('id') or '') in hidden:
+            continue
+        out.append(conn)
+    return out
+
+
+def _bary_for_part(bary_map, part_id, doc_id):
+    """Riga Baricentro della parte: prima il partId esatto, poi il documento solo se compatibile."""
+    if not isinstance(bary_map, dict):
+        return None
+    part_id = str(part_id or '').strip()
+    if part_id:
+        item = bary_map.get('p:' + part_id)
+        if item:
+            return item
+    doc_id = str(doc_id or '').strip()
+    if doc_id:
+        item = bary_map.get('d:' + doc_id)
+        if item:
+            item_part = str(item.get('partId') or '').strip()
+            if not item_part or not part_id or item_part == part_id:
+                return item
+    return None
+
+
 def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id=''):
     """Trova la parte del Diagramma Cascata collegata al documento Fusion.
 
     Vale solo un collegamento Fusion vero: fusionDocId, oppure fusionName per
     i collegamenti vecchi senza ID. Il solo nome del file della parte non
-    basta. Se lo stesso file è collegato a più parti, usa la parte preferita.
+    basta. Se lo stesso file è collegato a più parti, usa la parte preferita;
+    tra due parti omonime di una modifica singola vale la copia di passaggio.
     """
     link = {'partId': '', 'pageId': '', 'partName': '', 'fusionName': ''}
     state = None
@@ -587,24 +756,34 @@ def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
             continue
+        ctx = _page_link_context(page)
+        seen = set()
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
             linked_id = str(conn.get('fusionDocId') or '').strip()
             linked_name = _norm_part_name(conn.get('fusionName'))
-            if linked_id:
-                if not doc_id or linked_id != doc_id:
-                    continue
-            elif linked_name:
-                if not wanted or linked_name != wanted:
+            if doc_id:
+                # Con l'ID documento non si ripiega sul nome: eviterebbe di
+                # distinguere file diversi con lo stesso nome.
+                if not linked_id or linked_id != doc_id:
                     continue
             else:
+                if not linked_name or linked_name != wanted:
+                    continue
+            owner = _owner_conn(page, conn, ctx)
+            oid = str(owner.get('id') or '')
+            if oid in seen:
                 continue
-            matches.append({'page': page, 'conn': conn})
+            seen.add(oid)
+            matches.append({'page': page, 'conn': owner, 'sourceConn': conn})
     preferred = None
     if prefer_part_id:
+        wanted_part = str(prefer_part_id)
         for item in matches:
-            if str(item['conn'].get('id') or '') != str(prefer_part_id):
+            owner_id = str(item['conn'].get('id') or '')
+            src_id = str(item.get('sourceConn', {}).get('id') or '')
+            if wanted_part != owner_id and wanted_part != src_id:
                 continue
             if prefer_page_id and str(item['page'].get('id') or '') != str(prefer_page_id):
                 continue
@@ -614,10 +793,11 @@ def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id
     if not entry:
         return link
     conn = entry['conn']
+    src_conn = entry.get('sourceConn') or {}
     link['partId'] = str(conn.get('id') or '')
     link['pageId'] = str(entry['page'].get('id') or '')
     link['partName'] = _part_name(conn) or str(doc_name or '').strip()
-    link['fusionName'] = str(conn.get('fusionName') or '').strip()
+    link['fusionName'] = str(conn.get('fusionName') or src_conn.get('fusionName') or '').strip()
     return link
 
 
@@ -707,6 +887,7 @@ def _baricentro_upload_and_record(job):
         page = _find_page(_bridge.get('state'), job.get('pageId') or _selected_page)
         conn = _find_conn(page, job.get('partId') or _selected_part)
         if conn is not None:
+            conn = _owner_conn(page, conn)
             part_name = _part_name(conn) or part_name
             part_id = str(conn.get('id') or '')
             page_id = str(page.get('id') or '') if page else ''
@@ -937,13 +1118,7 @@ def _part_summary(page, conn, index, baricentro_map=None):
     source_box = source.get('box') or {}
     target_phase = target.get('phase') or {}
     target_level = target.get('level') or {}
-    bary = {}
-    if isinstance(baricentro_map, dict):
-        bary = baricentro_map.get('p:' + str(conn.get('id') or '')) or {}
-        if not bary:
-            fid = str(conn.get('fusionDocId') or '').strip()
-            if fid:
-                bary = baricentro_map.get('d:' + fid) or {}
+    bary = _bary_for_part(baricentro_map, conn.get('id'), conn.get('fusionDocId')) or {}
     return {
         'id': conn.get('id'),
         'file': _part_name(conn),
@@ -979,7 +1154,10 @@ def _ensure_selection():
         saved = _settings.get('last_page_id')
         _selected_page = saved if saved in page_ids else page_ids[0]
     page = _find_page(state, _selected_page)
-    connections = [c for c in (page.get('connections') or []) if not c.get('disconnected')]
+    hidden_sources = _collapsed_source_map(page)
+    if _selected_part and str(_selected_part) in hidden_sources:
+        _selected_part = hidden_sources[str(_selected_part)]
+    connections = _display_connections(page)
     # Nel selettore compaiono solo le parti con un nome: quelle senza nome non si scelgono.
     named = [c for c in connections if _part_name(c)]
     part_ids = [c.get('id') for c in named]
@@ -2093,20 +2271,34 @@ def _mutate_state(mutator):
 
 
 def _conns_for_doc(state, doc_id, except_page_id=None, except_conn_id=None):
-    """Tutte le parti collegate a un documento Fusion (stesso fusionDocId)."""
+    """Tutte le parti collegate a un documento Fusion (stesso fusionDocId).
+
+    Tra due parti omonime di una modifica singola conta una parte sola: la
+    copia di passaggio (la parte attuale).
+    """
     out = []
+    seen = set()
     doc_id = str(doc_id or '').strip()
     if not doc_id or not _valid_state(state):
         return out
     for pg in state.get('pages') or []:
+        if not isinstance(pg, dict):
+            continue
+        ctx = _page_link_context(pg)
         for conn in pg.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
             if str(conn.get('fusionDocId') or '').strip() != doc_id:
                 continue
-            if pg.get('id') == except_page_id and conn.get('id') == except_conn_id:
+            owner = _owner_conn(pg, conn, ctx)
+            if pg.get('id') == except_page_id and (
+                    conn.get('id') == except_conn_id or owner.get('id') == except_conn_id):
                 continue
-            out.append((pg, conn))
+            key = (str(pg.get('id') or ''), str(owner.get('id') or ''))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((pg, owner))
     return out
 
 
@@ -2375,11 +2567,11 @@ def _remember_baricentro_part(row_id, part_id, doc_id, name):
     parts = _settings.get('baricentro_parts')
     if not isinstance(parts, dict):
         parts = {}
-    info = {'name': str(name or '').strip(), 'rowId': str(row_id or '')}
+    info = {'name': str(name or '').strip(), 'rowId': str(row_id or ''), 'partId': str(part_id or '')}
     if part_id:
-        parts['p:' + str(part_id)] = info
+        parts['p:' + str(part_id)] = dict(info)
     if doc_id:
-        parts['d:' + str(doc_id)] = info
+        parts['d:' + str(doc_id)] = dict(info)
     _settings['baricentro_parts'] = parts
     _baricentro_parts_cache.update({'at': 0.0, 'map': {}})
 
@@ -2419,11 +2611,12 @@ def _baricentro_parts_map(force=False):
                     info = {
                         'name': str(row.get('name') or meta.get('name') or '').strip(),
                         'rowId': str(row.get('$id') or ''),
+                        'partId': part_id,
                     }
                     if part_id:
-                        fetched['p:' + part_id] = info
+                        fetched['p:' + part_id] = dict(info)
                     if doc_id:
-                        fetched['d:' + doc_id] = info
+                        fetched['d:' + doc_id] = dict(info)
                 result = fetched
         except Exception:
             result = local
@@ -2447,23 +2640,32 @@ def _links_for_document(state, doc_id, doc_name):
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
             continue
+        ctx = _page_link_context(page)
+        seen = set()
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
             linked_id = str(conn.get('fusionDocId') or '').strip()
             linked_name = _norm_part_name(conn.get('fusionName'))
-            if linked_id:
-                matched = bool(doc_id) and linked_id == doc_id
+            if doc_id:
+                # Con l'ID documento vale solo quello: nessun ripiego sul nome.
+                matched = bool(linked_id) and linked_id == doc_id
             else:
                 matched = bool(linked_name and wanted and linked_name == wanted)
-            if matched:
-                links.append({
-                    'pageId': str(page.get('id') or ''),
-                    'pageName': str(page.get('name') or ''),
-                    'partId': str(conn.get('id') or ''),
-                    'partName': _part_name(conn) or str(conn.get('fusionName') or ''),
-                    'fusionName': str(conn.get('fusionName') or ''),
-                })
+            if not matched:
+                continue
+            owner = _owner_conn(page, conn, ctx)
+            oid = str(owner.get('id') or '')
+            if oid in seen:
+                continue
+            seen.add(oid)
+            links.append({
+                'pageId': str(page.get('id') or ''),
+                'pageName': str(page.get('name') or ''),
+                'partId': oid,
+                'partName': _part_name(owner) or str(conn.get('fusionName') or owner.get('fusionName') or ''),
+                'fusionName': str(owner.get('fusionName') or conn.get('fusionName') or ''),
+            })
     return links
 
 
@@ -2476,30 +2678,52 @@ def _find_suggested_part(state, doc_id, doc_name):
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
             continue
+        ctx = _page_link_context(page)
+        seen = set()
         for conn in page.get('connections') or []:
             if not isinstance(conn, dict) or conn.get('disconnected'):
                 continue
-            part_name = _part_name(conn)
+            # Tra due omonime di una modifica singola si considera solo la
+            # copia di passaggio, così l'add-in vede una parte sola.
+            owner = _owner_conn(page, conn, ctx)
+            oid = str(owner.get('id') or '')
+            if not oid or oid in seen:
+                continue
+            part_name = _part_name(owner)
             names = set()
             for raw in (
                 part_name,
-                conn.get('file'),
-                conn.get('manualFile') if conn.get('fileManual') is True else '',
-                conn.get('lockedFile') if conn.get('fileLocked') is True else '',
+                owner.get('file'),
+                owner.get('manualFile') if owner.get('fileManual') is True else '',
+                owner.get('lockedFile') if owner.get('fileLocked') is True else '',
             ):
                 normalized = _norm_part_name(raw)
                 if normalized:
                     names.add(normalized)
             if wanted not in names:
                 continue
-            linked_id = str(conn.get('fusionDocId') or '').strip()
-            occupied = bool(linked_id and linked_id != str(doc_id or '').strip())
+            seen.add(oid)
+            linked_id = str(owner.get('fusionDocId') or '').strip()
+            linked_name = _norm_part_name(owner.get('fusionName'))
+            occupied = False
+            if linked_id:
+                occupied = linked_id != str(doc_id or '').strip()
+            elif linked_name or owner.get('fusionData'):
+                occupied = True
+            # Controlla anche la parte omonima collegata dalla copia di passaggio.
+            for dup in _duplicate_conns(page, owner, ctx):
+                dup_id = str(dup.get('fusionDocId') or '').strip()
+                dup_name = _norm_part_name(dup.get('fusionName'))
+                if dup_id and dup_id != str(doc_id or '').strip():
+                    occupied = True
+                elif not dup_id and (dup_name or dup.get('fusionData')):
+                    occupied = True
             candidates.append({
                 'occupied': occupied,
                 'samePage': str(page.get('id') or '') == str(_selected_page or ''),
                 'pageId': str(page.get('id') or ''),
                 'pageName': str(page.get('name') or ''),
-                'partId': str(conn.get('id') or ''),
+                'partId': oid,
                 'partName': part_name or str(doc_name or ''),
             })
     if not candidates:
@@ -2600,10 +2824,8 @@ def _active_document_summary(baricentro_map=None):
         found = _find_suggested_part(state, doc_id, doc_name)
         if found:
             suggested = dict(found)
-            suggested['baricentroLinked'] = bool(bmap.get('p:' + found['partId']))
-    bary = bmap.get('d:' + doc_id) if doc_id else None
-    if not bary and primary:
-        bary = bmap.get('p:' + primary['partId'])
+            suggested['baricentroLinked'] = bool(_bary_for_part(bmap, found['partId'], doc_id))
+    bary = _bary_for_part(bmap, primary['partId'] if primary else '', doc_id)
     return {
         'name': doc_name,
         'id': doc_id,
@@ -2708,14 +2930,14 @@ def _ui_state():
     if valid:
         pages = state.get('pages') or []
         payload['pages'] = [{'id': page.get('id'), 'name': page.get('name') or 'Senza nome',
-                             'parts': len([c for c in (page.get('connections') or []) if not c.get('disconnected') and _part_name(c)])}
+                             'parts': len([c for c in _display_connections(page) if _part_name(c)])}
                             for page in pages]
         try:
             _ensure_selection()
             page = _find_page(state, _selected_page)
             index = _box_index(page)
             names = _global_names(state)
-            connections = [c for c in (page.get('connections') or []) if not c.get('disconnected')]
+            connections = _display_connections(page)
             payload['parts'] = [_part_summary(page, conn, index, bmap) for conn in connections if _part_name(conn)]
             payload['unnamedCount'] = len([c for c in connections if not _part_name(c)])
             conn = _find_conn(page, _selected_part)
@@ -2749,8 +2971,8 @@ def _ui_state():
                     boxes = []
                     for box in level.get('boxes') or []:
                         box_parts = []
-                        for conn in page.get('connections') or []:
-                            if conn.get('targetBoxId') == box.get('id') and not conn.get('disconnected') and _part_name(conn):
+                        for conn in connections:
+                            if conn.get('targetBoxId') == box.get('id') and _part_name(conn):
                                 box_parts.append(_part_summary(page, conn, index, bmap))
                         boxes.append({
                             'id': box.get('id'),
@@ -2804,7 +3026,7 @@ def _select_from_payload(payload):
 
 def _link_active_fusion():
     """Collega il documento Fusion attivo alla parte selezionata nel diagramma."""
-    global _follow_doc_key, _follow_empty_key
+    global _follow_doc_key, _follow_empty_key, _selected_part
     if not _selected_page or not _selected_part:
         raise RuntimeError('Seleziona prima una parte.')
     design = _get_design()
@@ -2818,10 +3040,17 @@ def _link_active_fusion():
     conn = _find_conn(page, _selected_part)
     if conn is None:
         raise RuntimeError('Parte non trovata nel diagramma.')
-    part_name = _part_name(conn)
+    ctx = _page_link_context(page)
+    selected_conn = conn
+    # Tra due omonime di una modifica singola il collegamento va sempre sulla
+    # parte attuale (la copia di passaggio), mai sulla sorgente.
+    conn = _owner_conn(page, conn, ctx)
+    duplicates = [d for d in _duplicate_conns(page, conn, ctx)
+                  if str(d.get('id') or '') != str(conn.get('id') or '')]
+    part_name = _part_name(conn) or _part_name(selected_conn)
     messages = []
     doc_id = info.get('id') or ''
-    others = _conns_for_doc(state, doc_id, _selected_page, _selected_part)
+    others = _conns_for_doc(state, doc_id, _selected_page, str(conn.get('id') or ''))
     other_names = []
     for _pg, other in others:
         other_name = _part_name(other) or str(other.get('fusionName') or '').strip()
@@ -2855,12 +3084,25 @@ def _link_active_fusion():
         fields['file'] = doc_name
         fields['fileLocked'] = False
     page_id = _selected_page
-    conn_id = _selected_part
+    conn_id = str(conn.get('id') or _selected_part)
+    dup_ids = [str(d.get('id') or '') for d in duplicates
+               if str(d.get('id') or '') and str(d.get('id') or '') != conn_id]
 
     def apply(next_state):
-        return _set_conn_fields(next_state, page_id, conn_id, fields), []
+        changed = _set_conn_fields(next_state, page_id, conn_id, fields)
+        # Un solo collegamento per parte: si tolgono i riferimenti Fusion
+        # rimasti sull'altra parte omonima (sorgente o copia di passaggio).
+        clear = {'fusionName': '', 'fusionDocId': '', 'fusionUpdatedAt': '', 'fusionData': ''}
+        for dup_id in dup_ids:
+            if _set_conn_fields(next_state, page_id, dup_id, clear):
+                changed = True
+        return changed, []
 
     _mutate_state(apply)
+    if str(_selected_part or '') != conn_id:
+        _selected_part = conn_id
+        _settings['last_part_id'] = conn_id
+        _save_settings()
     _follow_doc_key = info.get('id') or doc_name or ''
     _follow_empty_key = ''
     text = 'Modello Fusion collegato: {}'.format(doc_name)
