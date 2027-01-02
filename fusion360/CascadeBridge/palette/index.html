@@ -73,6 +73,36 @@
     border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; outline: none;
   }
   select:focus, input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.2); }
+  .picker { position: relative; }
+  .picker-btn {
+    width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+    padding: 6px 9px; background: #0a1220; border: 1px solid var(--line); border-radius: 7px;
+  }
+  .picker-btn:hover { background: #0f1a2e; border-color: #3f5a85; }
+  .picker-btn .pk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .picker-btn .pk-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-btn .pk-sub { font-size: 10px; color: var(--muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-btn .pk-caret { color: var(--muted); flex-shrink: 0; font-size: 9px; }
+  .picker-btn .pk-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--orange); flex-shrink: 0; box-shadow: 0 0 6px rgba(251,146,60,.6); }
+  .picker-pop {
+    position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; min-width: 330px;
+    background: #101a2d; border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 18px 40px rgba(0,0,0,.55); padding: 8px;
+  }
+  .picker-pop input { margin-bottom: 6px; }
+  .picker-list { max-height: 320px; overflow: auto; }
+  .pk-phase { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--green); margin-top: 6px; }
+  .pk-phase:first-child { margin-top: 0; }
+  .pk-zone { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); margin: 5px 0 2px; }
+  .pk-item {
+    display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left;
+    padding: 6px 8px; margin: 2px 0; background: #0f1828; border-color: #22304d; border-radius: 6px;
+  }
+  .pk-item:hover { background: #16233a; border-color: #3f5a85; }
+  .pk-item.selected { border-color: var(--green); background: rgba(52,211,153,.12); }
+  .pk-item .pk-file { font-family: var(--mono); font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .pk-item .pk-meta { font-size: 10.5px; color: var(--muted); }
+  .pk-empty { color: var(--muted); font-size: 11px; padding: 6px 2px 2px; }
   .tabs {
     display: flex; gap: 2px; padding: 0 8px; background: #0e1626;
     border-bottom: 1px solid var(--line); overflow-x: auto;
@@ -240,7 +270,7 @@
 
 <div class="context">
   <label class="field"><span>Pagina</span><select id="pageSelect"></select></label>
-  <label class="field"><span>Parte</span><select id="partSelect"></select></label>
+  <div class="field"><span>Parte</span><div class="picker" id="partPicker"></div></div>
 </div>
 
 <nav class="tabs">
@@ -285,6 +315,8 @@
   var pendingSend = [];
   var adskTimer = null;
   var adskAttempts = 0;
+  var pickerOpen = false;
+  var pickerQuery = '';
 
   function esc(value) {
     return String(value == null ? '' : value)
@@ -488,8 +520,7 @@
 
   function renderSelectors() {
     var pageSelect = document.getElementById('pageSelect');
-    var partSelect = document.getElementById('partSelect');
-    if (!pageSelect || !partSelect) return;
+    if (!pageSelect) return;
     var pages = ui.pages || [];
     pageSelect.innerHTML = pages.length
       ? pages.map(function (p) {
@@ -498,15 +529,74 @@
       }).join('')
       : '<option value="">Nessuna pagina</option>';
     pageSelect.disabled = pages.length === 0;
+    renderPartPicker();
+  }
 
-    var parts = ui.parts || [];
-    partSelect.innerHTML = parts.length
-      ? parts.map(function (p) {
-        return '<option value="' + esc(p.id) + '"' + (p.id === ui.partId ? ' selected' : '') + '>' +
-          esc(p.file || p.title) + (p.failed ? ' [FAIL]' : '') + '</option>';
-      }).join('')
-      : '<option value="">Nessuna parte</option>';
-    partSelect.disabled = parts.length === 0;
+  function namedParts() {
+    return ((ui && ui.parts) || []).filter(function (p) { return String(p.file || '').trim(); });
+  }
+
+  function partMeta(part) {
+    return [part.phase, part.zone, part.title, part.priority ? 'priorità ' + part.priority : ''].filter(Boolean).join(' · ');
+  }
+
+  function pickerListHtml() {
+    var parts = namedParts();
+    var q = String(pickerQuery || '').trim().toLowerCase();
+    var filtered = parts.filter(function (p) {
+      if (!q) return true;
+      return [p.file, p.title, p.phase, p.zone, p.source].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    var order = [];
+    var grouped = {};
+    filtered.forEach(function (p) {
+      var ph = p.phase || 'Senza fase';
+      var zn = p.zone || 'Senza zona';
+      if (!grouped[ph]) { grouped[ph] = { zones: [], map: {} }; order.push(ph); }
+      if (!grouped[ph].map[zn]) { grouped[ph].map[zn] = []; grouped[ph].zones.push(zn); }
+      grouped[ph].map[zn].push(p);
+    });
+    if (!order.length) return '<div class="pk-empty">Nessuna parte trovata.</div>';
+    return order.map(function (ph) {
+      return '<div class="pk-phase">' + esc(ph) + '</div>' + grouped[ph].zones.map(function (zn) {
+        return '<div class="pk-zone">' + esc(zn) + '</div>' + grouped[ph].map[zn].map(function (p) {
+          return '<button type="button" class="pk-item' + (p.id === ui.partId ? ' selected' : '') + '" data-action="pickPart" data-part-id="' + esc(p.id) + '">' +
+            '<span class="pk-file">' + esc(p.file) +
+              (p.fusionLinked ? ' <span class="fusion-tag">Fusion</span>' : '') +
+              (p.failed ? ' <span class="chip bad">Fallita</span>' : '') + '</span>' +
+            '<span class="pk-meta">' + esc(partMeta(p)) + '</span>' +
+            '</button>';
+        }).join('');
+      }).join('');
+    }).join('');
+  }
+
+  function renderPartPicker() {
+    var host = document.getElementById('partPicker');
+    if (!host || !ui) return;
+    var parts = namedParts();
+    var current = null;
+    for (var i = 0; i < parts.length; i += 1) {
+      if (parts[i].id === ui.partId) { current = parts[i]; break; }
+    }
+    var unnamed = Math.max(0, ((ui.parts || []).length) - parts.length);
+    var html = '<button type="button" class="picker-btn" id="partPickerBtn" aria-haspopup="listbox" aria-expanded="' + (pickerOpen ? 'true' : 'false') + '">' +
+      (current && current.fusionLinked ? '<span class="pk-dot" title="Collegata a Fusion"></span>' : '') +
+      '<span class="pk-main">' +
+        '<span class="pk-name">' + esc(current ? current.file : 'Scegli una parte…') + '</span>' +
+        '<span class="pk-sub">' + esc(current ? partMeta(current) : (unnamed ? 'Le parti senza nome non sono elencate' : 'Nessuna parte con nome')) + '</span>' +
+      '</span>' +
+      '<span class="pk-caret">' + (pickerOpen ? '▲' : '▼') + '</span></button>';
+    if (pickerOpen) {
+      html += '<div class="picker-pop" id="pickerPop">' +
+        '<input type="text" id="pickerSearch" placeholder="Cerca nome file, fase o zona…" autocomplete="off" spellcheck="false">' +
+        '<div class="picker-list" id="pickerList">' + pickerListHtml() + '</div>' +
+        (unnamed ? '<div class="pk-empty">' + unnamed + ' parti senza nome nascoste: prima dai un nome alla parte nel diagramma.</div>' : '') +
+        '</div>';
+    }
+    host.innerHTML = html;
+    var search = document.getElementById('pickerSearch');
+    if (search) search.value = pickerQuery;
   }
 
   function renderHero() {
@@ -614,19 +704,20 @@
       host.innerHTML = '<div class="card empty"><h2>Pagina vuota</h2><p>La pagina selezionata non contiene fasi.</p></div>';
       return;
     }
+    var unnamedParts = Math.max(0, ((ui.parts || []).length) - namedParts().length);
     var html = tree.map(function (phase) {
       var zones = (phase.levels || []).map(function (zone) {
         var boxes = (zone.boxes || []).map(function (box) {
-          var parts = (box.parts || []).map(function (part) {
+          var parts = (box.parts || []).filter(function (p) { return String(p.file || '').trim(); }).map(function (part) {
             var selected = part.id === ui.partId;
             return '<button type="button" class="part-btn' + (selected ? ' selected' : '') + '" data-action="selectPart" data-part-id="' + esc(part.id) + '">' +
-              '<span class="file" title="' + esc(part.file) + '">' + esc(part.file || '(senza nome)') + '</span>' +
+              '<span class="file" title="' + esc(part.file) + '">' + esc(part.file) + '</span>' +
               (part.fusionLinked ? '<span class="fusion-tag" title="Collegata a Fusion 360' + (part.fusionName ? ': ' + esc(part.fusionName) : '') + '">Fusion</span>' : '') +
               '<span class="prio">' + esc(part.priority) + '</span>' +
               '</button>';
           }).join('');
           return '<div class="tree-box"><div class="tree-box-name">' + esc(box.title) + '</div>' +
-            (parts || '<p class="hint">Nessuna parte attiva.</p>') + '</div>';
+            (parts || '<p class="hint">Nessuna parte con nome.</p>') + '</div>';
         }).join('');
         return '<div class="tree-zone"><div class="tree-zone-name">' + esc(zone.name) + '</div>' + boxes + '</div>';
       }).join('');
@@ -635,7 +726,8 @@
     }).join('');
     host.innerHTML =
       '<div class="card">' + html + '</div>' +
-      '<p class="hint">Scegli una parte per lavorarci. Il segno arancione “Fusion” indica una parte collegata a un file Fusion.</p>';
+      '<p class="hint">Scegli una parte per lavorarci. Il segno arancione “Fusion” indica una parte collegata a un file Fusion.</p>' +
+      (unnamedParts ? '<p class="hint warn">' + unnamedParts + ' parti senza nome non sono elencate: prima dai un nome alla parte nel diagramma.</p>' : '');
   }
 
   function renderFusionCard(part) {
@@ -659,7 +751,7 @@
         '<button class="btn btn-danger" data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
       '</div>' +
       (ui.hasDesign ? '' : '<p class="hint warn">Nessun modello Fusion aperto in questo momento.</p>') +
-      '<p class="hint">Rinominando la parte cambia il file Fusion, e rinominando il file in Fusion cambia la parte. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
+      '<p class="hint">Rinominando la parte cambia il file Fusion, e rinominando il file in Fusion cambia la parte. Un file Fusion può restare collegato a più parti: collegandolo a una parte diversa il collegamento con la parte vecchia non si cancella. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
       '</div>';
   }
 
@@ -787,12 +879,39 @@
       return;
     }
 
+    if (event.target.closest('#partPickerBtn')) {
+      pickerOpen = !pickerOpen;
+      pickerQuery = '';
+      renderPartPicker();
+      var searchEl = document.getElementById('pickerSearch');
+      if (searchEl) searchEl.focus();
+      return;
+    }
+    if (pickerOpen && !event.target.closest('#partPicker')) {
+      pickerOpen = false;
+      pickerQuery = '';
+      renderPartPicker();
+    }
+
     var actionButton = event.target.closest('[data-action]');
     if (!actionButton || actionButton.disabled) return;
     var action = actionButton.getAttribute('data-action');
 
     if (action === 'openSettingsTab') {
       setActiveTab('settings');
+      return;
+    }
+
+    if (action === 'pickPart') {
+      var pickedId = actionButton.getAttribute('data-part-id');
+      if (!pickedId) return;
+      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) return;
+      dirty = false;
+      draft = null;
+      pickerOpen = false;
+      pickerQuery = '';
+      send('selectPart', { pageId: ui.pageId, partId: pickedId });
+      setActiveTab('params');
       return;
     }
 
@@ -838,6 +957,12 @@
 
   document.addEventListener('input', function (event) {
     var target = event.target;
+    if (target.id === 'pickerSearch') {
+      pickerQuery = target.value;
+      var listEl = document.getElementById('pickerList');
+      if (listEl) listEl.innerHTML = pickerListHtml();
+      return;
+    }
     if (target.classList && (target.classList.contains('pname') || target.classList.contains('pvalue'))) {
       ensureDraft();
       var slot = Number(target.getAttribute('data-slot'));
@@ -851,6 +976,14 @@
     }
   });
 
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && pickerOpen) {
+      pickerOpen = false;
+      pickerQuery = '';
+      renderPartPicker();
+    }
+  });
+
   document.addEventListener('change', function (event) {
     var target = event.target;
     if (target.id === 'pageSelect') {
@@ -860,15 +993,9 @@
       }
       dirty = false;
       draft = null;
+      pickerOpen = false;
+      pickerQuery = '';
       send('selectPage', { pageId: target.value, partId: null });
-    } else if (target.id === 'partSelect') {
-      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
-        renderSelectors();
-        return;
-      }
-      dirty = false;
-      draft = null;
-      send('selectPart', { pageId: ui.pageId, partId: target.value });
     }
   });
 

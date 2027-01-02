@@ -57,7 +57,7 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
 
 ## Uso
 
-- **Pagina / Parte**: scegli la pagina e la variante da applicare al modello.
+- **Pagina / Parte**: scegli la pagina e la variante da applicare al modello. Il selettore della parte mostra fase, zona e nome del file, con ricerca per nome, fase o zona; le parti senza nome non compaiono nell'elenco finché non ricevono un nome nel diagramma.
 - **Parametri**: i 5 nomi sono globali, i valori sono quelli della variante scelta.
   - **Salva e applica a Fusion**: salva nomi/valori nel diagramma e li applica al modello.
   - **Salva nel diagramma**: scrive solo nel cloud/file ponte.
@@ -71,6 +71,7 @@ La chiave publishable/anon è pubblica per definizione; **non** usare mai la
   parte restano sincronizzati. Se rinomini la parte nel diagramma, l'add-in rinomina
   il documento Fusion; se rinomini il documento in Fusion, l'add-in aggiorna la parte.
   Quando una parte è collegata, nel diagramma compare l'etichetta arancione **Fusion** sulla scheda della parte; la palette mostra lo stato del collegamento nella scheda **Parametri**, nella scheda **File**, nell'elenco del **Diagramma** e nella barra in basso. Il pulsante Cascade Bridge usa l'icona del diagramma (cartella `resources`). I dati vengono salvati nel cloud solo quando il file Fusion cambia davvero, così il diagramma non mostra aggiornamenti continui inutili.
+  Lo stesso file Fusion può restare collegato a più parti: se colleghi il file aperto a una parte diversa, il collegamento con la parte vecchia non si cancella e il nome del file non cambia.
   Il collegamento è legato allo specifico file Fusion: se fai **Salva con nome**, il
   nuovo file non resta collegato alla parte. Il collegamento resta salvato sul cloud
   anche quando Fusion o il diagramma sono chiusi: riaprendo lo stesso file Fusion la
@@ -107,7 +108,9 @@ La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud
 
 L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` (stato `inbox`) con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro controlla il cloud ogni 2 secondi: la macchina compare con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
 
-Se la macchina esiste già (stesso documento Fusion o stessa parte), l'add-in carica il nuovo STEP e aggiorna la stessa riga (stato `update`): Baricentro sostituisce lo STEP di quella macchina e tiene i materiali già assegnati, senza creare una copia. Vale sia per l'invio automatico al salvataggio sia per il pulsante **Invia STEP a Baricentro**.
+Se la macchina esiste già (stessa parte, oppure stesso documento Fusion non ancora legato ad altre parti), l'add-in carica il nuovo STEP e aggiorna la stessa riga (stato `update`): Baricentro sostituisce lo STEP di quella macchina e tiene i materiali già assegnati, senza creare una copia. Vale sia per l'invio automatico al salvataggio sia per il pulsante **Invia STEP a Baricentro**. Quando il file Fusion è collegato a più parti, ogni parte aggiorna la propria macchina senza cambiare il collegamento delle altre.
+
+In Baricentro il pulsante **Controlla STEP** in alto controlla subito nuovi STEP e STEP aggiornati. Uno STEP aggiornato da Fusion mostra il segnale **Da ricaricare**: dopo aver controllato materiali e baricentro, premi **Ricarica sul diagramma**.
 
 Il file STEP esportato temporaneamente viene cancellato dopo l'invio. Limite: 50 MB per file (Appwrite Free).
 

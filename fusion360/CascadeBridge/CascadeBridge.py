@@ -561,8 +561,12 @@ def _norm_part_name(value):
     return re.sub(r'\s+', ' ', text)
 
 
-def _baricentro_diagram_link(doc_id, doc_name):
-    """Trova la parte del Diagramma Cascata collegata al documento Fusion."""
+def _baricentro_diagram_link(doc_id, doc_name, prefer_part_id='', prefer_page_id=''):
+    """Trova la parte del Diagramma Cascata collegata al documento Fusion.
+
+    Se lo stesso file Fusion è collegato a più parti, usa la parte preferita
+    (quella selezionata nella palette) quando è tra queste.
+    """
     link = {'partId': '', 'pageId': '', 'partName': '', 'fusionName': ''}
     state = None
     if _bridge and _valid_state(_bridge.get('state')):
@@ -577,7 +581,7 @@ def _baricentro_diagram_link(doc_id, doc_name):
         return link
     doc_id = str(doc_id or '').strip()
     wanted = _norm_part_name(doc_name)
-    by_id = None
+    by_id = []
     by_name = []
     for page in state.get('pages') or []:
         if not isinstance(page, dict):
@@ -587,8 +591,8 @@ def _baricentro_diagram_link(doc_id, doc_name):
                 continue
             entry = {'page': page, 'conn': conn}
             if doc_id and str(conn.get('fusionDocId') or '').strip() == doc_id:
-                by_id = entry
-                break
+                by_id.append(entry)
+                continue
             if wanted:
                 names = set()
                 for raw in (
@@ -602,9 +606,16 @@ def _baricentro_diagram_link(doc_id, doc_name):
                         names.add(normalized)
                 if wanted in names:
                     by_name.append(entry)
-        if by_id:
+    preferred = None
+    if prefer_part_id:
+        for item in by_id:
+            if str(item['conn'].get('id') or '') != str(prefer_part_id):
+                continue
+            if prefer_page_id and str(item['page'].get('id') or '') != str(prefer_page_id):
+                continue
+            preferred = item
             break
-    entry = by_id or (by_name[0] if len(by_name) == 1 else None)
+    entry = preferred or (by_id[0] if by_id else None) or (by_name[0] if len(by_name) == 1 else None)
     if not entry:
         return link
     conn = entry['conn']
@@ -616,24 +627,40 @@ def _baricentro_diagram_link(doc_id, doc_name):
 
 
 def _baricentro_find_machine(doc_id, part_id=''):
-    """Cerca una macchina già presente in Baricentro per documento Fusion o parte."""
+    """Cerca una macchina già presente in Baricentro per parte o documento Fusion.
+
+    La parte ha la precedenza: se lo stesso file Fusion è collegato a più parti,
+    ognuna aggiorna la propria macchina senza cambiare il collegamento delle altre.
+    """
     cfg = _baricentro_settings()
     if not (doc_id or part_id):
         return None
-    for attribute, value in (('fusionDocId', doc_id), ('partId', part_id)):
-        if not value:
-            continue
-        query = urllib.parse.quote(json.dumps({'method': 'equal', 'attribute': attribute, 'values': [value]}), safe='')
+
+    def query(attribute, value):
+        encoded = urllib.parse.quote(json.dumps({'method': 'equal', 'attribute': attribute, 'values': [value]}), safe='')
         path = '/tablesdb/{}/tables/machines/rows?queries%5B%5D={}'.format(
-            urllib.parse.quote(cfg['db'], safe=''), query)
+            urllib.parse.quote(cfg['db'], safe=''), encoded)
         res = _baricentro_request('GET', path)
         rows = res.get('rows') if isinstance(res, dict) else []
-        rows = rows if isinstance(rows, list) else []
-        fusion_rows = [r for r in rows if isinstance(r, dict) and str(r.get('source') or '') == 'fusion']
+        return [r for r in (rows or []) if isinstance(r, dict)]
+
+    if part_id:
+        rows = query('partId', part_id)
+        fusion_rows = [r for r in rows if str(r.get('source') or '') == 'fusion']
         if fusion_rows:
             return fusion_rows[0]
-        if rows and attribute == 'partId':
+        if rows:
             return rows[0]
+    if doc_id:
+        rows = query('fusionDocId', doc_id)
+        fusion_rows = [r for r in rows if str(r.get('source') or '') == 'fusion']
+        # Una riga già legata a un'altra parte non si tocca.
+        free = [r for r in fusion_rows
+                if not str(r.get('partId') or '').strip()
+                or not part_id
+                or str(r.get('partId') or '').strip() == str(part_id)]
+        if free:
+            return free[0]
     return None
 
 
@@ -649,7 +676,9 @@ def _baricentro_send_step():
     doc = _active_document()
     info = _document_info(doc)
     doc_name = info.get('name') or _design_name(design) or 'Parte'
-    link = _baricentro_diagram_link(info.get('id') or '', doc_name)
+    link = _baricentro_diagram_link(
+        info.get('id') or '', doc_name,
+        str(_selected_part or ''), str(_selected_page or ''))
     part_name = link.get('partName') or doc_name
     part_id = link.get('partId') or ''
     page_id = link.get('pageId') or ''
@@ -922,9 +951,9 @@ def _ensure_selection():
         _selected_page = saved if saved in page_ids else page_ids[0]
     page = _find_page(state, _selected_page)
     connections = [c for c in (page.get('connections') or []) if not c.get('disconnected')]
-    if not connections:
-        connections = page.get('connections') or []
-    part_ids = [c.get('id') for c in connections]
+    # Nel selettore compaiono solo le parti con un nome: quelle senza nome non si scelgono.
+    named = [c for c in connections if _part_name(c)]
+    part_ids = [c.get('id') for c in named]
     if _selected_part not in part_ids:
         saved = _settings.get('last_part_id')
         _selected_part = saved if saved in part_ids else (part_ids[0] if part_ids else None)
@@ -2023,6 +2052,24 @@ def _mutate_state(mutator):
     return messages
 
 
+def _conns_for_doc(state, doc_id, except_page_id=None, except_conn_id=None):
+    """Tutte le parti collegate a un documento Fusion (stesso fusionDocId)."""
+    out = []
+    doc_id = str(doc_id or '').strip()
+    if not doc_id or not _valid_state(state):
+        return out
+    for pg in state.get('pages') or []:
+        for conn in pg.get('connections') or []:
+            if not isinstance(conn, dict) or conn.get('disconnected'):
+                continue
+            if str(conn.get('fusionDocId') or '').strip() != doc_id:
+                continue
+            if pg.get('id') == except_page_id and conn.get('id') == except_conn_id:
+                continue
+            out.append((pg, conn))
+    return out
+
+
 def _doc_matches_conn(doc_info, conn):
     linked_id = str(conn.get('fusionDocId') or '')
     linked_name = str(conn.get('fusionName') or '')
@@ -2057,9 +2104,14 @@ def _sync_open_documents():
         di = _document_info(d)
         if not di['name']:
             continue
+        # Se lo stesso file è collegato a più parti il nome non si tocca:
+        # rinominarlo cambierebbe il riferimento delle altre parti.
+        multi_linked = bool(di['id']) and len(_conns_for_doc(state, di['id'])) > 1
         for pg in state.get('pages') or []:
             for conn in pg.get('connections') or []:
                 if not _doc_matches_conn(di, conn):
+                    continue
+                if multi_linked:
                     continue
                 part_name = _part_name(conn)
                 if not part_name or part_name == di['name']:
@@ -2128,11 +2180,14 @@ def _sync_fusion_bridge():
     rename_part_to = ''
     if not part_name:
         part_name = doc_name
-    if stored and stored != doc_name and stored == part_name:
+    # Se lo stesso file è collegato a più parti, i nomi restano quelli scelti
+    # dall'utente: rinominare il file o una parte romperebbe gli altri collegamenti.
+    multi_linked = bool(info.get('id')) and len(_conns_for_doc(state, info.get('id'))) > 1
+    if stored and stored != doc_name and stored == part_name and not multi_linked:
         # Il documento è stato rinominato in Fusion: aggiorna il nome della parte.
         rename_part_to = doc_name
         messages.append('Nome parte aggiornato da Fusion: {} -> {}'.format(part_name, doc_name))
-    elif part_name != doc_name:
+    elif part_name != doc_name and not multi_linked:
         # La parte è stata rinominata nel diagramma: rinomina il documento Fusion.
         try:
             previous = _rename_document(doc, part_name)
@@ -2342,7 +2397,7 @@ def _ui_state():
     if valid:
         pages = state.get('pages') or []
         payload['pages'] = [{'id': page.get('id'), 'name': page.get('name') or 'Senza nome',
-                             'parts': len([c for c in (page.get('connections') or []) if not c.get('disconnected')])}
+                             'parts': len([c for c in (page.get('connections') or []) if not c.get('disconnected') and _part_name(c)])}
                             for page in pages]
         try:
             _ensure_selection()
@@ -2350,7 +2405,8 @@ def _ui_state():
             index = _box_index(page)
             names = _global_names(state)
             connections = [c for c in (page.get('connections') or []) if not c.get('disconnected')]
-            payload['parts'] = [_part_summary(page, conn, index) for conn in connections]
+            payload['parts'] = [_part_summary(page, conn, index) for conn in connections if _part_name(conn)]
+            payload['unnamedCount'] = len([c for c in connections if not _part_name(c)])
             conn = _find_conn(page, _selected_part)
             if conn is not None:
                 payload['selectedPart'] = _part_summary(page, conn, index)
@@ -2383,7 +2439,7 @@ def _ui_state():
                     for box in level.get('boxes') or []:
                         box_parts = []
                         for conn in page.get('connections') or []:
-                            if conn.get('targetBoxId') == box.get('id') and not conn.get('disconnected'):
+                            if conn.get('targetBoxId') == box.get('id') and not conn.get('disconnected') and _part_name(conn):
                                 box_parts.append(_part_summary(page, conn, index))
                         boxes.append({
                             'id': box.get('id'),
@@ -2451,7 +2507,16 @@ def _link_active_fusion():
         raise RuntimeError('Parte non trovata nel diagramma.')
     part_name = _part_name(conn)
     messages = []
-    if part_name and part_name != doc_name:
+    doc_id = info.get('id') or ''
+    others = _conns_for_doc(state, doc_id, _selected_page, _selected_part)
+    other_names = []
+    for _pg, other in others:
+        other_name = _part_name(other) or str(other.get('fusionName') or '').strip()
+        if other_name and other_name not in other_names:
+            other_names.append(other_name)
+    if other_names:
+        messages.append('File Fusion già collegato a «{}»: il collegamento resta, questo si aggiunge'.format(other_names[0]))
+    if part_name and part_name != doc_name and not other_names:
         try:
             previous = _rename_document(doc, part_name)
             if previous:
