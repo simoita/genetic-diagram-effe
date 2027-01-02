@@ -10954,6 +10954,18 @@ function renderSpaceBaricentroInfo(c){
   }
   if(bodies.length) rows.push(`<div class="fusion-part-row"><span>Corpi</span><b>${escapeHtml(bodies.join(' · '))}</b></div>`);
 
+  const frontSection = payload.section && typeof payload.section === 'object' ? payload.section : null;
+  if(frontSection){
+    const sectionBits = [];
+    if(frontSection.label) sectionBits.push(String(frontSection.label));
+    const sectionArea = formatBaricentroNumber(frontSection.areaMm2, 2, 'mm²');
+    if(sectionArea) sectionBits.push('area ' + sectionArea);
+    const sectionW = formatBaricentroNumber(frontSection.widthMm, 1);
+    const sectionH = formatBaricentroNumber(frontSection.heightMm, 1);
+    if(sectionW && sectionH) sectionBits.push(sectionW + ' × ' + sectionH + ' mm');
+    rows.push(`<div class="fusion-part-row"><span>Sezione frontale</span><b>${escapeHtml(sectionBits.length ? sectionBits.join(' · ') : '—')}</b></div>`);
+  }
+
   const stem = payload.stem && typeof payload.stem === 'object' ? payload.stem : null;
   if(stem && stem.enabled){
     const verdict = stem.verdict && typeof stem.verdict === 'object' ? stem.verdict : null;
