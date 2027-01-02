@@ -10221,6 +10221,35 @@ if(diagramContEl){
   });
 }
 
+// Scorciatoie con il mouse sopra una parte: S apre il modello 3D, D i
+// dettagli, M accende il mirino sulla parte, B apre la scheda Baricentro.
+document.addEventListener('keydown', e=>{
+  if(e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  const target=e.target;
+  const tag=target && target.tagName ? String(target.tagName).toUpperCase() : '';
+  if(tag==='INPUT' || tag==='TEXTAREA' || tag==='SELECT' || (target && target.isContentEditable)) return;
+  if(typeof selectMenuActive!=='undefined' && selectMenuActive) return;
+  if(document.querySelector('.modal-overlay.open')) return;
+  const key=String(e.key||'').toLowerCase();
+  if(key!=='s' && key!=='d' && key!=='m' && key!=='b') return;
+  const card=document.querySelector('.space-card[data-conn-id]:hover');
+  if(!card) return;
+  const cid=card.dataset.connId;
+  if(!cid) return;
+  const pg=typeof getCurrentPage==='function' ? getCurrentPage() : null;
+  const conn=pg && (pg.connections||[]).find(c=>c && c.id===cid);
+  if(!conn) return;
+  e.preventDefault();
+  if(key==='m'){
+    setFocus('conn', cid);
+    return;
+  }
+  openSpaceModal(cid);
+  if(key==='d') return;
+  switchSpaceModalTab('baricentro');
+  if(key==='s') openBaricentroModel();
+});
+
 // Doppio click sullo sfondo: reimposta la vista
 document.getElementById('viewport').addEventListener('scroll', function(){
   viewportRectCache=null;
