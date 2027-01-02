@@ -18,7 +18,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script defer src="supabase-config.js"></script>
 <script defer src="baricentro-cloud-config.js"></script>
-<link rel="stylesheet" href="styles.css?v=20270102f">
+<link rel="stylesheet" href="styles.css?v=20270102i">
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
@@ -862,10 +862,20 @@
 
 <div id="prioMenuLayer" class="prio-menu-floating hidden" role="menu"></div>
 
+<!-- Modello 3D STEP a tutto schermo (tasto S su una parte) -->
+<div id="baricentroFullscreen" class="baricentro-fullscreen hidden" role="dialog" aria-modal="true" aria-label="Modello 3D STEP della macchina">
+<div class="baricentro-fullscreen-head">
+<b id="baricentroFullscreenTitle">Modello 3D</b>
+<span class="baricentro-fullscreen-hint">Trascina per ruotare · rotella per zoom · Esc per chiudere</span>
+<button type="button" class="btn btn-secondary btn-sm" onclick="closeBaricentroFullscreen()">Chiudi</button>
+</div>
+<div id="baricentroFullscreenViewer" class="baricentro-fullscreen-viewer"></div>
+</div>
+
 <!-- Toast -->
 <div id="toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ===== APP LOGIC ===== -->
-<script defer src="app.js?v=20270102h"></script>
+<script defer src="app.js?v=20270102i"></script>
 </body>
 </html>

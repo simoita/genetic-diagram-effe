@@ -886,7 +886,7 @@
       '<div class="actions">' +
         '<button class="btn btn-primary" data-action="linkFusionActive">' + (linked ? 'Ricollega il file Fusion aperto' : 'Collega il file Fusion aperto') + '</button>' +
         '<button class="btn" data-action="syncFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
-        '<button class="btn btn-danger" data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
+        '<button class="btn btn-danger" data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega da Diagramma</button>' +
       '</div>' +
       (ui.hasDesign ? '' : '<p class="hint warn">Nessun modello Fusion aperto in questo momento.</p>') +
       '<p class="hint">Rinominando la parte cambia il file Fusion, e rinominando il file in Fusion cambia la parte. Un file Fusion può restare collegato a più parti: collegandolo a una parte diversa il collegamento con la parte vecchia non si cancella. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
@@ -972,9 +972,12 @@
         '<div class="kv"><span>Parte del diagramma</span><b>' + esc(part ? (part.file || part.title) : '—') + '</b></div>' +
         (part && part.fusionName ? '<div class="kv"><span>File Fusion collegato</span><b>' + esc(part.fusionName) + '</b></div>' : '') +
         (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
-        '<div class="actions"><button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
+        '<div class="actions">' +
+          '<button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button>' +
+          '<button class="btn btn-danger btn-block" data-action="unlinkBaricentro"' + (ui.hasDesign && ready && ui.activeDocument && ui.activeDocument.baricentroLinked ? '' : ' disabled') + '>Rompi collegamento con Baricentro</button>' +
+        '</div>' +
         '<p class="hint">' + (ready
-          ? 'Lo STEP si carica in Baricentro solo quando premi “Invia STEP a Baricentro”: al primo invio il file Fusion si collega alla parte del diagramma e a Baricentro. Gli invii successivi aggiornano la stessa macchina, mantenendo materiali, note e impostazioni; funziona anche per i file non collegati al diagramma.'
+          ? 'Al primo invio premi “Invia STEP a Baricentro”: il file Fusion si collega alla parte del diagramma e a Baricentro. Da quel momento, a ogni salvataggio in Fusion, lo STEP aggiorna da solo la stessa macchina (solo se il collegamento è già attivo), mantenendo materiali, note e impostazioni. “Rompi collegamento con Baricentro” elimina la macchina da Baricentro e ferma gli invii automatici; “Scollega da Diagramma” nella scheda File toglie il collegamento con la parte del diagramma.'
           : 'Per inviare lo STEP collega prima Baricentro con la password qui sotto.') + '</p>' +
         (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per inviare lo STEP.</p>') +
       '</div>' +

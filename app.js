@@ -10221,10 +10221,17 @@ if(diagramContEl){
   });
 }
 
-// Scorciatoie con il mouse sopra una parte: S apre il modello 3D, D i
-// dettagli, M accende il mirino sulla parte, B apre la scheda Baricentro.
+// Scorciatoie con il mouse sopra una parte: S apre il modello 3D STEP a tutto
+// schermo, D i dettagli, M accende il mirino sulla parte, B apre la scheda
+// Baricentro.
 document.addEventListener('keydown', e=>{
   if(e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if(e.key==='Escape' && baricentroFullscreenOpen){
+    e.preventDefault();
+    closeBaricentroFullscreen();
+    return;
+  }
+  if(baricentroFullscreenOpen) return;
   const target=e.target;
   const tag=target && target.tagName ? String(target.tagName).toUpperCase() : '';
   if(tag==='INPUT' || tag==='TEXTAREA' || tag==='SELECT' || (target && target.isContentEditable)) return;
@@ -10244,10 +10251,13 @@ document.addEventListener('keydown', e=>{
     setFocus('conn', cid);
     return;
   }
+  if(key==='s'){
+    openBaricentroFullscreen(cid);
+    return;
+  }
   openSpaceModal(cid);
   if(key==='d') return;
   switchSpaceModalTab('baricentro');
-  if(key==='s') openBaricentroModel();
 });
 
 // Doppio click sullo sfondo: reimposta la vista
@@ -10757,7 +10767,7 @@ function parseBaricentroData(c){
 }
 
 function applyBaricentroUpdates(rows){
-  if(!Array.isArray(rows) || !rows.length) return false;
+  if(!Array.isArray(rows)) return false;
   if(typeof appState === 'undefined' || !appState || !Array.isArray(appState.pages)) return false;
   let changed = false;
   const updatedIds = new Set();
@@ -10815,11 +10825,15 @@ function applyBaricentroUpdates(rows){
         updatedIds.add(c.id);
         return;
       }
-      // Dato vecchio copiato per nome su una parte diversa da quella pubblicata: si toglie.
+      // Dato vecchio copiato per nome su una parte diversa da quella pubblicata:
+      // si toglie. Se la riga pubblicata non esiste più (collegamento rotto da
+      // Cascade Bridge o macchina eliminata da Baricentro) si toglie il dato,
+      // ma solo quando l'elenco ricevuto è completo (sotto il limite righe).
       if(c.baricentroRowId){
         const oldRow = rowsById.get(String(c.baricentroRowId));
         const oldPart = oldRow ? String(oldRow.partId || '').trim() : '';
-        if(oldPart && oldPart !== String(c.id || '').trim()){
+        const rowGone = !oldRow && rows.length < BARICENTRO_ROW_LIMIT;
+        if(rowGone || (oldPart && oldPart !== String(c.id || '').trim())){
           delete c.baricentroData;
           delete c.baricentroUpdatedAt;
           delete c.baricentroRowId;
@@ -11053,6 +11067,58 @@ function closeBaricentroViewer(){
   }
   const btn = document.getElementById('spaceBaricentroOpen');
   if(btn) btn.textContent = 'Apri modello 3D';
+}
+
+let baricentroFullscreenOpen = false;
+let baricentroFullscreenConnId = '';
+
+function closeBaricentroFullscreen(){
+  if(!baricentroFullscreenOpen) return;
+  if(baricentroViewerModule && typeof baricentroViewerModule.disposeBaricentroViewer === 'function'){
+    try{ baricentroViewerModule.disposeBaricentroViewer(); }catch(e){}
+  }
+  baricentroFullscreenOpen = false;
+  baricentroFullscreenConnId = '';
+  const viewer = document.getElementById('baricentroFullscreenViewer');
+  if(viewer) viewer.innerHTML = '';
+  const overlay = document.getElementById('baricentroFullscreen');
+  if(overlay) overlay.classList.add('hidden');
+  document.body.classList.remove('baricentro-fullscreen-open');
+}
+
+async function openBaricentroFullscreen(cid){
+  const pg = getCurrentPage();
+  const c = pg && (pg.connections || []).find(x=>x && x.id === cid);
+  if(!c) return;
+  const payload = parseBaricentroData(c);
+  const url = payload && payload.model && payload.model.url;
+  if(!url){
+    showToast('Modello 3D non disponibile per questa pubblicazione', 'info');
+    return;
+  }
+  const overlay = document.getElementById('baricentroFullscreen');
+  const viewer = document.getElementById('baricentroFullscreenViewer');
+  if(!overlay || !viewer) return;
+  if(baricentroViewerOpen) closeBaricentroViewer();
+  if(baricentroFullscreenOpen) closeBaricentroFullscreen();
+  baricentroFullscreenOpen = true;
+  baricentroFullscreenConnId = cid;
+  const title = document.getElementById('baricentroFullscreenTitle');
+  if(title) title.textContent = (payload.name || payload.file || c.file || 'Macchina') + ' · 3D STEP';
+  overlay.classList.remove('hidden');
+  document.body.classList.add('baricentro-fullscreen-open');
+  viewer.innerHTML = '<p class="baricentro-viewer-loading">Caricamento modello 3D…</p>';
+  try{
+    if(!baricentroViewerModule) baricentroViewerModule = await import('./baricentro-viewer.js');
+    if(!baricentroFullscreenOpen || baricentroFullscreenConnId !== cid) return;
+    baricentroViewerModule.showBaricentroGLB(viewer, url, payload.name || payload.file || '');
+  }catch(e){
+    console.warn('Visualizzatore 3D non disponibile:', e);
+    if(baricentroFullscreenOpen && baricentroFullscreenConnId === cid){
+      viewer.innerHTML = '<div class="baricentro-viewer-error"><p>Modello 3D non caricato.</p><a href="' +
+        escapeHtml(url) + '" target="_blank" rel="noopener">Apri il file GLB</a></div>';
+    }
+  }
 }
 
 async function openBaricentroModel(force){

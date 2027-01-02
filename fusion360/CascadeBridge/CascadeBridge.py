@@ -2467,10 +2467,30 @@ def _sync_fusion_bridge():
             'fusionData': _json_safe_dumps(data)
         }
 
+    # Anche i dati Fusion aggiornati si scrivono su entrambe le parti omonime.
+    dup_ids = []
+    try:
+        ctx = _page_link_context(page)
+        owner = _owner_conn(page, conn, ctx)
+        for dup in _duplicate_conns(page, owner, ctx):
+            dup_id = str((dup or {}).get('id') or '')
+            if dup_id and dup_id != str(conn_id) and dup_id not in dup_ids:
+                dup_ids.append(dup_id)
+        owner_id = str((owner or {}).get('id') or '')
+        if owner_id and owner_id != str(conn_id) and owner_id not in dup_ids:
+            dup_ids.append(owner_id)
+    except Exception:
+        dup_ids = []
+
     def apply(next_state):
         changed = _set_conn_fields(next_state, page_id, conn_id, fields) if fields else False
         if name_fields:
             changed = _set_conn_fields(next_state, page_id, conn_id, name_fields) or changed
+        for dup_id in dup_ids:
+            if fields and _set_conn_fields(next_state, page_id, dup_id, fields):
+                changed = True
+            if name_fields and _set_conn_fields(next_state, page_id, dup_id, name_fields):
+                changed = True
         return changed, []
 
     try:
@@ -3090,11 +3110,11 @@ def _link_active_fusion():
 
     def apply(next_state):
         changed = _set_conn_fields(next_state, page_id, conn_id, fields)
-        # Un solo collegamento per parte: si tolgono i riferimenti Fusion
-        # rimasti sull'altra parte omonima (sorgente o copia di passaggio).
-        clear = {'fusionName': '', 'fusionDocId': '', 'fusionUpdatedAt': '', 'fusionData': ''}
+        # Le due parti omonime di una modifica singola valgono come una parte
+        # sola: il collegamento Fusion si scrive su entrambe, così nel diagramma
+        # tutte e due hanno la targhetta e risultano collegate.
         for dup_id in dup_ids:
-            if _set_conn_fields(next_state, page_id, dup_id, clear):
+            if _set_conn_fields(next_state, page_id, dup_id, fields):
                 changed = True
         return changed, []
 
@@ -3381,12 +3401,37 @@ def _handle_action(action, payload):
         fields = {'fusionName': '', 'fusionDocId': '', 'fusionUpdatedAt': '', 'fusionData': ''}
         page_id = _selected_page
         conn_id = _selected_part
+        state = _bridge.get('state')
+        page = _find_page(state, page_id)
+        conn = _find_conn(page, conn_id)
+        ctx = _page_link_context(page) if page else {}
+        owner = _owner_conn(page, conn, ctx) if (page and conn) else conn
+        targets = set([str(conn_id)])
+        if owner is not None:
+            targets.add(str(owner.get('id') or ''))
+        if page and conn and owner is not None:
+            for dup in _duplicate_conns(page, owner, ctx):
+                if dup and dup.get('id'):
+                    targets.add(str(dup.get('id')))
 
         def apply(next_state):
-            return _set_conn_fields(next_state, page_id, conn_id, fields), []
+            changed = False
+            for target_id in targets:
+                if target_id and _set_conn_fields(next_state, page_id, target_id, fields):
+                    changed = True
+            return changed, []
 
         _mutate_state(apply)
-        return _flash('success', 'Collegamento Fusion rimosso.')
+        return _flash('success', 'Collegamento Fusion rimosso da entrambe le parti omonime.')
+
+    if action == 'unlinkBaricentro':
+        _require_bridge()
+        if not _selected_page or not _selected_part:
+            raise RuntimeError('Seleziona prima una parte.')
+        removed = _baricentro_unlink_active()
+        if removed:
+            return _flash('success', 'Collegamento con Baricentro rimosso: la macchina è stata eliminata da Baricentro e la parte non riceve più invii automatici.')
+        return _flash('success', 'Collegamento con Baricentro rimosso. Gli invii automatici sono disattivati per questa parte.')
 
     if action == 'exportFusionData':
         path = _export_fusion_csv()
@@ -3479,6 +3524,100 @@ def _write_mapping_from_state():
 _auto_send_busy = False
 
 
+def _baricentro_link_active_for_doc(info, doc_key=''):
+    """True se il file Fusion aperto ha già un collegamento attivo con Baricentro."""
+    try:
+        doc_id = str((info or {}).get('id') or '').strip()
+        doc_name = str((info or {}).get('name') or '').strip()
+        if not doc_id and not doc_name:
+            return False
+        part_id = ''
+        try:
+            link = _baricentro_diagram_link(doc_id, doc_name)
+            part_id = str((link or {}).get('partId') or '').strip()
+        except Exception:
+            part_id = ''
+        maps = []
+        saved = _settings.get('baricentro_parts')
+        if isinstance(saved, dict):
+            maps.append(saved)
+        cached = _baricentro_parts_cache.get('map') if isinstance(_baricentro_parts_cache, dict) else None
+        if isinstance(cached, dict) and cached:
+            maps.append(cached)
+        for bmap in maps:
+            if doc_id and bmap.get('d:' + doc_id):
+                return True
+            if part_id and bmap.get('p:' + part_id):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _baricentro_unlink_active():
+    """Rompe il collegamento Baricentro del file/parte attiva.
+
+    Elimina la macchina da Baricentro (e la pubblicazione sul diagramma, se
+    presente), rimuove il ricordo locale del collegamento e ferma gli invii
+    automatici per questa parte. Restituisce True se la macchina esisteva.
+    """
+    doc = _active_document()
+    info = _document_info(doc)
+    doc_id = str(info.get('id') or '').strip()
+    doc_name = str(info.get('name') or '').strip()
+    part_id = ''
+    try:
+        link = _baricentro_diagram_link(doc_id, doc_name)
+        part_id = str((link or {}).get('partId') or '').strip()
+    except Exception:
+        part_id = ''
+    if not part_id and _selected_part:
+        part_id = str(_selected_part)
+    removed = False
+    if _baricentro_ready() and (doc_id or part_id):
+        existing = _baricentro_find_machine(doc_id, part_id)
+        row_id = str((existing or {}).get('$id') or '').strip()
+        if row_id:
+            cfg = _baricentro_settings()
+            db = urllib.parse.quote(cfg['db'], safe='')
+            row_q = urllib.parse.quote(row_id, safe='')
+            # La pubblicazione sul diagramma usa lo stesso id della macchina.
+            try:
+                _baricentro_request('DELETE', '/tablesdb/{}/tables/published/rows/{}'.format(db, row_q))
+            except Exception:
+                pass
+            meta = _parse_json_object(existing.get('meta'))
+            for file_id in (existing.get('stepFileId'), meta.get('publishedModelFileId'), meta.get('modelFileId')):
+                if file_id:
+                    _baricentro_delete_file(str(file_id))
+            try:
+                _baricentro_request('DELETE', '/tablesdb/{}/tables/machines/rows/{}'.format(db, row_q))
+                removed = True
+            except Exception:
+                raise
+    # Toglie il ricordo locale del collegamento per documento e parte.
+    parts = _settings.get('baricentro_parts')
+    if isinstance(parts, dict):
+        changed = False
+        for key in list(parts.keys()):
+            item = parts.get(key)
+            if key == ('d:' + doc_id) or key == ('p:' + part_id):
+                parts.pop(key, None)
+                changed = True
+                continue
+            if isinstance(item, dict):
+                item_part = str(item.get('partId') or '')
+                item_row = str(item.get('rowId') or '')
+                if (part_id and item_part == part_id) or (doc_id and key == ('d:' + doc_id)):
+                    parts.pop(key, None)
+                    changed = True
+        if changed:
+            _settings['baricentro_parts'] = parts
+            _save_settings()
+    _baricentro_parts_cache.update({'at': 0.0, 'map': {}})
+    return removed
+
+
 def _auto_send_step(doc=None):
     """Dopo ogni salvataggio in Fusion esporta lo STEP e lo invia a Baricentro."""
     global _auto_send_busy
@@ -3493,6 +3632,10 @@ def _auto_send_step(doc=None):
         return
     key = info.get('id') or info.get('name') or ''
     if not key:
+        return
+    # Si invia in automatico solo se questo file è già collegato a una
+    # macchina Baricentro: il primo collegamento nasce con «Invia STEP a Baricentro».
+    if not _baricentro_link_active_for_doc(info, key):
         return
     now = time.time()
     if now - _auto_send_recent.get(key, 0) < 2.5:
@@ -3691,9 +3834,15 @@ def run(context):
         _ui = _app.userInterface
         _load_settings()
 
-        # Lo STEP va in Baricentro solo quando l'utente lo invia dalla scheda
-        # Baricentro (nessun invio automatico al salvataggio del documento).
-        _saved_handler = None
+        # A ogni salvataggio lo STEP va in automatico a Baricentro, ma solo
+        # per i file già collegati a Baricentro (primo invio dalla scheda).
+        try:
+            _saved_handler = _DocumentSavedHandler()
+            _app.documentSaved.add(_saved_handler)
+            _handlers.append(_saved_handler)
+        except Exception:
+            _saved_handler = None
+            _log('Evento salvataggio non disponibile: {}'.format(traceback.format_exc()), 'warn')
 
         # Quando cambia il file attivo la palette aggiorna subito il collegamento al diagramma.
         try:

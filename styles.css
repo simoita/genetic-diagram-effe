@@ -5469,6 +5469,39 @@ body {
 }
 .baricentro-viewer-error p { margin: 0; }
 .baricentro-viewer-error a { color: #7dd3fc; text-decoration: underline; }
+/* Modello 3D STEP a tutto schermo (tasto S) */
+.baricentro-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  background: #070d18;
+}
+.baricentro-fullscreen.hidden { display: none; }
+.baricentro-fullscreen-head {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .55rem .9rem;
+  border-bottom: 1px solid #26334d;
+  background: #0b1220;
+  color: #e2ecff;
+  font-size: .8rem;
+}
+.baricentro-fullscreen-head b { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.baricentro-fullscreen-hint { color: #8aa0c2; font-size: .68rem; }
+.baricentro-fullscreen-viewer {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #0b1220;
+  overflow: hidden;
+}
+.baricentro-fullscreen-viewer .baricentro-viewer-canvas { width: 100% !important; height: 100% !important; }
+@media (max-width: 640px) {
+  .baricentro-fullscreen-hint { display: none; }
+}
 
 /* Schede del modale parte: Dati parte / Baricentro */
 .space-modal-tabs {
