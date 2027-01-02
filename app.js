@@ -9054,7 +9054,7 @@ function renderDiagram(){
             const cancelledPart=cst==='cancelled';
             const ghostPart=!failedPart && !cancelledPart && ghostParts.has(cn.id);
             if(ghostPart){
-              const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row">${isPartFusionLinked(cn)?`<span class="space-fusion-tag" title="Collegata a Fusion 360">Fusion</span>`:''}<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
+              const ghostHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" class="space-card space-card-modern ghost-part${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="true"><span class="space-number" style="background:#64748b">${ghostZoneNumber.get(cn.id)||(si+1)}</span><div class="ghost-part-row">${isPartFusionLinked(cn)?`<span class="space-fusion-tag" title="Collegata a Fusion 360">Fusion</span>`:''}<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span></div></div>`;
               spHTML+=ghostHTML;
               partSigs.set(cn.id,ghostHTML);
               return;
@@ -9080,7 +9080,7 @@ function renderDiagram(){
               }
               tpv+='</div>';
             }
-            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" onclick="event.stopPropagation();openSpaceModal('${cn.id}')" class="space-card ${pb} space-card-modern${failedPart?' failed-compact':''}${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${fusionLinked?`<span class="space-fusion-tag" title="${escapeHtml(fusionTip)}">Fusion</span>`:''}${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
+            const cardHTML=`<div id="space-${cn.id}" data-conn-id="${cn.id}" data-space-index="${si}" class="space-card ${pb} space-card-modern${failedPart?' failed-compact':''}${ghostPart?' ghost-part':''}${activeHoverPath.includes(cn.id)?' space-active':''}${compareSelection.includes(cn.id)?' compare-selected':''}${focusConnClass(focus,ph,lv,bx,cn,focusSet)}" data-ghost="${ghostPart?'true':'false'}" style="border-left-color:${pbc};--prio-fade:${partFade}"><span class="space-number" style="background:${pbc}">${si+1}</span><div class="space-header"><div class="space-file"><span class="truncate" title="${escapeHtml(cn.file)}">${escapeHtml(cn.file||'script.py')}</span>${fusionLinked?`<span class="space-fusion-tag" title="${escapeHtml(fusionTip)}">Fusion</span>`:''}${cn.fileManual?`<button type="button" class="space-file-manual" onclick="event.stopPropagation();resetPartFileNameToAuto('${cn.id}')" title="Nome scelto a mano: clicca per tornare al nome automatico">manuale ↺</button>`:''}</div><div class="part-prio-wrap">${focusButtonMarkup('conn',cn.id)}${comparePartButtonMarkup(cn)}${ghostPart?'<span class="ghost-part-tag" title="Parte fantasma: si attiva quando la parte precedente passa a In corso o Fatto">Parte in stato di fantasma</span>':statusSelectMarkup(cst,'conn',cn.id,undefined,partParentLocked)}<span class="prio-btn-small prio-readonly" style="color:${pbc};border-color:${pbc}" title="${escapeHtml(partPrioTitle)}">${failedPart?'FAIL':(ghostPart?'—':(Number.isFinite(partValue)?partValue:'—'))}</span></div></div><div class="space-source"><span>Da: <b>${escapeHtml(titleOf(cn.srcBoxId))}</b></span>${(failedPart||ghostPart)?'':`<span class="space-score space-score-edit" title="Clicca per modificare il punteggio (0–100)" onclick="event.stopPropagation();editPartScore(this,'${cn.id}')">${partScore} pt</span>`}</div>${cn.notes?`<p class="space-notes">"${escapeHtml(cn.notes)}"</p>`:''}${failedPart&&cn.failReason?`<p class="space-fail-reason"><b>Motivo:</b> ${escapeHtml(cn.failReason)}</p>`:''}${tpv}</div>`;
             spHTML+=cardHTML;
             partSigs.set(cn.id,cardHTML);
           });
@@ -10100,22 +10100,37 @@ viewportEl.addEventListener('touchstart', onMobileTouchStart, {passive:true});
 viewportEl.addEventListener('touchmove', onMobileTouchMove, {passive:false});
 viewportEl.addEventListener('touchend', onMobileTouchEnd, {passive:true});
 viewportEl.addEventListener('touchcancel', onMobileTouchCancel, {passive:true});
-// Hover delle parti: un solo ascoltatore sul contenitore invece di due
-// attributi per ogni scheda (meno listener e DOM piu' leggero).
-let hoveredConnCard=null;
+// Selezione parte: un clic con il tasto sinistro seleziona la parte e
+// accende il percorso; due clic veloci sulla stessa parte aprono le info.
+// Il passaggio del mouse non seleziona piu' nulla.
+let lastPartClick={ id: '', time: 0 };
+const PART_CARD_INTERACTIVE='button, a, input, select, textarea, label, .prio-btn-small, .space-score-edit, .space-file-manual';
 const diagramContEl=document.getElementById('diagramContainer');
 if(diagramContEl){
-  diagramContEl.addEventListener('mouseover', e=>{
-    const card=e.target && e.target.closest ? e.target.closest('.space-card[data-conn-id]') : null;
-    if(card===hoveredConnCard) return;
-    hoveredConnCard=card;
-    if(card) hoverConn(card.dataset.connId);
-    else leaveConn();
+  diagramContEl.addEventListener('click', e=>{
+    if(typeof e.button==='number' && e.button!==0) return;
+    const target=e.target;
+    if(target && target.closest && target.closest(PART_CARD_INTERACTIVE)) return;
+    const card=target && target.closest ? target.closest('.space-card[data-conn-id]') : null;
+    if(!card){
+      lastPartClick={ id: '', time: 0 };
+      if(activeHoverPath.length) leaveConn();
+      return;
+    }
+    const cid=card.dataset.connId;
+    if(!cid) return;
+    const now=Date.now();
+    const isDouble=lastPartClick.id===cid && (now-lastPartClick.time)<=450;
+    if(isDouble){
+      lastPartClick={ id: '', time: 0 };
+      openSpaceModal(cid);
+      return;
+    }
+    lastPartClick={ id: cid, time: now };
+    hoverConn(cid);
   });
-  diagramContEl.addEventListener('mouseleave', ()=>{
-    if(!hoveredConnCard) return;
-    hoveredConnCard=null;
-    leaveConn();
+  diagramContEl.addEventListener('dblclick', e=>{
+    if(e.target && e.target.closest && e.target.closest('.space-card')) e.preventDefault();
   });
 }
 
@@ -10192,6 +10207,18 @@ document.addEventListener('DOMContentLoaded', ()=>{
 document.addEventListener('visibilitychange', ()=>{
   if (document.visibilityState === 'hidden') { try { flushLocalPersist(); } catch (e) {} }
   if (document.visibilityState === 'visible' && supabaseClient) requestCloudSync(false);
+});
+// Controllo leggero e continuo del cloud: se Cascade Bridge (o un altro
+// collaboratore) collega un file Fusion a una parte, il simbolo Fusion
+// compare subito senza ricaricare la pagina.
+setInterval(()=>{
+  if (document.visibilityState === 'hidden') return;
+  if (!supabaseClient || !getCurrentAccessUser()) return;
+  if (cloudSyncRunning || localCloudDirty) return;
+  try { requestCloudSync(false); } catch (e) {}
+}, 4000);
+window.addEventListener('focus', ()=>{
+  if (document.visibilityState === 'visible' && supabaseClient && !cloudSyncRunning && !localCloudDirty) requestCloudSync(false);
 });
 window.addEventListener('online', ()=>{
   updateCloudSaveNotice();

@@ -454,6 +454,28 @@ def _create_row(cookie, row_id, file_id, step_name, sha, size, part_name, doc_na
     _http('POST', path, cookie, {'rowId': row_id, 'data': data})
 
 
+def _find_machine(cookie, doc_id, part_id=''):
+    """Cerca una macchina già presente in Baricentro per documento Fusion o parte."""
+    for attribute, value in (('fusionDocId', doc_id), ('partId', part_id)):
+        if not value:
+            continue
+        query = urllib.parse.quote(json.dumps({'method': 'equal', 'attribute': attribute, 'values': [value]}), safe='')
+        path = '/tablesdb/{}/tables/{}/rows?queries%5B%5D={}'.format(
+            urllib.parse.quote(DATABASE_ID, safe=''),
+            urllib.parse.quote(TABLE_ID, safe=''),
+            query,
+        )
+        _status, parsed = _http('GET', path, cookie)
+        rows = parsed.get('rows') if isinstance(parsed, dict) else []
+        rows = rows if isinstance(rows, list) else []
+        fusion_rows = [r for r in rows if isinstance(r, dict) and str(r.get('source') or '') == 'fusion']
+        if fusion_rows:
+            return fusion_rows[0]
+        if rows and attribute == 'partId':
+            return rows[0]
+    return None
+
+
 def _send_step(name_override=''):
     """Esporta il modello attivo e lo carica in Baricentro. Ritorna un riepilogo."""
     design = _get_design()
@@ -482,6 +504,8 @@ def _send_step(name_override=''):
         if doc_name and doc_name != part_name:
             notes += ' · ' + doc_name
         last_error = None
+        updated = False
+        final_name = part_name
         for attempt in range(2):
             cookie = _login(force=(attempt > 0))
             stamp = uuid.uuid4().hex[:24]
@@ -489,6 +513,60 @@ def _send_step(name_override=''):
             row_id = 'fusion-' + stamp
             uploaded = False
             try:
+                existing = _find_machine(cookie, info.get('id') or '', part_id)
+                if existing and existing.get('$id'):
+                    # Macchina già in Baricentro: si aggiorna quella riga con il nuovo STEP.
+                    row_id = str(existing.get('$id'))
+                    _upload_step(cookie, export_path, step_file_id, step_name)
+                    uploaded = True
+                    meta = existing.get('meta')
+                    if isinstance(meta, str):
+                        try:
+                            meta = json.loads(meta)
+                        except Exception:
+                            meta = {}
+                    if not isinstance(meta, dict):
+                        meta = {}
+                    meta.update({
+                        'id': row_id,
+                        'fileName': step_name,
+                        'fileSize': size,
+                        'source': 'fusion',
+                        'fusionDocId': info.get('id') or meta.get('fusionDocId') or '',
+                        'fusionName': fusion_name or doc_name,
+                    })
+                    if part_id:
+                        meta['partId'] = part_id
+                    if page_id:
+                        meta['pageId'] = page_id
+                    if part_name and not meta.get('diagramPart'):
+                        meta['diagramPart'] = part_name
+                    data = {
+                        'stepFileId': step_file_id,
+                        'stepName': step_name,
+                        'stepSha': sha,
+                        'status': 'update',
+                        'partId': part_id or existing.get('partId') or '',
+                        'pageId': page_id or existing.get('pageId') or '',
+                        'fusionDocId': info.get('id') or existing.get('fusionDocId') or '',
+                        'fusionName': fusion_name or doc_name,
+                        'meta': json.dumps(meta, ensure_ascii=False),
+                        'updatedAt': _now_iso(),
+                    }
+                    path = '/tablesdb/{}/tables/{}/rows/{}'.format(
+                        urllib.parse.quote(DATABASE_ID, safe=''),
+                        urllib.parse.quote(TABLE_ID, safe=''),
+                        urllib.parse.quote(row_id, safe=''),
+                    )
+                    _http('PATCH', path, cookie, {'data': data})
+                    uploaded = False
+                    old_step = str(existing.get('stepFileId') or '')
+                    if old_step and old_step != step_file_id:
+                        _delete_file(cookie, old_step)
+                    final_name = str(existing.get('name') or part_name)
+                    updated = True
+                    last_error = None
+                    break
                 _upload_step(cookie, export_path, step_file_id, step_name)
                 uploaded = True
                 _create_row(cookie, row_id, step_file_id, step_name, sha, size,
@@ -508,11 +586,14 @@ def _send_step(name_override=''):
         if last_error is not None:
             raise last_error
         _settings['last_sent'] = _now_iso()
-        _settings['last_name'] = part_name
+        _settings['last_name'] = final_name
         _settings['last_size'] = size
         _save_settings()
-        _log('STEP inviato a Baricentro: {} ({} KB)'.format(part_name, max(1, int(round(size / 1024.0)))))
-        return {'name': part_name, 'size': size, 'rowId': row_id}
+        if updated:
+            _log('STEP aggiornato in Baricentro: {} ({} KB)'.format(final_name, max(1, int(round(size / 1024.0)))))
+        else:
+            _log('STEP inviato a Baricentro: {} ({} KB)'.format(final_name, max(1, int(round(size / 1024.0)))))
+        return {'name': final_name, 'size': size, 'rowId': row_id, 'updated': updated}
     finally:
         try:
             if os.path.isfile(export_path):
@@ -573,9 +654,14 @@ def _handle_action(action, payload):
             _settings['password'] = password
             _save_settings()
         result = _send_step(str(payload.get('name') or '').strip())
+        kb = max(1, int(round(result['size'] / 1024.0)))
+        if result.get('updated'):
+            _log('Fatto: {} aggiornata in Baricentro.'.format(result['name']))
+            return {'flash': {'level': 'ok', 'text': 'STEP aggiornato: {} ({} KB). Baricentro lo applica subito.'.format(
+                result['name'], kb)}}
         _log('Fatto: {} è in Baricentro.'.format(result['name']))
-        return {'flash': {'level': 'ok', 'text': 'STEP inviato: {} ({} KB). Baricentro lo importa entro circa 10 secondi.'.format(
-            result['name'], max(1, int(round(result['size'] / 1024.0))))}}
+        return {'flash': {'level': 'ok', 'text': 'STEP inviato: {} ({} KB). Baricentro lo importa subito.'.format(
+            result['name'], kb)}}
     if action == 'clearLast':
         _settings['last_name'] = ''
         _settings['last_sent'] = ''

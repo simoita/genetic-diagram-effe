@@ -6,181 +6,260 @@
 <title>Cascade Bridge</title>
 <style>
   :root {
-    --bg: #0f1522;
-    --panel: #161f31;
-    --panel-2: #1c2740;
-    --border: #2a3a59;
-    --text: #e7eefc;
-    --dim: #a8b9d4;
-    --muted: #6f83a6;
-    --accent: #22c55e;
-    --accent-ink: #04170c;
+    --bg: #0b111c;
+    --surface: #131c2e;
+    --surface-2: #1a2740;
+    --surface-3: #223250;
+    --line: #293a56;
+    --line-soft: #1e2b42;
+    --text: #eef3ff;
+    --dim: #b7c5dc;
+    --muted: #8396b5;
+    --green: #34d399;
+    --green-ink: #052e1c;
     --blue: #60a5fa;
-    --warn: #eab308;
-    --danger: #ef4444;
+    --orange: #fb923c;
+    --amber: #fbbf24;
+    --red: #f87171;
     --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; min-height: 100%; }
   body {
     background: var(--bg);
     color: var(--text);
-    font: 12px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font: 13px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     display: flex;
     flex-direction: column;
     min-height: 100vh;
   }
-  header {
-    padding: 10px 12px 8px;
-    border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, #16223a, #121a2b);
+  header.top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    background: linear-gradient(180deg, #15223a, #101827);
+    border-bottom: 1px solid var(--line);
     position: sticky;
     top: 0;
     z-index: 5;
   }
-  .title-row { display: flex; align-items: center; gap: 8px; }
+  .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
   .logo {
-    width: 22px; height: 22px; border-radius: 6px;
-    background: linear-gradient(135deg, var(--accent), #0ea5e9);
-    display: grid; place-items: center; color: #04170c; font-weight: 900; font-size: 12px;
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--green), #0ea5e9);
+    display: grid; place-items: center; color: #04170c; font-weight: 900; font-size: 14px;
+    flex-shrink: 0;
   }
-  h1 { font-size: 13px; margin: 0; letter-spacing: .2px; }
-  .spacer { flex: 1; }
+  .brand h1 { font-size: 14px; margin: 0; letter-spacing: .2px; }
+  .brand .sub { display: block; color: var(--muted); font-size: 10px; line-height: 1.2; }
+  .top-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
   .pill {
-    font-size: 9px; text-transform: uppercase; letter-spacing: .5px;
-    padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border);
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px;
+    padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line);
     color: var(--dim); white-space: nowrap;
   }
-  .pill.cloud { color: #86efac; border-color: #1f6b3a; background: rgba(34,197,94,.08); }
-  .pill.file { color: #93c5fd; border-color: #1e4a7a; background: rgba(59,130,246,.08); }
-  .pill.cache { color: #fcd34d; border-color: #6b5510; background: rgba(234,179,8,.08); }
-  .fusion-tag {
-    font-size: 8px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px;
-    padding: 1px 5px; border-radius: 999px; border: 1px solid rgba(249,115,22,.6);
-    background: rgba(249,115,22,.16); color: #fdba74; white-space: nowrap; flex-shrink: 0;
+  .pill.cloud { color: #86efac; border-color: #1f6b3a; background: rgba(52,211,153,.1); }
+  .pill.file { color: #93c5fd; border-color: #1e4a7a; background: rgba(96,165,250,.1); }
+  .pill.cache { color: #fcd34d; border-color: #6b5510; background: rgba(251,191,36,.1); }
+  .context {
+    display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px;
+    padding: 10px 14px; background: #0e1626; border-bottom: 1px solid var(--line-soft);
   }
-  .link-on { color: #86efac; }
-  .link-off { color: var(--muted); }
-  .toolbar { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-  button {
-    font: inherit; cursor: pointer; color: var(--text);
-    background: var(--panel-2); border: 1px solid var(--border);
-    border-radius: 6px; padding: 5px 9px; line-height: 1.2;
-  }
-  button:hover { border-color: #3f5a85; background: #22304d; }
-  button:disabled { opacity: .45; cursor: default; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
-  button.primary:hover { background: #34d873; }
-  button.ghost { background: transparent; }
-  button.small { padding: 3px 7px; font-size: 10px; }
-  button.danger { color: #fca5a5; border-color: #6b2020; }
-  .selectors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
   .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .field > span { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  .field > span { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
   select, input[type="text"], input[type="password"], input[type="number"] {
-    width: 100%; font: inherit; color: var(--text); background: #0c1320;
-    border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px; outline: none;
+    width: 100%; font: inherit; font-size: 12.5px; color: var(--text); background: #0a1220;
+    border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; outline: none;
   }
-  select:focus, input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.15); }
-  .tabs { display: flex; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); background: #111a2a; }
+  select:focus, input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59,130,246,.2); }
+  .tabs {
+    display: flex; gap: 2px; padding: 0 8px; background: #0e1626;
+    border-bottom: 1px solid var(--line); overflow-x: auto;
+  }
   .tab {
     background: transparent; border: 0; border-bottom: 2px solid transparent;
-    border-radius: 0; padding: 8px 9px 7px; color: var(--muted); font-size: 11px;
+    border-radius: 0; padding: 10px 11px 9px; color: var(--muted); font-size: 12px; font-weight: 600;
+    white-space: nowrap;
   }
-  .tab.active { color: var(--text); border-bottom-color: var(--accent); }
-  main { flex: 1; overflow: auto; padding: 10px 12px 16px; }
-  section { display: none; }
-  section.active { display: block; }
+  .tab:hover { color: var(--dim); background: transparent; }
+  .tab.active { color: var(--text); border-bottom-color: var(--green); }
+  main { flex: 1; overflow: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+  section.tab-panel { display: none; flex-direction: column; gap: 10px; }
+  section.tab-panel.active { display: flex; }
   .banner {
-    border-radius: 7px; padding: 7px 9px; margin-bottom: 9px; font-size: 11px;
-    border: 1px solid var(--border); background: var(--panel); color: var(--dim);
+    border-radius: 8px; padding: 9px 11px; font-size: 12px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--dim);
   }
-  .banner.error { border-color: #7f1d1d; background: rgba(239,68,68,.1); color: #fca5a5; }
-  .banner.warn { border-color: #6b5510; background: rgba(234,179,8,.08); color: #fde68a; }
-  .banner.success { border-color: #14532d; background: rgba(34,197,94,.08); color: #86efac; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; margin-bottom: 9px; }
-  .card h2 { font-size: 11px; margin: 0 0 7px; color: var(--dim); font-weight: 700; text-transform: uppercase; letter-spacing: .5px; }
-  .kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 11px; }
-  .kv span { color: var(--muted); }
-  .kv b { font-weight: 600; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; padding: 0 4px 5px; font-weight: 600; }
-  td { padding: 4px; border-top: 1px solid #1e2a42; vertical-align: top; }
-  td.slot { width: 22px; color: var(--muted); font-family: var(--mono); font-size: 10px; padding-top: 8px; }
-  .param-table input { padding: 4px 6px; font-size: 11px; }
-  .fusion-name { font-family: var(--mono); font-size: 10px; color: #bfdbfe; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .badge { display: inline-block; margin-top: 2px; font-size: 8px; padding: 1px 5px; border-radius: 999px; letter-spacing: .3px; }
-  .badge.ok { background: rgba(34,197,94,.14); color: #86efac; }
-  .badge.new { background: rgba(234,179,8,.12); color: #fde68a; }
-  .hint { color: var(--muted); font-size: 10px; margin: 6px 0 0; }
-  .actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
-  .actions .primary { flex: 1 1 100%; }
-  .empty { text-align: center; padding: 22px 12px; color: var(--muted); }
-  .empty h2 { color: var(--text); font-size: 13px; text-transform: none; letter-spacing: 0; }
-  .empty .actions { justify-content: center; }
-  .phase { border-left: 3px solid var(--accent); margin-bottom: 8px; padding-left: 8px; }
-  .phase-name { font-weight: 700; font-size: 11px; margin-bottom: 4px; }
-  .zone { margin: 5px 0 7px 4px; }
-  .zone-name { font-size: 10px; color: var(--muted); margin-bottom: 3px; }
-  .box { margin-bottom: 5px; }
-  .box-name { font-size: 10px; color: var(--dim); margin: 3px 0; }
-  .part-row {
-    display: flex; align-items: center; gap: 6px; width: 100%;
-    text-align: left; padding: 4px 6px; margin: 2px 0; font-size: 10px;
-    background: #101827; border-color: #22304d;
+  .banner.error { border-color: #7f1d1d; background: rgba(248,113,113,.12); color: #fecaca; }
+  .banner.warn { border-color: #6b5510; background: rgba(251,191,36,.1); color: #fde68a; }
+  .banner.success { border-color: #14532d; background: rgba(52,211,153,.12); color: #bbf7d0; }
+  .hero {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    background: linear-gradient(135deg, #16233b, #111a2c);
+    border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px;
   }
-  .part-row.selected { border-color: var(--accent); background: rgba(34,197,94,.08); }
-  .part-row .file { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
-  .part-row .prio { font-size: 8px; color: var(--muted); }
-  .file-box { font-family: var(--mono); font-size: 10px; color: #bfdbfe; word-break: break-all; }
-  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .settings-grid .wide { grid-column: 1 / -1; }
-  label.check { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; color: var(--dim); }
-  label.check input { margin: 2px 0 0; }
-  .log { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
-  .log-line { font-size: 9.5px; color: var(--muted); display: flex; gap: 6px; }
-  .log-line .t { font-family: var(--mono); opacity: .7; }
+  .hero:empty { display: none; }
+  .hero-kicker { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+  .hero-title { font-size: 15px; font-weight: 700; line-height: 1.3; word-break: break-word; }
+  .hero-meta { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .hero-chips { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+  .chip {
+    font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+    border: 1px solid var(--line); color: var(--dim); background: rgba(255,255,255,.03);
+  }
+  .chip.fusion { color: #fdba74; border-color: rgba(251,146,60,.55); background: rgba(251,146,60,.14); }
+  .chip.ok { color: #86efac; border-color: #1f6b3a; background: rgba(52,211,153,.1); }
+  .chip.off { color: var(--muted); }
+  .chip.bad { color: #fca5a5; border-color: #7f1d1d; background: rgba(248,113,113,.12); }
+  .card {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 10px; padding: 11px 12px;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .card h2 {
+    font-size: 11px; margin: 0; color: var(--dim); font-weight: 700;
+    text-transform: uppercase; letter-spacing: .6px;
+  }
+  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 12.5px; }
+  .kv span { color: var(--muted); flex-shrink: 0; }
+  .kv b { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+  .link-on { color: #86efac; }
+  .link-off { color: var(--muted); }
+  button {
+    font: inherit; cursor: pointer; color: var(--text);
+    background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 7px; padding: 7px 11px; line-height: 1.25;
+  }
+  button:hover { border-color: #3f5a85; background: var(--surface-3); }
+  button:disabled { opacity: .4; cursor: default; }
+  .btn-primary { background: var(--green); border-color: var(--green); color: var(--green-ink); font-weight: 800; }
+  .btn-primary:hover { background: #4ee0ab; border-color: #4ee0ab; }
+  .btn-block { width: 100%; padding: 10px 12px; font-size: 13px; }
+  .btn-danger { color: #fca5a5; border-color: #5b2020; background: transparent; }
+  .btn-danger:hover { background: rgba(248,113,113,.1); border-color: #7f1d1d; }
+  .btn-ghost { background: transparent; }
+  .btn-sm { padding: 4px 8px; font-size: 11px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .actions .btn-primary { flex: 1 1 100%; }
+  .secondary-row button { flex: 1 1 calc(50% - 3px); font-size: 12px; }
+  .hint { color: var(--muted); font-size: 11px; margin: 7px 0 0; }
+  .hint.warn { color: #fde68a; }
+  .hint.strong { color: var(--dim); font-weight: 600; min-height: 0; }
+  .hint-inline { font-size: 11px; color: var(--muted); }
+  .params-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .params-table th {
+    text-align: left; font-size: 10px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: .4px; padding: 0 4px 6px; font-weight: 700;
+  }
+  .params-table th:nth-child(1) { width: 30px; }
+  .params-table th:nth-child(4) { width: 96px; }
+  .params-table td { padding: 4px 4px; border-top: 1px solid var(--line-soft); vertical-align: middle; }
+  .params-table td.slot { color: var(--muted); font-family: var(--mono); font-size: 11px; padding-left: 2px; }
+  .params-table input { padding: 6px 8px; font-size: 12px; }
+  .fusion-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .fusion-name {
+    font-family: var(--mono); font-size: 10.5px; color: #bfdbfe;
+    display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .badge {
+    display: inline-block; width: fit-content; font-size: 9px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px; letter-spacing: .3px; text-transform: uppercase;
+  }
+  .badge.ok { background: rgba(52,211,153,.14); color: #86efac; }
+  .badge.new { background: rgba(251,191,36,.12); color: #fde68a; }
+  .log-card summary {
+    cursor: pointer; font-size: 11px; font-weight: 700; color: var(--dim);
+    text-transform: uppercase; letter-spacing: .5px; list-style: none;
+  }
+  .log-card summary::-webkit-details-marker { display: none; }
+  .log-card summary::before { content: "▸ "; color: var(--muted); }
+  .log-card[open] summary::before { content: "▾ "; }
+  .log { margin-top: 8px; border-top: 1px solid var(--line-soft); padding-top: 6px; }
+  .log-line { font-size: 10.5px; color: var(--muted); display: flex; gap: 6px; padding: 1px 0; }
+  .log-line .t { font-family: var(--mono); opacity: .75; flex-shrink: 0; }
   .log-line.error { color: #fca5a5; }
   .log-line.warn { color: #fde68a; }
-  footer { padding: 5px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 9px; display: flex; gap: 8px; align-items: center; }
-  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); display: inline-block; }
-  .dot.on { background: var(--accent); box-shadow: 0 0 6px rgba(34,197,94,.7); }
-  .busy { opacity: .6; pointer-events: none; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .tree-phase { border-left: 3px solid var(--green); padding-left: 9px; margin-bottom: 10px; }
+  .tree-phase:last-child { margin-bottom: 0; }
+  .tree-phase-name { font-weight: 700; font-size: 12.5px; margin-bottom: 5px; }
+  .tree-zone { margin: 0 0 6px 2px; }
+  .tree-zone-name { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-bottom: 3px; }
+  .tree-box { margin-bottom: 5px; }
+  .tree-box-name { font-size: 11px; color: var(--dim); margin: 3px 0 2px; }
+  .part-btn {
+    display: flex; align-items: center; gap: 6px; width: 100%; text-align: left;
+    padding: 6px 8px; margin: 2px 0; font-size: 11.5px;
+    background: #0f1828; border-color: #22304d; border-radius: 6px;
+  }
+  .part-btn:hover { background: #16233a; }
+  .part-btn.selected { border-color: var(--green); background: rgba(52,211,153,.12); }
+  .part-btn .file { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+  .part-btn .prio { font-size: 9px; font-weight: 700; color: var(--muted); }
+  .fusion-tag {
+    font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .3px;
+    padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(251,146,60,.6);
+    background: rgba(251,146,60,.16); color: #fdba74; white-space: nowrap; flex-shrink: 0;
+  }
+  .file-box { font-family: var(--mono); font-size: 11px; color: #bfdbfe; word-break: break-all; margin: 4px 0 0; }
+  .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .settings-grid .wide { grid-column: 1 / -1; }
+  .settings-grid > div:empty { display: none; }
+  .check { display: flex; gap: 7px; align-items: flex-start; font-size: 12px; color: var(--dim); }
+  .check input { margin: 3px 0 0; }
+  .empty { text-align: center; padding: 24px 14px; color: var(--muted); }
+  .empty h2 { color: var(--text); font-size: 14px; text-transform: none; letter-spacing: 0; margin-bottom: 6px; }
+  .empty .actions { justify-content: center; }
+  .row { display: flex; gap: 6px; }
+  .row input { flex: 1; }
+  footer {
+    padding: 7px 14px; border-top: 1px solid var(--line); background: #0e1626;
+    color: var(--muted); font-size: 10px; display: flex; gap: 8px; align-items: center;
+  }
+  .spacer { flex: 1; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); display: inline-block; flex-shrink: 0; }
+  .dot.on { background: var(--green); box-shadow: 0 0 6px rgba(52,211,153,.7); }
+  body.busy { opacity: .65; pointer-events: none; }
 </style>
 </head>
 <body>
-<header>
-  <div class="title-row">
+<header class="top">
+  <div class="brand">
     <div class="logo">C</div>
-    <h1>Cascade Bridge</h1>
-    <span id="sourcePill" class="pill">—</span>
-    <span class="spacer"></span>
-    <button class="small" data-action="pickBridgeFile" title="Apri un file ponte JSON esportato dall'app (opzionale: la palette si collega già da sola al cloud)">Carica JSON</button>
-    <button class="small" data-action="refreshCloud" title="Rileggi il diagramma dal cloud">Aggiorna</button>
+    <div>
+      <h1>Cascade Bridge</h1>
+      <span class="sub">Fusion ↔ Diagramma ↔ Baricentro</span>
+    </div>
   </div>
-  <div class="selectors">
-    <label class="field"><span>Pagina</span><select id="pageSelect"></select></label>
-    <label class="field"><span>Parte / variante</span><select id="partSelect"></select></label>
+  <div class="top-actions">
+    <span id="sourcePill" class="pill">—</span>
+    <button type="button" class="btn-sm" data-action="refreshCloud" title="Rileggi il diagramma dal cloud">Aggiorna</button>
+    <button type="button" class="btn-sm" data-action="pickBridgeFile" title="Carica un file ponte JSON (alternativa al cloud)">JSON</button>
   </div>
 </header>
 
+<div class="context">
+  <label class="field"><span>Pagina</span><select id="pageSelect"></select></label>
+  <label class="field"><span>Parte</span><select id="partSelect"></select></label>
+</div>
+
 <nav class="tabs">
-  <button class="tab active" data-tab="params">Parametri</button>
-  <button class="tab" data-tab="diagram">Diagramma</button>
-  <button class="tab" data-tab="files">File</button>
-  <button class="tab" data-tab="baricentro">Baricentro</button>
-  <button class="tab" data-tab="settings">Impostazioni</button>
+  <button type="button" class="tab active" data-tab="params">Lavoro</button>
+  <button type="button" class="tab" data-tab="diagram">Diagramma</button>
+  <button type="button" class="tab" data-tab="files">File</button>
+  <button type="button" class="tab" data-tab="baricentro">Baricentro</button>
+  <button type="button" class="tab" data-tab="settings">Impostazioni</button>
 </nav>
 
 <main id="main">
   <div id="banner" class="banner" style="display:none"></div>
+  <div id="partHero" class="hero"></div>
 
-  <section id="tab-params" class="active"></section>
-  <section id="tab-diagram"></section>
-  <section id="tab-files"></section>
-  <section id="tab-baricentro"></section>
-  <section id="tab-settings"></section>
+  <section id="tab-params" class="tab-panel active"></section>
+  <section id="tab-diagram" class="tab-panel"></section>
+  <section id="tab-files" class="tab-panel"></section>
+  <section id="tab-baricentro" class="tab-panel"></section>
+  <section id="tab-settings" class="tab-panel"></section>
 </main>
 
 <footer>
@@ -231,8 +310,6 @@
   function send(action, extra) {
     var payload = extra || {};
     if (ui) {
-      // Aggiungi pagina e parte correnti solo se l'azione non le indica gia':
-      // selectPage e selectPart devono poter mandare la nuova scelta.
       if (!('pageId' in payload)) payload.pageId = ui.pageId;
       if (!('partId' in payload)) payload.partId = ui.partId;
     }
@@ -244,8 +321,6 @@
     if (adskReady()) {
       sendNow(action, payload);
     } else {
-      // Nel nuovo browser di Fusion l'oggetto adsk arriva poco dopo il caricamento
-      // della pagina: metto l'azione in coda e la invio appena è disponibile.
       pendingSend.push({ action: action, payload: payload });
     }
   }
@@ -315,7 +390,7 @@
     dirty = true;
     ensureDraft();
     var hint = document.getElementById('dirtyHint');
-    if (hint) hint.textContent = 'Modifiche non salvate: premi “Salva e applica”.';
+    if (hint) hint.textContent = 'Modifiche non salvate: premi “Salva e applica a Fusion”.';
     setFooter('Modifiche locali non salvate', false);
   }
 
@@ -393,15 +468,19 @@
       pill.className = 'pill ' + src[1];
     }
     document.getElementById('footerUpdated').textContent = ui.updatedAt ? ('agg. ' + formatDate(ui.updatedAt)) : '';
-    var fusionStatus = ui.selectedPart && ui.selectedPart.fusionLinked
-      ? ' · Fusion: collegata'
-      : ' · Fusion: non collegata';
-    setFooter(ui.hasBridge ? ((ui.pages || []).length + ' pagine · ' + ((ui.designName || 'nessun modello')) + fusionStatus) :
-      'Nessun diagramma caricato', ui.hasBridge);
+    var part = ui.selectedPart;
+    var fusionStatus = part && part.fusionLinked ? 'Fusion collegato' : 'Fusion non collegato';
+    setFooter(
+      ui.hasBridge
+        ? ((ui.pages || []).length + ' pagine · ' + (ui.designName || 'nessun modello attivo') + ' · ' + fusionStatus)
+        : 'Nessun diagramma caricato',
+      !!ui.hasBridge
+    );
 
     renderSelectors();
+    renderHero();
     renderParams();
-    renderDiagram();
+    renderDiagramTab();
     renderFiles();
     renderBaricentro();
     renderSettings();
@@ -430,22 +509,52 @@
     partSelect.disabled = parts.length === 0;
   }
 
+  function renderHero() {
+    var el = document.getElementById('partHero');
+    if (!el) return;
+    if (!ui || !ui.hasBridge) { el.innerHTML = ''; return; }
+    var part = ui.selectedPart;
+    var title = part ? (part.file || part.title || 'Parte') : 'Nessuna parte selezionata';
+    var metaBits = [];
+    if (part) {
+      if (part.phase) metaBits.push(part.phase);
+      if (part.zone) metaBits.push(part.zone);
+      if (part.title) metaBits.push(part.title);
+      if (part.priority) metaBits.push('priorità ' + part.priority);
+    }
+    var chips = '';
+    if (part && part.fusionLinked) {
+      chips += '<span class="chip fusion">Fusion collegato' + (part.fusionName ? ' · ' + esc(part.fusionName) : '') + '</span>';
+    } else if (part) {
+      chips += '<span class="chip off">Fusion non collegato</span>';
+    }
+    if (ui.baricentro && ui.baricentro.configured) {
+      chips += '<span class="chip ok">Baricentro pronto</span>';
+    } else {
+      chips += '<span class="chip off">Baricentro da collegare</span>';
+    }
+    if (part && part.failed) chips += '<span class="chip bad">Fallita</span>';
+    el.innerHTML =
+      '<div class="hero-main">' +
+        '<div class="hero-kicker">Parte selezionata</div>' +
+        '<div class="hero-title">' + esc(title) + '</div>' +
+        (metaBits.length ? '<div class="hero-meta">' + esc(metaBits.join(' · ')) + '</div>' : '') +
+      '</div>' +
+      '<div class="hero-chips">' + chips + '</div>';
+  }
+
   function renderParams() {
     var host = document.getElementById('tab-params');
     if (!host) return;
-    var srcClass = ui.hasBridge ? '' : '';
-    var bannerHtml = '';
     if (!ui.hasBridge) {
-      bannerHtml =
+      host.innerHTML =
         '<div class="card empty">' +
         '<h2>Collega il diagramma</h2>' +
-        '<p>La palette si collega da sola al diagramma condiviso nel cloud: premi <b>Collegati al cloud</b>. Non serve caricare nessun file JSON. Il file ponte JSON è solo un\'alternativa se il cloud non è raggiungibile.</p>' +
+        '<p>La palette si collega da sola al diagramma condiviso nel cloud. Nessun file da caricare.</p>' +
         '<div class="actions">' +
-        '<button class="primary" data-action="refreshCloud">Collegati al cloud</button>' +
-        '<button data-action="pickBridgeFile">Carica file ponte (opzionale)</button>' +
-        '<button data-action="openSettingsTab">Apri impostazioni</button>' +
+        '<button class="btn btn-primary" data-action="refreshCloud">Collegati al cloud</button>' +
+        '<button class="btn" data-action="pickBridgeFile">Carica file ponte JSON</button>' +
         '</div></div>';
-      host.innerHTML = bannerHtml;
       return;
     }
 
@@ -454,54 +563,50 @@
       var slot = Number(row.slot) || 0;
       return '<tr>' +
         '<td class="slot">P' + (slot + 1) + '</td>' +
-        '<td><input class="pname" data-slot="' + slot + '" type="text" value="' + esc(row.name) + '" title="Nome globale: cambiarlo qui aggiorna tutte le parti del diagramma e il parametro in Fusion"></td>' +
-        '<td><input class="pvalue" data-slot="' + slot + '" type="text" value="' + esc(row.value) + '" placeholder="—" title="Valore della variante selezionata"></td>' +
-        '<td><span class="fusion-name" title="' + esc(row.fusionName) + '">' + esc(row.fusionName) + '</span>' +
-        '<span class="badge ' + (row.exists ? 'ok' : 'new') + '">' + (row.exists ? 'esiste' : 'da creare') + '</span></td>' +
+        '<td><input class="pname" data-slot="' + slot + '" type="text" value="' + esc(row.name) + '" placeholder="Nome parametro" title="Nome globale: cambiarlo aggiorna tutte le parti del diagramma e il parametro in Fusion"></td>' +
+        '<td><input class="pvalue" data-slot="' + slot + '" type="text" value="' + esc(row.value) + '" placeholder="—" title="Valore della parte selezionata"></td>' +
+        '<td><div class="fusion-col"><span class="fusion-name" title="' + esc(row.fusionName) + '">' + esc(row.fusionName || '—') + '</span>' +
+        '<span class="badge ' + (row.exists ? 'ok' : 'new') + '">' + (row.exists ? 'in Fusion' : 'da creare') + '</span></div></td>' +
         '</tr>';
     }).join('');
 
-    var part = ui.selectedPart;
+    var msgCount = (ui.messages || []).length;
     host.innerHTML =
       '<div class="card">' +
-      '<div class="kv"><span>Modello Fusion</span><b>' + esc(ui.hasDesign ? ui.designName : 'nessun Design attivo') + '</b></div>' +
-      '<div class="kv"><span>Parametri utente</span><b>' + (ui.hasDesign ? ui.parameterCount : '—') + '</b></div>' +
-      '<div class="kv"><span>Parte selezionata</span><b>' + esc(part ? (part.file || part.title) : '—') + '</b></div>' +
-      '<div class="kv"><span>Collegamento Fusion</span><b class="' + (part && part.fusionLinked ? 'link-on' : 'link-off') + '">' +
-      (part && part.fusionLinked ? ('Collegata' + (part.fusionName ? ' · ' + esc(part.fusionName) : '')) : 'Non collegata') + '</b></div>' +
-      (ui.hasDesign ? '' : '<p class="hint">Apri un modello Fusion per creare o aggiornare i parametri.</p>') +
+        '<div class="card-head"><h2>Parametri della parte</h2><span class="hint-inline">Unità ' + esc(ui.settings.unit || 'mm') + '</span></div>' +
+        (rows.length
+          ? '<table class="params-table"><thead><tr><th>#</th><th>Nome nel diagramma</th><th>Valore</th><th>In Fusion</th></tr></thead><tbody id="paramBody">' + body + '</tbody></table>'
+          : '<p class="hint">Nessun parametro per questa parte.</p>') +
+        '<p class="hint">Il nome è globale: rinominarlo aggiorna tutte le parti del diagramma e il parametro Fusion con le sue espressioni. Il valore vale per questa parte.</p>' +
+        '<p class="hint strong" id="dirtyHint"></p>' +
+        '<div class="actions">' +
+          '<button class="btn btn-primary btn-block" data-action="applyBoth"' + (ui.hasDesign ? '' : ' disabled') + '>Salva e applica a Fusion</button>' +
+        '</div>' +
+        '<div class="actions secondary-row">' +
+          '<button class="btn" data-action="saveDiagram">Salva solo nel diagramma</button>' +
+          '<button class="btn" data-action="applyFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Applica solo a Fusion</button>' +
+          '<button class="btn" data-action="readFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Leggi i valori da Fusion</button>' +
+          '<button class="btn" data-action="refreshNames"' + (ui.hasDesign ? '' : ' disabled') + '>Riallinea i nomi con Fusion</button>' +
+        '</div>' +
+        (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per applicare o leggere i parametri.</p>') +
       '</div>' +
-
-      '<div class="card">' +
-      '<h2>Parametri</h2>' +
-      '<table class="param-table"><thead><tr><th>#</th><th>Nome diagramma</th><th>Valore parte</th><th>In Fusion</th></tr></thead>' +
-      '<tbody id="paramBody">' + body + '</tbody></table>' +
-      '<p class="hint">Il nome è <b>globale</b>: rinominarlo aggiorna subito tutte le parti del diagramma e il parametro Fusion, insieme a tutte le espressioni che lo usano. Il valore vale per la variante selezionata.</p>' +
-      '<p class="hint" id="dirtyHint">Unità: ' + esc(ui.settings.unit || '—') + '</p>' +
-      '<div class="actions">' +
-      '<button class="primary" data-action="applyBoth"' + (ui.hasDesign ? '' : ' disabled') + '>Salva e applica a Fusion</button>' +
-      '<button data-action="saveDiagram">Salva nel diagramma</button>' +
-      '<button data-action="applyFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Solo Fusion</button>' +
-      '<button data-action="readFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Da Fusion al diagramma</button>' +
-      '<button class="ghost" data-action="refreshNames"' + (ui.hasDesign ? '' : ' disabled') + '>Riallinea nomi</button>' +
-      '<button class="ghost" data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + ' title="Esporta il modello attivo in STEP e lo carica nel cloud di Baricentro">Invia STEP a Baricentro</button>' +
-      '</div></div>' +
-
-      '<div class="card">' +
-      '<h2>Ultime operazioni</h2>' +
-      (ui.messages && ui.messages.length
-        ? ui.messages.slice(0, 7).map(function (m) {
-          return '<div class="log-line ' + esc(m.level) + '"><span class="t">' + esc(m.time) + '</span><span>' + esc(m.text) + '</span></div>';
-        }).join('')
-        : '<p class="hint">Nessuna operazione.</p>') +
-      '</div>';
+      '<details class="card log-card">' +
+        '<summary>Ultime operazioni' + (msgCount ? ' (' + msgCount + ')' : '') + '</summary>' +
+        '<div class="log">' +
+        (msgCount
+          ? ui.messages.slice(0, 10).map(function (m) {
+            return '<div class="log-line ' + esc(m.level) + '"><span class="t">' + esc(m.time) + '</span><span>' + esc(m.text) + '</span></div>';
+          }).join('')
+          : '<p class="hint">Nessuna operazione.</p>') +
+        '</div>' +
+      '</details>';
   }
 
-  function renderDiagram() {
+  function renderDiagramTab() {
     var host = document.getElementById('tab-diagram');
     if (!host) return;
     if (!ui.hasBridge) {
-      host.innerHTML = '<div class="card empty"><h2>Nessun diagramma</h2><p>Carica un ponte JSON o collegati al cloud.</p></div>';
+      host.innerHTML = '<div class="card empty"><h2>Nessun diagramma</h2><p>Collegati al cloud o carica un file ponte JSON.</p></div>';
       return;
     }
     var tree = ui.tree || [];
@@ -514,72 +619,47 @@
         var boxes = (zone.boxes || []).map(function (box) {
           var parts = (box.parts || []).map(function (part) {
             var selected = part.id === ui.partId;
-            return '<button class="part-row' + (selected ? ' selected' : '') + '" data-action="selectPart" data-part-id="' + esc(part.id) + '">' +
-              '<span class="file" title="' + esc(part.file) + '">' + esc(part.file || '(senza file)') + '</span>' +
+            return '<button type="button" class="part-btn' + (selected ? ' selected' : '') + '" data-action="selectPart" data-part-id="' + esc(part.id) + '">' +
+              '<span class="file" title="' + esc(part.file) + '">' + esc(part.file || '(senza nome)') + '</span>' +
               (part.fusionLinked ? '<span class="fusion-tag" title="Collegata a Fusion 360' + (part.fusionName ? ': ' + esc(part.fusionName) : '') + '">Fusion</span>' : '') +
               '<span class="prio">' + esc(part.priority) + '</span>' +
               '</button>';
           }).join('');
-          return '<div class="box"><div class="box-name">' + esc(box.title) + '</div>' + (parts || '<p class="hint">Nessuna parte attiva.</p>') + '</div>';
+          return '<div class="tree-box"><div class="tree-box-name">' + esc(box.title) + '</div>' +
+            (parts || '<p class="hint">Nessuna parte attiva.</p>') + '</div>';
         }).join('');
-        return '<div class="zone"><div class="zone-name">' + esc(zone.name) + '</div>' + boxes + '</div>';
+        return '<div class="tree-zone"><div class="tree-zone-name">' + esc(zone.name) + '</div>' + boxes + '</div>';
       }).join('');
-      return '<div class="phase" style="border-left-color:' + esc(phase.color) + '">' +
-        '<div class="phase-name">' + esc(phase.name) + '</div>' + zones + '</div>';
+      return '<div class="tree-phase" style="border-left-color:' + esc(phase.color) + '">' +
+        '<div class="tree-phase-name">' + esc(phase.name) + '</div>' + zones + '</div>';
     }).join('');
-    host.innerHTML = '<div class="card">' + html + '</div>' +
-      '<p class="hint">Seleziona una parte per caricarne i parametri e collegare il file della variante. Il segno Fusion indica una parte collegata a Fusion 360.</p>';
+    host.innerHTML =
+      '<div class="card">' + html + '</div>' +
+      '<p class="hint">Scegli una parte per lavorarci. Il segno arancione “Fusion” indica una parte collegata a un file Fusion.</p>';
   }
 
   function renderFusionCard(part) {
-    var data = part.fusionData || {};
-    var linked = !!part.fusionLinked;
+    var linked = !!(part && part.fusionLinked);
     var rows = '';
     if (linked) {
-      rows += '<div class="kv"><span>Modello collegato</span><b>' + esc(part.fusionName || data.document || '—') + '</b></div>';
+      rows += '<div class="kv"><span>File Fusion</span><b>' + esc(part.fusionName || '—') + '</b></div>';
       if (part.fusionUpdatedAt) {
-        rows += '<div class="kv"><span>Aggiornato</span><b>' + esc(formatDate(part.fusionUpdatedAt)) + '</b></div>';
+        rows += '<div class="kv"><span>Ultima sincronizzazione</span><b>' + esc(formatDate(part.fusionUpdatedAt)) + '</b></div>';
       }
-      if (data.bodies != null || data.components != null) {
-        rows += '<div class="kv"><span>Corpi / componenti</span><b>' +
-          esc(String(data.bodies == null ? '—' : data.bodies)) + ' / ' +
-          esc(String(data.components == null ? '—' : data.components)) + '</b></div>';
-      }
-      if (data.bbox && data.bbox.x != null) {
-        rows += '<div class="kv"><span>Dimensioni</span><b>' +
-          esc([data.bbox.x, data.bbox.y, data.bbox.z].join(' × ')) + ' mm</b></div>';
-      }
-      var phys = [];
-      if (data.volume != null) phys.push('volume ' + data.volume + ' cm³');
-      if (data.mass != null) phys.push('massa ' + data.mass + ' kg');
-      if (data.area != null) phys.push('area ' + data.area + ' cm²');
-      if (phys.length) rows += '<div class="kv"><span>Proprietà</span><b>' + esc(phys.join(' · ')) + '</b></div>';
-      if (data.materials && data.materials.length) {
-        rows += '<div class="kv"><span>Materiali</span><b>' + esc(data.materials.join(', ')) + '</b></div>';
-      }
-      if (data.parameters && data.parameters.length) {
-        rows += '<p class="hint">Parametri Fusion:</p><div class="file-box">' + data.parameters.map(function (p) {
-          return esc(p.name) + ' = ' + esc(p.value + (p.unit ? ' ' + p.unit : ''));
-        }).join('<br>') + '</div>';
-      }
+      rows += '<p class="hint">Peso, materiali e baricentro arrivano dal software Baricentro: qui basta il collegamento al file.</p>';
     } else {
-      rows = '<p class="hint">Nessun modello Fusion collegato a questa parte. Apri il file in Fusion, seleziona questa parte e premi “Collega modello Fusion attivo”: il nome del file Fusion e quello della parte restano sincronizzati.</p>';
+      rows = '<p class="hint">Apri il file in Fusion, seleziona questa parte e premi “Collega il file Fusion aperto”. Il simbolo Fusion compare subito anche nel diagramma.</p>';
     }
     return '<div class="card">' +
-      '<h2>Fusion 360</h2>' +
-      '<div class="kv"><span>Stato collegamento</span><b class="' + (linked ? 'link-on' : 'link-off') + '">' + (linked ? 'Collegata a Fusion 360' : 'Non collegata') + '</b></div>' +
+      '<div class="card-head"><h2>Fusion 360</h2><span class="badge ' + (linked ? 'ok' : 'new') + '">' + (linked ? 'Collegata' : 'Non collegata') + '</span></div>' +
       rows +
-      (ui.hasDesign ? '' : (linked
-        ? '<p class="hint">Il file Fusion non è aperto in questo momento: il collegamento e i dati restano salvati. Quando riapri il file, la sincronizzazione riprende da sola.</p>'
-        : '<p class="hint">Nessun modello Fusion attivo: apri un file in Fusion e riprova.</p>')) +
       '<div class="actions">' +
-      '<button class="primary" data-action="linkFusionActive">' +
-      (linked ? 'Ricollega modello Fusion attivo' : 'Collega modello Fusion attivo') + '</button>' +
-      '<button data-action="syncFusion"' + (ui.hasDesign && linked ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
-      '<button data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
-      '<button data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + '>Invia STEP a Baricentro</button>' +
+        '<button class="btn btn-primary" data-action="linkFusionActive">' + (linked ? 'Ricollega il file Fusion aperto' : 'Collega il file Fusion aperto') + '</button>' +
+        '<button class="btn" data-action="syncFusion"' + (ui.hasDesign ? '' : ' disabled') + '>Sincronizza con Fusion</button>' +
+        '<button class="btn btn-danger" data-action="unlinkFusion"' + (linked ? '' : ' disabled') + '>Scollega</button>' +
       '</div>' +
-      '<p class="hint">Collegando il file Fusion aperto il nome del documento e quello della parte si sincronizzano: se rinomini la parte cambia anche il file Fusion, e se rinomini il file in Fusion cambia anche la parte. Il collegamento resta salvato anche quando Fusion o il diagramma sono chiusi: alla riapertura del file la sincronizzazione riprende da sola. Il collegamento è legato a questo specifico file: se fai “Salva con nome”, il nuovo file non resta collegato alla parte. I dati del modello (parametri, corpi, dimensioni, volume, massa, materiali) vengono salvati sulla parte e si esportano nel diagramma.</p>' +
+      (ui.hasDesign ? '' : '<p class="hint warn">Nessun modello Fusion aperto in questo momento.</p>') +
+      '<p class="hint">Rinominando la parte cambia il file Fusion, e rinominando il file in Fusion cambia la parte. Dopo “Salva con nome” il nuovo file non resta collegato.</p>' +
       '</div>';
   }
 
@@ -587,41 +667,30 @@
     var host = document.getElementById('tab-files');
     if (!host) return;
     if (!ui.hasBridge || !ui.selectedPart) {
-      host.innerHTML = '<div class="card empty"><h2>Nessuna parte selezionata</h2><p>Seleziona una variante nella tab Diagramma.</p></div>';
+      host.innerHTML = '<div class="card empty"><h2>Nessuna parte selezionata</h2><p>Scegli una parte nella scheda Diagramma o nell\'elenco in alto.</p></div>';
       return;
     }
     var part = ui.selectedPart;
-    var partOptions = (ui.parts || []).map(function (p) {
-      return '<option value="' + esc(p.id) + '"' + (p.id === ui.partId ? ' selected' : '') + '>' +
-        esc(p.file || p.title) + (p.failed ? ' [FAIL]' : '') + '</option>';
-    }).join('');
     host.innerHTML =
       '<div class="card">' +
-      '<h2>Parte da collegare</h2>' +
-      '<div class="selectors"><label class="field"><span>Parte / variante</span><select id="filePartSelect">' + partOptions + '</select></label></div>' +
-      '<p class="hint">Scegli qui la parte, poi usa “Scegli file…” per il file della variante o “Collega modello Fusion attivo” per il file aperto in Fusion.</p>' +
-      '</div>' +
-      '<div class="card">' +
-      '<h2>File della variante</h2>' +
-      '<div class="kv"><span>Nome nel diagramma</span><b>' + esc(part.file || '—') + '</b></div>' +
-      '<div class="kv"><span>Modifica</span><b>' + esc(part.title) + '</b></div>' +
-      '<div class="kv"><span>Fase / zona</span><b>' + esc(part.phase + ' · ' + part.zone) + '</b></div>' +
-      '<p class="hint">File locale collegato:</p>' +
-      '<p class="file-box">' + esc(ui.variantPath || 'nessuno') + '</p>' +
-      '<div class="actions">' +
-      '<button data-action="pickVariantFile">Scegli file…</button>' +
-      '<button data-action="openVariantFile"' + (ui.variantExists ? '' : ' disabled') + '>Apri file</button>' +
-      '<button data-action="insertVariantFile"' + (ui.variantExists ? '' : ' disabled') + '>Inserisci nel modello</button>' +
-      '</div>' +
-      '<p class="hint">L\'inserimento nel modello supporta STEP/STP, IGES, SAT, SMT, F3D e DXF. Il diagramma conserva il nome logico del file; il percorso locale resta su questo computer.</p>' +
+        '<div class="card-head"><h2>File della variante</h2></div>' +
+        '<div class="kv"><span>Parte</span><b>' + esc(part.file || '—') + '</b></div>' +
+        '<div class="kv"><span>Percorso locale</span><b class="file-box">' + esc(ui.variantPath || 'nessuno') + '</b></div>' +
+        '<div class="actions">' +
+          '<button class="btn" data-action="pickVariantFile">Scegli file…</button>' +
+          '<button class="btn" data-action="openVariantFile"' + (ui.variantExists ? '' : ' disabled') + '>Apri file</button>' +
+          '<button class="btn" data-action="insertVariantFile"' + (ui.variantExists ? '' : ' disabled') + '>Inserisci nel modello</button>' +
+        '</div>' +
+        '<p class="hint">Formati supportati per l\'inserimento: STEP, IGES, SAT, SMT, F3D e DXF.</p>' +
       '</div>' +
       renderFusionCard(part) +
       '<div class="card">' +
-      '<h2>Elenco varianti</h2>' +
-      '<p class="hint">Esporta un CSV con tutte le parti della pagina, i file, le priorità e i 5 parametri (nome e valore), oppure i dati letti dai modelli Fusion collegati.</p>' +
-      '<div class="actions"><button data-action="exportVariants">Esporta elenco CSV</button>' +
-      '<button data-action="exportFusionData">Esporta dati Fusion CSV</button>' +
-      '<button data-action="openDataFolder">Apri cartella dati</button></div>' +
+        '<div class="card-head"><h2>Esportazioni</h2></div>' +
+        '<div class="actions">' +
+          '<button class="btn" data-action="exportVariants">Esporta elenco varianti CSV</button>' +
+          '<button class="btn" data-action="exportFusionData">Esporta dati Fusion CSV</button>' +
+          '<button class="btn btn-ghost" data-action="openDataFolder">Apri cartella dati</button>' +
+        '</div>' +
       '</div>';
   }
 
@@ -630,28 +699,31 @@
     if (!host || !ui) return;
     var b = ui.baricentro || {};
     var part = ui.selectedPart;
+    var ready = !!b.configured;
+    var pwHint = b.ownPassword
+      ? 'Password salvata su questo PC.'
+      : (b.passwordFromStep
+        ? 'Sto usando la password già salvata dall\'add-in Baricentro STEP.'
+        : 'Inserisci la password di Baricentro: serve una sola volta.');
     host.innerHTML =
       '<div class="card">' +
-      '<h2>Invia STEP a Baricentro</h2>' +
-      '<div class="kv"><span>Modello Fusion attivo</span><b>' + esc(ui.hasDesign ? ui.designName : 'nessuno') + '</b></div>' +
-      '<div class="kv"><span>Parte del diagramma</span><b>' + esc(part ? (part.file || part.title) : (ui.designName || '—')) + '</b></div>' +
-      '<div class="kv"><span>Collegamento Baricentro</span><b class="' + (b.configured ? 'link-on' : 'link-off') + '">' + (b.configured ? 'Configurato' : 'Da configurare') + '</b></div>' +
-      (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
-      '<div class="actions"><button class="primary" data-action="sendToBaricentro"' + (ui.hasDesign ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
-      '<p class="hint">Esporta il modello Fusion attivo in STEP e lo carica nel cloud di Baricentro. Se hai selezionato una parte del diagramma, nome, ID parte e pagina partono con lo STEP: in Baricentro la macchina arriva da sola (entro circa 10 secondi) e già collegata alla parte giusta. Da lì assegni i materiali e premi “Carica su diagramma”.</p>' +
-      (ui.hasDesign ? '' : '<p class="hint">Apri un modello Fusion per inviare lo STEP.</p>') +
+        '<div class="card-head"><h2>Carica lo STEP in Baricentro</h2><span class="badge ' + (ready ? 'ok' : 'new') + '">' + (ready ? 'Collegato' : 'Da collegare') + '</span></div>' +
+        '<div class="kv"><span>Modello Fusion attivo</span><b>' + (ui.hasDesign ? esc(ui.designName || 'Senza nome') : 'Nessun modello aperto') + '</b></div>' +
+        '<div class="kv"><span>Parte del diagramma</span><b>' + esc(part ? (part.file || part.title) : '—') + '</b></div>' +
+        (part && part.fusionName ? '<div class="kv"><span>File Fusion collegato</span><b>' + esc(part.fusionName) + '</b></div>' : '') +
+        (b.lastSent ? '<div class="kv"><span>Ultimo invio</span><b>' + esc(formatDate(b.lastSent)) + (b.lastName ? ' · ' + esc(b.lastName) : '') + '</b></div>' : '') +
+        '<div class="actions"><button class="btn btn-primary btn-block" data-action="sendToBaricentro"' + (ui.hasDesign && ready ? '' : ' disabled') + '>Invia STEP a Baricentro</button></div>' +
+        '<p class="hint">' + (ready
+          ? 'Fatto: a ogni salvataggio del file in Fusion lo STEP si aggiorna da solo in Baricentro. Se la macchina esiste già, Baricentro aggiorna quella senza crearne una copia.'
+          : 'Per inviare lo STEP collega prima Baricentro con la password qui sotto.') + '</p>' +
+        (ui.hasDesign ? '' : '<p class="hint warn">Apri un modello Fusion per inviare lo STEP.</p>') +
       '</div>' +
       '<div class="card">' +
-      '<h2>Collegamento Appwrite</h2>' +
-      '<div class="settings-grid">' +
-      '<label class="field wide"><span>Endpoint Appwrite</span><input type="text" id="setBarEndpoint" value="' + esc(b.endpoint || '') + '" placeholder="https://fra.cloud.appwrite.io/v1" spellcheck="false"></label>' +
-      '<label class="field"><span>Project ID</span><input type="text" id="setBarProject" value="' + esc(b.projectId || '') + '" spellcheck="false"></label>' +
-      '<label class="field"><span>Database ID</span><input type="text" id="setBarDb" value="' + esc(b.databaseId || 'baricentro') + '" spellcheck="false"></label>' +
-      '<label class="field wide"><span>Chiave API (segreta, resta su questo PC)</span><input type="password" id="setBarKey" value="' + esc(b.apiKey || '') + '" spellcheck="false"></label>' +
-      '<label class="field"><span>Bucket ID</span><input type="text" id="setBarBucket" value="' + esc(b.bucketId || 'baricentro-files') + '" spellcheck="false"></label>' +
-      '</div>' +
-      '<div class="actions"><button class="primary" data-action="saveBaricentroSettings">Salva e prova collegamento</button><button data-action="testBaricentro">Prova collegamento</button></div>' +
-      '<p class="hint">Gli stessi tre valori (Endpoint, Project ID, chiave API) si inseriscono in Baricentro → Cloud. La struttura (database, tabelle, bucket) va creata una volta da Baricentro con “Crea struttura e collega”. La chiave resta solo su questo PC e nel browser di Baricentro: non è pubblica.</p>' +
+        '<div class="card-head"><h2>Accesso Baricentro</h2><span class="badge ' + (ready ? 'ok' : 'new') + '">' + (ready ? 'Password salvata' : 'Password mancante') + '</span></div>' +
+        '<p class="hint">' + esc(pwHint) + '</p>' +
+        '<label class="field"><span>Password</span><input type="password" id="barPassword" placeholder="' + (ready ? 'Lascia vuoto per tenere la password attuale' : 'Password Baricentro') + '" autocomplete="off" spellcheck="false"></label>' +
+        '<div class="actions"><button class="btn btn-primary" data-action="saveBaricentroSettings">Salva password e verifica</button></div>' +
+        '<p class="hint">La password resta solo su questo PC, come nell\'add-in Baricentro STEP.</p>' +
       '</div>';
   }
 
@@ -661,49 +733,57 @@
     var s = ui.settings;
     host.innerHTML =
       '<div class="card">' +
-      '<h2>Collegamento</h2>' +
-      '<div class="settings-grid">' +
-      '<label class="field wide"><span>Cartella progetto Diagramma Cascata</span>' +
-      '<div style="display:flex;gap:5px"><input type="text" id="setProjectDir" value="' + esc(s.projectDir) + '" placeholder="C:\\\\Users\\\\...\\\\Diagramma cascata">' +
-      '<button type="button" data-action="pickProjectFolder">Sfoglia…</button></div></label>' +
-      '<label class="field wide"><span>URL Supabase</span><input type="text" id="setSupabaseUrl" value="' + esc(s.supabaseUrl) + '" spellcheck="false"></label>' +
-      '<label class="field wide"><span>Chiave publishable / anon</span><input type="password" id="setSupabaseKey" value="' + esc(s.supabaseKey) + '" spellcheck="false"></label>' +
-      '<label class="field wide"><span>ID diagramma condiviso</span><input type="text" id="setDiagramId" value="' + esc(s.diagramId) + '" spellcheck="false"></label>' +
-      '</div></div>' +
-
-      '<div class="card">' +
-      '<h2>Sincronizzazione</h2>' +
-      '<div class="settings-grid">' +
-      '<label class="field"><span>Unità parametri</span><select id="setUnit">' +
-      ['mm', 'cm', 'm', 'in', 'ft', 'deg', 'rad', ''].map(function (u) {
-        return '<option value="' + esc(u) + '"' + (u === s.unit ? ' selected' : '') + '>' + (u || 'nessuna') + '</option>';
-      }).join('') + '</select></label>' +
-      '<div></div>' +
-      '<label class="check wide"><input type="checkbox" id="setAutoRename"' + (s.autoRename ? ' checked' : '') + '> Rinomina subito in Fusion quando il diagramma cambia (senza creare parametri nuovi)</label>' +
-      '<label class="check wide"><input type="checkbox" id="setAutoRefresh"' + (s.autoRefresh ? ' checked' : '') + '> Aggiorna dal cloud ogni 25 secondi mentre la palette è aperta</label>' +
+        '<div class="card-head"><h2>Sincronizzazione</h2></div>' +
+        '<div class="settings-grid">' +
+          '<label class="field"><span>Unità parametri</span><select id="setUnit">' +
+          ['mm', 'cm', 'm', 'in', 'ft', 'deg', 'rad', ''].map(function (u) {
+            return '<option value="' + esc(u) + '"' + (u === s.unit ? ' selected' : '') + '>' + (u || 'nessuna') + '</option>';
+          }).join('') + '</select></label>' +
+          '<div></div>' +
+          '<label class="check wide"><input type="checkbox" id="setAutoRename"' + (s.autoRename ? ' checked' : '') + '> Rinomina subito in Fusion quando la parte cambia nome nel diagramma</label>' +
+          '<label class="check wide"><input type="checkbox" id="setAutoRefresh"' + (s.autoRefresh ? ' checked' : '') + '> Aggiorna dal cloud ogni 25 secondi mentre la palette è aperta</label>' +
+        '</div>' +
       '</div>' +
-      '<div class="actions"><button class="primary" data-action="saveSettings">Salva impostazioni</button>' +
-      '<button data-action="openDataFolder">Apri cartella dati</button></div>' +
-      '<p class="hint">La chiave anon è pubblica per progetto, come nell\'app web: non usare mai la service_role.</p>' +
-      '</div>' +
-
-      '<div class="card">' +
-      '<h2>Come funziona</h2>' +
-      '<p class="hint">L\'add-in è già collegato al diagramma condiviso nel cloud: legge e scrive lo stesso documento Supabase dell\'app web, con merge per campo e controllo di versione. Non serve nessun file JSON. La cartella progetto e il file ponte sono solo alternative facoltative.</p>' +
-      '<p class="hint">Rinominare un parametro in Fusion o nel diagramma aggiorna l\'altro lato: Fusion rinomina il parametro e tutte le espressioni che lo referenziano.</p>' +
+      '<details class="card">' +
+        '<summary class="btn btn-ghost btn-sm" style="list-style:none">Collegamento cloud (avanzato)</summary>' +
+        '<div class="settings-grid" style="margin-top:9px">' +
+          '<label class="field wide"><span>Cartella progetto Diagramma Cascata</span>' +
+          '<div class="row"><input type="text" id="setProjectDir" value="' + esc(s.projectDir) + '" placeholder="C:\\...\\Diagramma cascata">' +
+          '<button type="button" class="btn" data-action="pickProjectFolder">Sfoglia…</button></div></label>' +
+          '<label class="field wide"><span>URL Supabase</span><input type="text" id="setSupabaseUrl" value="' + esc(s.supabaseUrl) + '" spellcheck="false"></label>' +
+          '<label class="field wide"><span>Chiave publishable / anon</span><input type="password" id="setSupabaseKey" value="' + esc(s.supabaseKey) + '" spellcheck="false"></label>' +
+          '<label class="field wide"><span>ID diagramma condiviso</span><input type="text" id="setDiagramId" value="' + esc(s.diagramId) + '" spellcheck="false"></label>' +
+        '</div>' +
+        '<p class="hint">Di solito non serve cambiare nulla: questi valori sono già quelli del diagramma condiviso.</p>' +
+      '</details>' +
+      '<div class="actions">' +
+        '<button class="btn btn-primary" data-action="saveSettings">Salva impostazioni</button>' +
+        '<button class="btn btn-ghost" data-action="openDataFolder">Apri cartella dati</button>' +
       '</div>';
   }
 
   // ---------------------------------------------------------------- eventi
 
+  function setActiveTab(name) {
+    currentTab = name;
+    document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === tabButtonFor(name)); });
+    document.querySelectorAll('main section').forEach(function (section) {
+      section.classList.toggle('active', section.id === 'tab-' + name);
+    });
+  }
+
+  function tabButtonFor(name) {
+    var found = null;
+    document.querySelectorAll('.tab').forEach(function (b) {
+      if (b.getAttribute('data-tab') === name) found = b;
+    });
+    return found;
+  }
+
   document.addEventListener('click', function (event) {
     var tabButton = event.target.closest('[data-tab]');
     if (tabButton) {
-      currentTab = tabButton.getAttribute('data-tab');
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b === tabButton); });
-      document.querySelectorAll('main section').forEach(function (section) {
-        section.classList.toggle('active', section.id === 'tab-' + currentTab);
-      });
+      setActiveTab(tabButton.getAttribute('data-tab'));
       return;
     }
 
@@ -712,13 +792,7 @@
     var action = actionButton.getAttribute('data-action');
 
     if (action === 'openSettingsTab') {
-      currentTab = 'settings';
-      document.querySelectorAll('.tab').forEach(function (b) {
-        b.classList.toggle('active', b.getAttribute('data-tab') === 'settings');
-      });
-      document.querySelectorAll('main section').forEach(function (section) {
-        section.classList.toggle('active', section.id === 'tab-settings');
-      });
+      setActiveTab('settings');
       return;
     }
 
@@ -728,13 +802,7 @@
       dirty = false;
       draft = null;
       send('selectPart', { pageId: ui.pageId, partId: partId });
-      currentTab = 'params';
-      document.querySelectorAll('.tab').forEach(function (b) {
-        b.classList.toggle('active', b.getAttribute('data-tab') === 'params');
-      });
-      document.querySelectorAll('main section').forEach(function (section) {
-        section.classList.toggle('active', section.id === 'tab-params');
-      });
+      setActiveTab('params');
       return;
     }
 
@@ -759,15 +827,9 @@
     }
 
     if (action === 'saveBaricentroSettings') {
-      send('saveBaricentroSettings', {
-        baricentro: {
-          endpoint: document.getElementById('setBarEndpoint').value,
-          projectId: document.getElementById('setBarProject').value,
-          apiKey: document.getElementById('setBarKey').value,
-          databaseId: document.getElementById('setBarDb').value,
-          bucketId: document.getElementById('setBarBucket').value
-        }
-      });
+      var pwEl = document.getElementById('barPassword');
+      send('saveBaricentroSettings', { baricentro: { password: pwEl ? pwEl.value : '' } });
+      if (pwEl) pwEl.value = '';
       return;
     }
 
@@ -802,15 +864,6 @@
     } else if (target.id === 'partSelect') {
       if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
         renderSelectors();
-        return;
-      }
-      dirty = false;
-      draft = null;
-      send('selectPart', { pageId: ui.pageId, partId: target.value });
-    } else if (target.id === 'filePartSelect') {
-      if (!target.value) return;
-      if (dirty && !confirm('Ci sono modifiche non salvate. Cambiare parte e scartarle?')) {
-        renderFiles();
         return;
       }
       dirty = false;

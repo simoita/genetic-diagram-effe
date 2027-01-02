@@ -7,7 +7,7 @@
   },
   "supportedOS": "windows|mac",
   "editEnabled": true,
-  "version": "1.1.0",
-  "runOnStartup": false,
+  "version": "1.2.0",
+  "runOnStartup": true,
   "id": "CascadeBridgeAddIn"
 }

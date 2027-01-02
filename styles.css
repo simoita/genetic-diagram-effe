@@ -502,6 +502,7 @@ select.input option { background: #0b1424; color: var(--ink); }
   box-shadow: 0 0 0 2px rgba(56,189,248,.55);
 }
 .space-card.search-hit .space-file { color: #dbeafe; }
+.space-card { cursor: pointer; -webkit-user-select: none; user-select: none; }
 .space-card.space-active {
   background: linear-gradient(180deg, #17263e, #0f1a2b);
   box-shadow: 0 0 0 1px rgba(56,189,248,.55), 0 0 22px -6px rgba(56,189,248,.6);
@@ -509,7 +510,7 @@ select.input option { background: #0b1424; color: var(--ink); }
 .space-card.space-active .space-number {
   box-shadow: 0 0 0 2px #0b1220, 0 0 12px rgba(56,189,248,.85);
 }
-/* Al passaggio del mouse su una parte resta accesa solo la sua strada:
+/* Quando una parte è selezionata (clic) resta accesa solo la sua strada:
    le altre parti vengono spente direttamente, senza animare ogni scheda. */
 /* Una sola classe sul contenitore spegne tutte le schede fuori strada. */
 #diagramContainer.hover-active .space-card:not(.space-active) { opacity: .2; }

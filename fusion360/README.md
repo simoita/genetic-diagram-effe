@@ -99,13 +99,15 @@ nella colonna **In Fusion**.
 
 ## Baricentro: invio STEP da Fusion
 
-La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano.
+La scheda **Baricentro** della palette carica il modello Fusion attivo nel cloud di Baricentro (Appwrite), così non devi salvare e caricare lo STEP a mano. L'invio si ripete da solo a ogni salvataggio del file in Fusion.
 
-1. In Baricentro (pulsante **Cloud**) crea la struttura Appwrite con **Crea struttura e collega**. Servono Endpoint, Project ID e una chiave API Appwrite con permessi Database/Storage.
-2. Nella palette Cascade Bridge apri **Baricentro**, incolla Endpoint, Project ID e la stessa chiave API, Database `baricentro` e Bucket `baricentro-files`, poi premi **Salva e prova collegamento**.
-3. In Fusion apri il modello, seleziona nel diagramma la parte da collegare (facoltativo ma consigliato) e premi **Invia STEP a Baricentro**.
+1. Nella palette Cascade Bridge apri **Baricentro**, scrivi la **password** di Baricentro e premi **Salva password e verifica**. Se hai già installato l'add-in Baricentro STEP, Cascade Bridge usa la stessa password senza chiedertela. Il collegamento al progetto Appwrite è già impostato: non serve nessuna chiave API.
+2. In Fusion apri il modello, seleziona nel diagramma la parte da collegare e premi **Collega il file Fusion aperto** nella scheda **File** (oppure **Sincronizza con Fusion**). Il simbolo Fusion compare subito sulla parte nel diagramma.
+3. Premi **Invia STEP a Baricentro** la prima volta. Da quel momento, quando salvi il file in Fusion, lo STEP si aggiorna subito in Baricentro.
 
-L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro importa la macchina da solo entro circa 10 secondi (controlla il cloud ogni 10 secondi): compare tra le macchine con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
+L'add-in esporta il Design attivo in STEP, lo carica nel bucket (file privato) e crea una riga in attesa nella tabella `machines` (stato `inbox`) con nome, `partId`, `pageId` e dati del documento Fusion. Baricentro controlla il cloud ogni 2 secondi: la macchina compare con il nome della parte, già collegata alla parte del diagramma. Da lì assegni i materiali e premi **Carica su diagramma**.
+
+Se la macchina esiste già (stesso documento Fusion o stessa parte), l'add-in carica il nuovo STEP e aggiorna la stessa riga (stato `update`): Baricentro sostituisce lo STEP di quella macchina e tiene i materiali già assegnati, senza creare una copia. Vale sia per l'invio automatico al salvataggio sia per il pulsante **Invia STEP a Baricentro**.
 
 Il file STEP esportato temporaneamente viene cancellato dopo l'invio. Limite: 50 MB per file (Appwrite Free).
 
@@ -119,7 +121,7 @@ o riferimenti a parametri esistenti (es. `Larghezza / 2`).
 ## File e cartella dati
 
 Impostazioni, cache e CSV sono in `C:\Users\<utente>\CascadeBridge`
-(macOS: `~/CascadeBridge`). La palette ha **Apri cartella dati**. La chiave API Appwrite per Baricentro resta in `settings.json` su questo PC: non è pubblica e non va condivisa.
+(macOS: `~/CascadeBridge`). La palette ha **Apri cartella dati**. La password di Baricentro resta in `settings.json` su questo PC: non è pubblica e non va condivisa.
 
 ## Problemi comuni
 
@@ -143,5 +145,6 @@ e aprilo con doppio clic. Il `.bat` scarica i file dell'add-in e li copia in
 `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\BaricentroStep`.
 
 I due add-in convivono: **Cascade Bridge** collega Fusion al diagramma (parametri,
-varianti, nomi); **Baricentro STEP** carica lo STEP in Baricentro e manda anche
-`partId` e `pageId` della parte del diagramma collegata al documento Fusion.
+varianti, nomi) e aggiorna lo STEP in Baricentro da solo a ogni salvataggio;
+**Baricentro STEP** carica lo STEP in Baricentro e manda anche `partId` e
+`pageId` della parte del diagramma collegata al documento Fusion.
